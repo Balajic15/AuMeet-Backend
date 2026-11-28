@@ -42,6 +42,18 @@ describe('voice feel', () => {
     expect(m.takeDirty()).toBe(false);
   });
 
+  it('times from the end of the current utterance when the transcript beats voice activity', () => {
+    const c = clock();
+    const m = new VoiceMeter(c.now);
+    c.at(0); m.humanSpeechStart('a');
+    c.at(2000); m.humanSpeechEnd('a'); // earlier sentence
+    c.at(10_000); m.humanSpeechStart('a');
+    c.at(12_000); m.replyRequested('answer', 'a'); // final transcript arrived first
+    c.at(12_400); m.humanSpeechEnd('a'); // voice activity confirms the end
+    c.at(13_400); m.agentSpeaking();
+    expect(m.summary()).toMatchObject({ replies: 1, p50Ms: 1000, decideP50Ms: 0, speakP50Ms: 1000 });
+  });
+
   it('does not time a reply against speech from long ago', () => {
     const c = clock();
     const m = new VoiceMeter(c.now);

@@ -49,6 +49,8 @@ interface Pending {
   requestedAt: number;
   /** End of the speech this replies to (null for replies to chat / unprompted remarks). */
   speechEndAt: number | null;
+  /** The transcript can arrive before voice activity confirms the end: then this person's end is still to come. */
+  awaiting: string | null;
 }
 
 export class VoiceMeter {
@@ -76,6 +78,10 @@ export class VoiceMeter {
   humanSpeechEnd(identity: string): void {
     this.speaking.delete(identity);
     this.lastSpeechEnd.set(identity, this.now());
+    if (this.pending?.awaiting === identity) {
+      this.pending.speechEndAt = this.now();
+      this.pending.awaiting = null;
+    }
   }
 
   /**
@@ -87,9 +93,14 @@ export class VoiceMeter {
       this.abandoned++;
       this.dirty = true;
     }
+    // Still talking by voice activity: the end of THIS utterance is what the reply answers (it comes next).
+    if (to && this.speaking.has(to)) {
+      this.pending = { trigger, requestedAt: this.now(), speechEndAt: null, awaiting: to };
+      return;
+    }
     const end = to ? this.lastSpeechEnd.get(to) ?? null : null;
     // A speech end long before the request is not what this reply answers.
-    this.pending = { trigger, requestedAt: this.now(), speechEndAt: end !== null && this.now() - end < 60_000 ? end : null };
+    this.pending = { trigger, requestedAt: this.now(), speechEndAt: end !== null && this.now() - end < 60_000 ? end : null, awaiting: null };
   }
 
   /** The AI's audio started. */
@@ -100,8 +111,10 @@ export class VoiceMeter {
     if (this.speaking.size) this.talkedOver++;
     const p = this.pending;
     this.pending = null;
-    if (p?.speechEndAt !== null && p) {
-      this.samples.push({ totalMs: t - p.speechEndAt!, decideMs: p.requestedAt - p.speechEndAt!, speakMs: t - p.requestedAt, trigger: p.trigger, at: t });
+    if (p && p.speechEndAt !== null) {
+      // Decided before voice activity confirmed the end: deciding took no extra time.
+      const decideMs = Math.max(0, p.requestedAt - p.speechEndAt);
+      this.samples.push({ totalMs: t - p.speechEndAt, decideMs, speakMs: t - Math.max(p.requestedAt, p.speechEndAt), trigger: p.trigger, at: t });
       if (this.samples.length > this.maxSamples) this.samples.shift();
     }
     this.dirty = true;
