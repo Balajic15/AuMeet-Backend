@@ -29,6 +29,8 @@ export interface AnalyticsOverview {
   recurringTopics: Array<{ title: string; meetings: number }>;
   sessions: SessionMetrics[];
   aiEnabled: boolean;
+  /** The AI's voice across these meetings. */
+  voice?: { meetings: number; replies: number; p50Ms: number | null; p90Ms: number | null; decideP50Ms: number | null; speakP50Ms: number | null; interrupted: number; talkedOver: number; abandoned: number };
 }
 
 export interface AnalyticsInsight {

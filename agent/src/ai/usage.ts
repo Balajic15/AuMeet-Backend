@@ -22,7 +22,14 @@ export class UsageMeter {
   private db: Db | null = null;
   private timer: NodeJS.Timeout | null = null;
 
+  /** Whose budget this usage counts against (the meeting's host), or null. */
+  private hostId: string | null = null;
+
   constructor(private readonly source: string, private readonly flushMs = 60_000) {}
+
+  setHost(hostId: string | null): void {
+    this.hostId = hostId;
+  }
 
   attach(db: Db): void {
     this.db = db;
@@ -32,7 +39,7 @@ export class UsageMeter {
 
   add(u: UsageEvent): void {
     const day = new Date().toISOString().slice(0, 10);
-    const k = [day, u.task, u.model, u.keyId].join('|');
+    const k = [day, u.task, u.model, u.keyId, this.hostId ?? ''].join('|');
     const b = this.buckets.get(k) ?? { calls: 0, failures: 0, inputTokens: 0, outputTokens: 0, ms: 0, errors: {} };
     b.calls++;
     if (!u.ok) {
@@ -53,10 +60,10 @@ export class UsageMeter {
   }
 
   /** Totals collected since the last flush (for logs and tests). */
-  snapshot(): Array<{ day: string; task: string; model: string; keyId: number } & Bucket> {
+  snapshot(): Array<{ day: string; task: string; model: string; keyId: number; hostId: string | null } & Bucket> {
     return [...this.buckets.entries()].map(([k, b]) => {
-      const [day, task, model, keyId] = k.split('|');
-      return { day: day!, task: task!, model: model!, keyId: Number(keyId), ...b };
+      const [day, task, model, keyId, hostId] = k.split('|');
+      return { day: day!, task: task!, model: model!, keyId: Number(keyId), hostId: hostId || null, ...b };
     });
   }
 
@@ -68,7 +75,7 @@ export class UsageMeter {
       await this.db.collection('ai_usage').bulkWrite(
         rows.map((r) => ({
           updateOne: {
-            filter: { day: r.day, source: this.source, task: r.task, model: r.model, keyId: r.keyId },
+            filter: { day: r.day, source: this.source, task: r.task, model: r.model, keyId: r.keyId, hostId: r.hostId },
             update: {
               $inc: {
                 calls: r.calls, failures: r.failures, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ms: r.ms,

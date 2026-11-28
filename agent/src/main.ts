@@ -42,6 +42,8 @@ import { downscale, encodePng } from './screen/image.js';
 import { IssueDesk } from './jira/flow.js';
 import { internalClient } from './jira/server.js';
 import { OrgMemory } from './orgmemory.js';
+import { VoiceMeter } from './voicemetrics.js';
+import { hostname } from 'node:os';
 import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
@@ -208,6 +210,8 @@ export default defineAgent<ProcData>({
       try {
         const r = await loadBehaviour(mongo.db, info.meetingCode);
         hostId = r.hostId;
+        usage.setHost(hostId);
+        if (r.budgetLimited) logger.info({ hostId }, 'monthly AI budget reached: optional AI features paused for this meeting');
         applyBehaviour(r.behaviour);
         if (!r.behaviour) logger.error('no valid AI behaviour profile (ai_profiles/default) – the AI will only listen');
         if (hostId && r.behaviour?.learnFromReactions) learning = await loadLearning(mongo.db, hostId);
@@ -578,6 +582,7 @@ export default defineAgent<ProcData>({
       speak: (message, d) => {
         logger.info({ intent: d.intent, key: d.topicKey, reason: d.reason }, 'speaking up');
         voiceOut.updateOptions({ language: voiceLanguage(lastLanguage) });
+        voiceMeter.replyRequested('proactive');
         session.say(message, { allowInterruptions: true });
       },
       onReaction: (r) => {
@@ -597,7 +602,23 @@ export default defineAgent<ProcData>({
     let lastAddressedName: string | null = null;
     let lastAgentText = '';
 
+    // ---------- voice feel (response time, interruptions), saved per session ----------
+    const voiceMeter = new VoiceMeter();
+    const saveVoiceMetrics = async () => {
+      if (!mongo || !voiceMeter.takeDirty()) return;
+      await mongo.db.collection('meeting_insights').updateOne({ sessionId: ctx.job.id }, { $set: { voiceMetrics: voiceMeter.summary() } }).catch(() => {});
+    };
+    const voiceTimer = setInterval(() => void saveVoiceMetrics(), 30_000);
+    ctx.addShutdownCallback(async () => {
+      clearInterval(voiceTimer);
+      voiceMeter.agentStopped();
+      await saveVoiceMetrics();
+    });
+
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+      if (ev.newState === 'speaking') voiceMeter.agentSpeaking();
+      if (ev.oldState === 'speaking' && ev.newState !== 'speaking') voiceMeter.agentStopped();
+      if (ev.oldState === 'thinking' && (ev.newState === 'listening' || ev.newState === 'idle')) voiceMeter.replyCancelled();
       if (ev.oldState === 'speaking' && ev.newState !== 'speaking') {
         lastAgentReplyAt = Date.now();
         moderator.agentFinishedSpeaking();
@@ -637,6 +658,7 @@ export default defineAgent<ProcData>({
 
     // ---------- reacting to speech ----------
     const onSpeechStart = (p: RemoteParticipant) => {
+      voiceMeter.humanSpeechStart(p.identity);
       moderator.humanSpeechStarted(p.identity);
       // Full duplex: anyone starting to talk stops the AI immediately.
       if (session.agentState === 'speaking' || session.agentState === 'thinking') {
@@ -677,6 +699,7 @@ export default defineAgent<ProcData>({
         lastAddressedName = who;
         lastSpeaker = { identity: p.identity, name: who, userId: voice === null ? userIdOf(p) : null };
         voiceOut.updateOptions({ language: voiceLanguage(language) });
+        voiceMeter.replyRequested('answer', p.identity);
         session.generateReply({ instructions: replyInstruction(who, languageName(language), why), allowInterruptions: true });
       };
 
@@ -687,6 +710,7 @@ export default defineAgent<ProcData>({
           if (r.acted) {
             if (r.say && agentIdle()) {
               voiceOut.updateOptions({ language: voiceLanguage(language) });
+              voiceMeter.replyRequested('jira', p.identity);
               session.say(r.say, { allowInterruptions: true });
             }
             return;
@@ -903,7 +927,10 @@ export default defineAgent<ProcData>({
         p.identity,
         new ParticipantListener(p, track, isSharedDevice(p) ? sttShared : sttEngine, ctx.proc.userData.vad, {
           onSpeechStart: () => onSpeechStart(p),
-          onSpeechEnd: () => moderator.humanSpeechEnded(p.identity),
+          onSpeechEnd: () => {
+            voiceMeter.humanSpeechEnd(p.identity);
+            moderator.humanSpeechEnded(p.identity);
+          },
           onPartial: (text) => sendCaption(p, text, false),
           onUtterance: (text, lang, voice, speechMs) => {
             sendCaption(p, text, true);
@@ -1067,8 +1094,29 @@ const requestFunc = async (req: JobRequest) => {
   await req.accept(tileName(AGENT_DISPLAY_NAME));
 };
 
+/**
+ * "The agent worker is alive" for the server's watchdog (alerts when it stops), written by the main worker process
+ * whether or not a meeting is running.
+ */
+async function startHeartbeat(uri: string | undefined, agentName: string): Promise<void> {
+  if (!uri) return;
+  try {
+    const mongo = await connectMongo(uri);
+    const beat = () =>
+      mongo.db
+        .collection<{ _id: string }>('service_heartbeats')
+        .updateOne({ _id: `agent:${agentName}` }, { $set: { at: new Date(), host: hostname(), pid: process.pid } }, { upsert: true })
+        .catch(() => {});
+    await beat();
+    setInterval(() => void beat(), 60_000).unref();
+  } catch {
+    /* the watchdog will notice the missing heartbeat */
+  }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cfg = config();
+  void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME);
   cli.runApp(
     new ServerOptions({
       agent: fileURLToPath(import.meta.url),

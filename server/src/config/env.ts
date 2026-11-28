@@ -53,6 +53,27 @@ const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  // ---------- operations ----------
+  // Nightly backups of every database (all stores) to S3: BACKUP_S3_BUCKET, else the recording bucket.
+  BACKUP_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  BACKUP_S3_BUCKET: z.string().optional(),
+  BACKUP_S3_PREFIX: z.string().default('backups/'),
+  BACKUP_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
+  // Cron (UTC) for the nightly backup.
+  BACKUP_CRON: z.string().default('30 2 * * *'),
+  // Who hears about outages and failed jobs: comma-separated emails and/or a Slack/Discord/Teams webhook.
+  ALERT_EMAILS: z.string().optional(),
+  ALERT_WEBHOOK_URL: z.string().url().optional(),
+  ALERT_REPEAT_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+  // A check alerts after this many failures in a row (1 = at once).
+  ALERT_AFTER_FAILURES: z.coerce.number().int().min(1).max(20).default(2),
+  // The worker checks the API here (docker: http://server:4000/api/health). Unset = not checked.
+  HEALTH_URL: z.string().url().optional(),
+  // The agent worker counts as down after this long without a heartbeat.
+  AGENT_HEARTBEAT_MINUTES: z.coerce.number().int().min(2).max(120).default(5),
   // Must match AGENT_NAME in the agent worker (explicit dispatch).
   AGENT_NAME: z.string().default('aumeet'),
   // Where the web app lives (OAuth sends the user back here after sign-in).

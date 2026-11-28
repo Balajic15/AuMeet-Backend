@@ -20,6 +20,24 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
         <div class="tile"><span class="v">{{ pct(m.tasks.completion) }}</span><span class="l">Tasks done ({{ m.tasks.done }}/{{ m.tasks.total }})</span></div>
       </div>
 
+      @if (m.voice; as v) {
+        @if (v.replies || v.interrupted || v.talkedOver) {
+          <div class="part">
+            <div class="part-head"><h4>The AI's voice</h4></div>
+            <div class="tiles">
+              <div class="tile" title="From the moment the person stopped talking to the AI's voice starting (median)">
+                <span class="v">{{ secs(v.p50Ms) }}</span><span class="l">Typical response time</span></div>
+              <div class="tile" title="9 in 10 replies started faster than this"><span class="v">{{ secs(v.p90Ms) }}</span><span class="l">Slowest 10%</span></div>
+              <div class="tile" title="Hearing and deciding to answer / thinking and producing speech">
+                <span class="v">{{ secs(v.decideP50Ms) }} + {{ secs(v.speakP50Ms) }}</span><span class="l">Deciding + speaking</span></div>
+              <div class="tile"><span class="v">{{ v.interrupted }}</span><span class="l">Times interrupted</span></div>
+              <div class="tile"><span class="v">{{ v.talkedOver }}</span><span class="l">Talked over someone</span></div>
+              <div class="tile"><span class="v">{{ v.replies }}</span><span class="l">Spoken replies</span></div>
+            </div>
+          </div>
+        }
+      }
+
       @if (m.speakers.length) {
         <div class="part">
           <div class="part-head">
@@ -87,6 +105,10 @@ export class SessionAnalytics {
         );
       });
     });
+  }
+
+  protected secs(ms: number | null): string {
+    return ms === null ? '–' : `${(ms / 1000).toFixed(1)} s`;
   }
 
   protected pct(x: number | null): string {

@@ -117,6 +117,7 @@ const ACTIONS: Record<string, string> = {
   'PATCH /api/integrations/:provider': 'integration.switched',
   'DELETE /api/integrations/:provider': 'integration.disconnected',
   'POST /api/data-sources/': 'data_source.added',
+  'PUT /api/ai/budget': 'ai.budget_changed',
   'PATCH /api/data-sources/:id': 'data_source.changed',
   'POST /api/data-sources/:id/test': 'data_source.tested',
   'DELETE /api/data-sources/:id': 'data_source.removed',

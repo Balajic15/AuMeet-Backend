@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { UserModel } from '../models/User.js';
+import { setUsageHost } from '../ai/usageContext.js';
 import { CSRF_HEADER, SESSION_COOKIE, readCookie } from '../services/session.js';
 import { verifyAuthToken, type AuthClaims } from '../services/tokens.js';
 import { forbidden, unauthorized } from '../utils/httpError.js';
@@ -36,6 +37,7 @@ async function authenticate(req: Request): Promise<boolean> {
   const user = await UserModel.findById(claims.sub).select({ tokenVersion: 1 }).lean();
   if (!user || (user.tokenVersion ?? 0) !== claims.v) return false;
   req.auth = { ...claims, via: cred.via };
+  setUsageHost(claims.sub);
   return true;
 }
 

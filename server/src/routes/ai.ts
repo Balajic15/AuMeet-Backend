@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { col } from '../db/stores.js';
+import { Budget, budgetOf, checkBudgets, pricing, spendFor } from '../services/aiBudget.js';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { UserModel } from '../models/User.js';
@@ -53,6 +54,28 @@ router.put('/behaviour', async (req, res) => {
 const reactions = () => col('ai_reactions');
 
 // How people reacted to the AI speaking up in my meetings, by what it was trying to do.
+/** This month's (or ?month=YYYY-MM) estimated AI spend for my meetings, and my budget. */
+router.get('/usage', async (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(String(req.query['month'] ?? '')) ? String(req.query['month']) : new Date().toISOString().slice(0, 7);
+  const user = await UserModel.findById(req.auth!.sub).select({ aiBudget: 1, aiBudgetState: 1 }).lean();
+  const [spend, prices] = await Promise.all([spendFor(req.auth!.sub, month), pricing()]);
+  const budget = budgetOf(user);
+  const state = (user as { aiBudgetState?: { month?: string; over?: boolean } } | null)?.aiBudgetState;
+  res.json({
+    spend, budget, currency: prices.currency,
+    over: state?.month === month ? !!state.over : !!budget.monthlyUsd && spend.usd >= budget.monthlyUsd,
+    limited: budget.onExceed === 'essential_only' && state?.month === month && !!state.over,
+  });
+});
+
+router.put('/budget', async (req, res) => {
+  const budget = Budget.parse(req.body);
+  await UserModel.updateOne({ _id: req.auth!.sub }, { $set: { aiBudget: budget }, $unset: { aiBudgetState: 1 } });
+  // Re-evaluated right away so a raised budget lifts the limits.
+  await checkBudgets().catch(() => {});
+  res.json({ budget });
+});
+
 router.get('/learning', async (req, res) => {
   const rows = await reactions()
     .aggregate<{ _id: { intent: string; reaction: string }; n: number }>([

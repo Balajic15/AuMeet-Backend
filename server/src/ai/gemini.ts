@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { col, connectionFor } from '../db/stores.js';
+import { currentUsageHost } from './usageContext.js';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
@@ -154,7 +155,7 @@ function recordUsage(u: UsageEvent): void {
   const day = new Date().toISOString().slice(0, 10);
   void col('ai_usage')
     .updateOne(
-      { day, source: 'server', task: u.task, model: u.model, keyId: u.keyId },
+      { day, source: 'server', task: u.task, model: u.model, keyId: u.keyId, hostId: currentUsageHost() },
       {
         $inc: { calls: 1, failures: u.ok ? 0 : 1, inputTokens: u.inputTokens, outputTokens: u.outputTokens, ms: u.ms, ...(u.error ? { [`errors.${u.error}`]: 1 } : {}) },
         $set: { updatedAt: new Date() },

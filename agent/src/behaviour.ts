@@ -106,15 +106,38 @@ export function resolveBehaviour(...layers: unknown[]): Behaviour | null {
 }
 
 /** Loads the effective behaviour for a meeting; null when no profile is available. */
-export async function loadBehaviour(db: Db, meetingCode: string): Promise<{ behaviour: Behaviour | null; hostId: string | null }> {
+/**
+ * The host's monthly AI budget (set in Settings, tracked by the server worker). Over budget with "essential only",
+ * the optional extras pause – copilot, screen understanding, organisational-memory background and speaking up
+ * unprompted – while notes and answers when asked continue.
+ */
+export function applyBudget(b: Behaviour | null, host: Record<string, unknown> | null, now = new Date()): { behaviour: Behaviour | null; limited: boolean } {
+  const budget = host?.['aiBudget'] as { onExceed?: string } | undefined;
+  const state = host?.['aiBudgetState'] as { month?: string; over?: boolean } | undefined;
+  const limited = !!b && budget?.onExceed === 'essential_only' && !!state?.over && state.month === now.toISOString().slice(0, 7);
+  if (!limited || !b) return { behaviour: b, limited: false };
+  return {
+    behaviour: {
+      ...b,
+      talkativeness: 0,
+      ...(b.copilot ? { copilot: { ...b.copilot, enabled: false } } : {}),
+      ...(b.screen ? { screen: { ...b.screen, enabled: false } } : {}),
+      ...(b.memory ? { memory: { ...b.memory, enabled: false } } : {}),
+    },
+    limited: true,
+  };
+}
+
+export async function loadBehaviour(db: Db, meetingCode: string): Promise<{ behaviour: Behaviour | null; hostId: string | null; budgetLimited?: boolean }> {
   const meeting = await db.collection('meetings').findOne({ code: meetingCode }, { projection: { host: 1, aiBehaviour: 1 } });
   const hostId = meeting?.['host'] ? String(meeting['host']) : null;
   const [profile, host] = await Promise.all([
     db.collection<{ _id: string }>('ai_profiles').findOne({ _id: 'default' }),
-    meeting?.['host'] ? db.collection('users').findOne({ _id: meeting['host'] }, { projection: { aiBehaviour: 1 } }) : null,
+    meeting?.['host'] ? db.collection('users').findOne({ _id: meeting['host'] }, { projection: { aiBehaviour: 1, aiBudget: 1, aiBudgetState: 1 } }) : null,
   ]);
   const { _id: _ignored, ...defaults } = (profile ?? {}) as Plain;
-  return { behaviour: resolveBehaviour(defaults, host?.['aiBehaviour'], meeting?.['aiBehaviour']), hostId };
+  const { behaviour, limited } = applyBudget(resolveBehaviour(defaults, host?.['aiBehaviour'], meeting?.['aiBehaviour']), host as Record<string, unknown> | null);
+  return { behaviour, hostId, budgetLimited: limited };
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -301,6 +301,22 @@ export interface SessionMetrics {
   tasks: { total: number; done: number; open: number; overdue: number; unowned: number; completion: number | null };
   unresolved: number;
   risks: number;
+  /** How the AI's voice felt (response time from end of speech, interruptions); null before measured. */
+  voice?: VoiceFeel | null;
+}
+
+export interface VoiceFeel {
+  replies: number;
+  p50Ms: number | null;
+  p90Ms: number | null;
+  maxMs: number | null;
+  decideP50Ms: number | null;
+  speakP50Ms: number | null;
+  interrupted: number;
+  interruptedAfterP50Ms: number | null;
+  talkedOver: number;
+  abandoned: number;
+  agentSpeakingMs: number;
 }
 
 export function isEmptyInsights(i: Insights | null | undefined): boolean {

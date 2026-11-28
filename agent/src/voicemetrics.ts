@@ -1,0 +1,152 @@
+/*
+ * How the AI's voice feels in a meeting, measured rather than guessed:
+ *  - response time: from the moment the person stopped talking (voice activity end) to the AI's voice starting,
+ *    split into "decide" (speech end → reply requested: transcription + routing) and "speak" (reply requested →
+ *    audio starts: model + text-to-speech);
+ *  - interruptions: a person starting to talk while the AI speaks (the AI stops), with how far into its reply;
+ *  - talking over: the AI starting to speak while someone is still talking;
+ *  - abandoned replies: requested but never heard (cancelled before any audio).
+ * Saved per session (meeting_insights.voiceMetrics) for the notes page and analytics.
+ */
+
+export interface VoiceSample {
+  /** Speech end → AI audio start (ms). */
+  totalMs: number;
+  decideMs: number;
+  speakMs: number;
+  trigger: string;
+  at: number;
+}
+
+export interface VoiceMetrics {
+  replies: number;
+  /** Percentiles of response time (ms); null without replies. */
+  p50Ms: number | null;
+  p90Ms: number | null;
+  maxMs: number | null;
+  decideP50Ms: number | null;
+  speakP50Ms: number | null;
+  /** The AI was interrupted by a person (count, and median ms into its speech). */
+  interrupted: number;
+  interruptedAfterP50Ms: number | null;
+  /** The AI started speaking while someone was talking. */
+  talkedOver: number;
+  abandoned: number;
+  agentSpeakingMs: number;
+  /** The latest samples (for detail views). */
+  samples: VoiceSample[];
+  updatedAt: string;
+}
+
+const pct = (xs: number[], p: number): number | null => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return Math.round(s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))]!);
+};
+
+interface Pending {
+  trigger: string;
+  requestedAt: number;
+  /** End of the speech this replies to (null for replies to chat / unprompted remarks). */
+  speechEndAt: number | null;
+}
+
+export class VoiceMeter {
+  private speaking = new Set<string>();
+  private lastSpeechEnd = new Map<string, number>();
+  private pending: Pending | null = null;
+  private agentSpeakingSince: number | null = null;
+  private samples: VoiceSample[] = [];
+  private interruptedAfter: number[] = [];
+  private talkedOver = 0;
+  private abandoned = 0;
+  private agentSpeakingMs = 0;
+  private dirty = false;
+
+  constructor(private readonly now: () => number = Date.now, private readonly maxSamples = 200) {}
+
+  humanSpeechStart(identity: string): void {
+    this.speaking.add(identity);
+    if (this.agentSpeakingSince !== null) {
+      this.interruptedAfter.push(this.now() - this.agentSpeakingSince);
+      this.dirty = true;
+    }
+  }
+
+  humanSpeechEnd(identity: string): void {
+    this.speaking.delete(identity);
+    this.lastSpeechEnd.set(identity, this.now());
+  }
+
+  /**
+   * The AI decided to answer. `to` = the participant it answers (their last speech end is the start of the
+   * wait); omit for chat replies and unprompted remarks (only talking-over is tracked then).
+   */
+  replyRequested(trigger: string, to?: string): void {
+    if (this.pending && this.agentSpeakingSince === null) {
+      this.abandoned++;
+      this.dirty = true;
+    }
+    const end = to ? this.lastSpeechEnd.get(to) ?? null : null;
+    // A speech end long before the request is not what this reply answers.
+    this.pending = { trigger, requestedAt: this.now(), speechEndAt: end !== null && this.now() - end < 60_000 ? end : null };
+  }
+
+  /** The AI's audio started. */
+  agentSpeaking(): void {
+    const t = this.now();
+    if (this.agentSpeakingSince !== null) return;
+    this.agentSpeakingSince = t;
+    if (this.speaking.size) this.talkedOver++;
+    const p = this.pending;
+    this.pending = null;
+    if (p?.speechEndAt !== null && p) {
+      this.samples.push({ totalMs: t - p.speechEndAt!, decideMs: p.requestedAt - p.speechEndAt!, speakMs: t - p.requestedAt, trigger: p.trigger, at: t });
+      if (this.samples.length > this.maxSamples) this.samples.shift();
+    }
+    this.dirty = true;
+  }
+
+  /** The AI's audio stopped (finished or interrupted). */
+  agentStopped(): void {
+    if (this.agentSpeakingSince === null) return;
+    this.agentSpeakingMs += this.now() - this.agentSpeakingSince;
+    this.agentSpeakingSince = null;
+    this.dirty = true;
+  }
+
+  /** A requested reply was cancelled before any audio. */
+  replyCancelled(): void {
+    if (this.pending && this.agentSpeakingSince === null) {
+      this.abandoned++;
+      this.pending = null;
+      this.dirty = true;
+    }
+  }
+
+  /** True once after something changed (to save only then). */
+  takeDirty(): boolean {
+    const d = this.dirty;
+    this.dirty = false;
+    return d;
+  }
+
+  summary(): VoiceMetrics {
+    const total = this.samples.map((s) => s.totalMs);
+    return {
+      replies: this.samples.length,
+      p50Ms: pct(total, 50),
+      p90Ms: pct(total, 90),
+      maxMs: total.length ? Math.max(...total) : null,
+      decideP50Ms: pct(this.samples.map((s) => s.decideMs), 50),
+      speakP50Ms: pct(this.samples.map((s) => s.speakMs), 50),
+      interrupted: this.interruptedAfter.length,
+      interruptedAfterP50Ms: pct(this.interruptedAfter, 50),
+      talkedOver: this.talkedOver,
+      abandoned: this.abandoned,
+      agentSpeakingMs: this.agentSpeakingMs + (this.agentSpeakingSince !== null ? this.now() - this.agentSpeakingSince : 0),
+      samples: this.samples.slice(-50),
+      updatedAt: new Date(this.now()).toISOString(),
+    };
+  }
+}

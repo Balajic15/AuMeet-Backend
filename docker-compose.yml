@@ -51,7 +51,10 @@ services:
     build: ./server
     command: ["node", "dist/worker.js"]
     env_file: ./server/.env
-    environment: *server-env
+    environment:
+      <<: *server-env
+      # Watchdog target (alerts when the API stops answering).
+      HEALTH_URL: http://server:4000/api/health
     # The image's healthcheck probes the HTTP API, which the worker doesn't serve.
     healthcheck:
       disable: true

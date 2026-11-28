@@ -18,6 +18,7 @@ import { FollowThroughSettingsCard } from './follow-through-settings';
 import { NotesLearning } from './notes-learning';
 import { IntegrationsCard } from './integrations-card';
 import { DataSourcesCard } from './data-sources-card';
+import { AiUsageCard } from './ai-usage-card';
 import { Modal } from '../../shared/modal';
 import { ToastService } from '../../shared/toast';
 import { UserMenu } from '../../shared/user-menu';
@@ -25,7 +26,7 @@ import { UserMenu } from '../../shared/user-menu';
 @Component({
   selector: 'app-account-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, RouterLink, Icon, Modal, UserMenu, BehaviourEditor, NotesLearning, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard],
+  imports: [ReactiveFormsModule, RouterLink, Icon, Modal, UserMenu, BehaviourEditor, NotesLearning, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard, AiUsageCard],
   template: `
     <header class="topbar">
       <a routerLink="/"><img src="aumeet-logo.png" alt="AuMeet" class="wordmark" /></a>
@@ -107,6 +108,7 @@ import { UserMenu } from '../../shared/user-menu';
         </section>
 
         <section class="card"><app-notes-learning /></section>
+        <section class="card"><app-ai-usage-card /></section>
         }
         @case ('follow-through') {
         <section class="card"><app-follow-through-settings /></section>

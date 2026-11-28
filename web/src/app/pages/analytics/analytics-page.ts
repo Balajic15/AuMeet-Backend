@@ -103,6 +103,22 @@ const TILES: Tile[] = [
             }
           </section>
 
+          @if (o.voice; as v) {
+            @if (v.replies) {
+              <section class="card">
+                <h2>The AI's voice</h2>
+                <section class="tiles">
+                  <div class="tile" title="End of the person's speech → the AI's voice starts (median across meetings)"><span class="l">Typical response time</span><span class="v">{{ secs(v.p50Ms) }}</span></div>
+                  <div class="tile" title="The worst meeting's slowest 10% of replies"><span class="l">Slowest replies</span><span class="v">{{ secs(v.p90Ms) }}</span></div>
+                  <div class="tile" title="Hearing and deciding to answer + thinking and producing speech"><span class="l">Deciding + speaking</span><span class="v">{{ secs(v.decideP50Ms) }} + {{ secs(v.speakP50Ms) }}</span></div>
+                  <div class="tile"><span class="l">Interrupted</span><span class="v">{{ v.interrupted }}</span><span class="d">of {{ v.replies }} replies</span></div>
+                  <div class="tile"><span class="l">Talked over someone</span><span class="v">{{ v.talkedOver }}</span></div>
+                </section>
+                <p class="muted">"Deciding" is hearing the end of what was said and choosing to answer; "speaking" is the model and voice. Model speed per task is under Settings → AI → AI usage.</p>
+              </section>
+            }
+          }
+
           <div class="grid">
             <section class="card">
               <h2>Meetings per week</h2>
@@ -271,6 +287,10 @@ export class AnalyticsPage {
     } finally {
       this.thinking.set(false);
     }
+  }
+
+  protected secs(ms: number | null): string {
+    return ms === null ? '–' : `${(ms / 1000).toFixed(1)} s`;
   }
 
   protected fmt(v: number | null, f: Fmt): string {

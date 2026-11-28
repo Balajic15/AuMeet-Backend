@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { VoiceMeter } from '../src/voicemetrics.js';
+import { applyBudget, type Behaviour } from '../src/behaviour.js';
+
+function clock() {
+  let t = 0;
+  return { now: () => t, at: (ms: number) => void (t = ms) };
+}
+
+describe('voice feel', () => {
+  it('measures speech end → AI voice, split into deciding and speaking', () => {
+    const c = clock();
+    const m = new VoiceMeter(c.now);
+    c.at(1000); m.humanSpeechStart('ravi');
+    c.at(3000); m.humanSpeechEnd('ravi');
+    c.at(3600); m.replyRequested('answer', 'ravi');
+    c.at(4800); m.agentSpeaking();
+    c.at(7000); m.agentStopped();
+    const s = m.summary();
+    expect(s).toMatchObject({ replies: 1, p50Ms: 1800, decideP50Ms: 600, speakP50Ms: 1200, agentSpeakingMs: 2200, interrupted: 0, talkedOver: 0 });
+  });
+
+  it('counts interruptions (and how far in), talking over someone, and replies never heard', () => {
+    const c = clock();
+    const m = new VoiceMeter(c.now);
+    c.at(0); m.humanSpeechEnd('a');
+    c.at(500); m.replyRequested('answer', 'a');
+    c.at(1500); m.agentSpeaking();
+    c.at(2500); m.humanSpeechStart('b'); // cuts in 1 s into the reply
+    m.agentStopped();
+    // The AI starts while b is still talking.
+    c.at(3000); m.replyRequested('proactive');
+    c.at(3200); m.agentSpeaking();
+    m.agentStopped();
+    m.humanSpeechEnd('b');
+    // Requested, then cancelled before any audio.
+    c.at(5000); m.replyRequested('answer', 'b');
+    m.replyCancelled();
+    const s = m.summary();
+    expect(s).toMatchObject({ interrupted: 1, interruptedAfterP50Ms: 1000, talkedOver: 1, abandoned: 1, replies: 1 });
+    expect(m.takeDirty()).toBe(true);
+    expect(m.takeDirty()).toBe(false);
+  });
+
+  it('does not time a reply against speech from long ago', () => {
+    const c = clock();
+    const m = new VoiceMeter(c.now);
+    c.at(0); m.humanSpeechEnd('a');
+    c.at(120_000); m.replyRequested('answer', 'a');
+    m.agentSpeaking();
+    expect(m.summary().replies).toBe(0);
+  });
+});
+
+describe('monthly AI budget', () => {
+  const b = { talkativeness: 0.6, copilot: { enabled: true, minRelevance: 0.6, maxSuggestions: 4 }, screen: { enabled: true }, memory: { enabled: true } } as unknown as Behaviour;
+  const month = new Date().toISOString().slice(0, 7);
+
+  it('over budget with "essential only": extras pause, notes and answers stay', () => {
+    const r = applyBudget(b, { aiBudget: { onExceed: 'essential_only' }, aiBudgetState: { month, over: true } });
+    expect(r.limited).toBe(true);
+    expect(r.behaviour).toMatchObject({ talkativeness: 0, copilot: { enabled: false }, screen: { enabled: false }, memory: { enabled: false } });
+  });
+
+  it('alert-only budgets, last month\'s overrun and no budget change nothing', () => {
+    expect(applyBudget(b, { aiBudget: { onExceed: 'alert' }, aiBudgetState: { month, over: true } }).limited).toBe(false);
+    expect(applyBudget(b, { aiBudget: { onExceed: 'essential_only' }, aiBudgetState: { month: '2000-01', over: true } }).limited).toBe(false);
+    expect(applyBudget(b, null).behaviour).toBe(b);
+  });
+});

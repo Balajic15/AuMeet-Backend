@@ -18,6 +18,9 @@ const UserSchema = new Schema(
     tokenVersion: { type: Number, default: 0 },
     // My default AI behaviour (overrides of the system profile; see services/aiBehaviour.ts).
     aiBehaviour: { type: Schema.Types.Mixed },
+    // Monthly AI budget (services/aiBudget.ts) and where this month stands (written by the worker).
+    aiBudget: { type: Schema.Types.Mixed },
+    aiBudgetState: { type: Schema.Types.Mixed },
     // What the follow-through agent may do after my meetings (services/followThrough.ts).
     followThrough: { type: Schema.Types.Mixed },
     /** SHA-256 of the one-time password-reset token, never the token itself. */

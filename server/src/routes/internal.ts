@@ -11,6 +11,7 @@ import { getAi } from '../ai/gemini.js';
 import { citedAnswer, liveScope, memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
 import { searchMemory } from '../memory/search.js';
 import { MeetingModel } from '../models/Meeting.js';
+import { setUsageHost } from '../ai/usageContext.js';
 import { federatedSearch, sourcesFor } from '../services/dataSources.js';
 
 /*
@@ -92,6 +93,7 @@ router.post('/memory/context', async (req, res) => {
   const meeting = await MeetingModel.findOne({ code: body.meetingCode }).select({ host: 1 }).lean();
   const settings = await memorySettingsFor(meeting?.host ? String(meeting.host) : null);
   if (!settings.enabled) return res.json({ threads: [] });
+  setUsageHost(meeting?.host ? String(meeting.host) : null);
   const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
   const threads = await relatedThreads(getAi(), scope, body.query, body.limit ?? settings.liveItems);
   res.json({
@@ -107,6 +109,8 @@ router.post('/memory/context', async (req, res) => {
 /** A question asked in the room, answered from what everyone present may see, with sources. */
 router.post('/memory/ask', async (req, res) => {
   const body = Room.extend({ question: z.string().min(2).max(500) }).parse(req.body);
+  const host = await MeetingModel.findOne({ code: body.meetingCode }).select({ host: 1 }).lean();
+  setUsageHost(host?.host ? String(host.host) : null);
   const ai = getAi();
   const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
   const sources = !body.guests && body.userIds.length ? await sourcesFor(body.userIds) : [];

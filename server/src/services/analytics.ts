@@ -40,6 +40,8 @@ export interface SessionMetrics {
   unresolved: number;
   risks: number;
   topics: string[];
+  /** How the AI's voice felt in this meeting (null before it was measured). */
+  voice: VoiceFeel | null;
 }
 
 interface SpeakerAgg {
@@ -125,6 +127,7 @@ export function computeSessionMetrics(s: SessionDoc & { endedAt?: Date }, rows: 
       completion: tasks.length ? round(tasks.filter((t) => t.status === 'done').length / tasks.length, 2) : null,
     },
     unresolved: openDecisions + openQuestions + risks,
+    voice: voiceOf(s),
     risks,
     topics: (ins.topics ?? []).map((t) => t.title),
   };
@@ -168,7 +171,54 @@ export async function sessionMetrics(sessions: Array<SessionDoc & { endedAt?: Da
 const SESSION_FIELDS = {
   sessionId: 1, meetingCode: 1, title: 1, startedAt: 1, endedAt: 1, participants: 1, 'recap.goalOutcome': 1,
   'insights.agenda': 1, 'insights.decisions': 1, 'insights.actionItems': 1, 'insights.openQuestions': 1, 'insights.risks': 1, 'insights.topics': 1,
+  voiceMetrics: 1,
 } as const;
+
+/** The AI's voice in one meeting (agent/src/voicemetrics.ts), without the raw samples. */
+export interface VoiceFeel {
+  replies: number;
+  p50Ms: number | null;
+  p90Ms: number | null;
+  maxMs: number | null;
+  decideP50Ms: number | null;
+  speakP50Ms: number | null;
+  interrupted: number;
+  interruptedAfterP50Ms: number | null;
+  talkedOver: number;
+  abandoned: number;
+  agentSpeakingMs: number;
+}
+
+function voiceOf(s: unknown): VoiceFeel | null {
+  const v = (s as { voiceMetrics?: VoiceFeel & { samples?: unknown } }).voiceMetrics;
+  if (!v || typeof v.replies !== 'number') return null;
+  const { samples: _s, ...rest } = v as VoiceFeel & { samples?: unknown; updatedAt?: string };
+  delete (rest as { updatedAt?: string }).updatedAt;
+  return rest;
+}
+
+const median = (xs: number[]): number | null => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)]!;
+};
+
+/** Across meetings: typical and slow response times, interruptions per reply. */
+export function voiceSummary(sessions: Array<{ voice: VoiceFeel | null }>) {
+  const v = sessions.map((s) => s.voice).filter((x): x is VoiceFeel => !!x && (x.replies > 0 || x.interrupted > 0 || x.talkedOver > 0));
+  const replies = v.reduce((a, x) => a + x.replies, 0);
+  return {
+    meetings: v.length,
+    replies,
+    p50Ms: median(v.filter((x) => x.p50Ms !== null).map((x) => x.p50Ms!)),
+    p90Ms: v.length ? Math.max(...v.map((x) => x.p90Ms ?? 0)) || null : null,
+    decideP50Ms: median(v.filter((x) => x.decideP50Ms !== null).map((x) => x.decideP50Ms!)),
+    speakP50Ms: median(v.filter((x) => x.speakP50Ms !== null).map((x) => x.speakP50Ms!)),
+    interrupted: v.reduce((a, x) => a + x.interrupted, 0),
+    talkedOver: v.reduce((a, x) => a + x.talkedOver, 0),
+    abandoned: v.reduce((a, x) => a + x.abandoned, 0),
+  };
+}
 
 function summarise(ms: SessionMetrics[]) {
   const totalTasks = ms.reduce((t, m) => t + m.tasks.total, 0);
@@ -265,6 +315,7 @@ export async function analyticsOverview(sessionIds: string[], days: number, now 
       .map((t) => ({ title: t.title, meetings: t.meetings.size }))
       .sort((a, b) => b.meetings - a.meetings)
       .slice(0, 15),
+    voice: voiceSummary(cur),
     sessions: cur.map(({ speakers, topics: _t, ...rest }) => ({ ...rest, speakers: speakers.slice(0, 8) })),
   };
 }

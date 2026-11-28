@@ -21,6 +21,25 @@ decisions and tasks, speaks up when a decision is left unresolved, and remembers
 | **Learning** | Every correction you make (owner, deadline, status, speaker, a missed or wrong item) becomes training data. Recurring mistakes become lessons the note-taker follows, but only with enough independent evidence. Lessons are versioned, expire, and can be rolled back. |
 | **Analytics** | Participation balance, speaking time, agenda completion, time to decide, unresolved items, and task completion over time, with AI recommendations. |
 
+## Operations
+
+- **Backups:** nightly (`BACKUP_CRON`, default 02:30 UTC) the worker writes every collection of every store to
+  S3 (`BACKUP_S3_BUCKET`, else the recording bucket) as gzip'd Extended JSON with a manifest, server-side encrypted,
+  keeping `BACKUP_RETENTION_DAYS` (14). Run one now: `node dist/scripts/backup-now.js`. Restore:
+  `node dist/scripts/restore-backup.js --list`, `--day YYYY-MM-DD` (into separate `*_restore_<day>` databases), or
+  `--into-live --yes`.
+- **Alerts:** set `ALERT_EMAILS` and/or `ALERT_WEBHOOK_URL` (Slack / Discord / Teams). The worker checks every minute
+  that the API answers healthy (`HEALTH_URL`), every store is connected, Redis answers, and the agent worker's heartbeat
+  is fresh (`AGENT_HEARTBEAT_MINUTES`); failed background jobs (after retries) alert too. A check alerts after
+  `ALERT_AFTER_FAILURES` failures in a row, reminds every `ALERT_REPEAT_MINUTES`, and sends a recovery notice.
+- **AI budget:** AI usage is recorded per meeting host (agent and server). Settings → AI → *AI usage and budget* shows
+  this month's estimated cost by task and model (with average model time) from a stored price table (`ai_pricing`),
+  and sets a monthly budget with email thresholds. "Pause optional features" turns off copilot, screen understanding,
+  background memory and unprompted remarks in that host's meetings once the budget is reached.
+- **Voice feel:** the agent measures, per meeting, the time from the end of someone's speech to the AI's voice
+  starting (split into deciding and speaking), interruptions, talking over people and replies never heard. Shown in
+  a meeting's analytics and on the Analytics page.
+
 ## Databases
 
 - **AuMeet's own data is split across MongoDB clusters by purpose** (`server/src/db/stores.ts`, mirrored in

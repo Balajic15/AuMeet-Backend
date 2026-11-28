@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { startUsageContext } from './ai/usageContext.js';
 import dataSourceRoutes from './routes/dataSources.js';
 import { storeHealth } from './db/stores.js';
 import helmet from 'helmet';
@@ -53,6 +54,8 @@ export function createApp() {
 
   // Mounted before express.json(): the webhook needs the raw body for signature checks.
   app.use('/api/livekit/webhook', livekitWebhook);
+  // Whose AI budget a request's model calls count against (filled in by requireAuth).
+  app.use((_req, _res, next) => startUsageContext(next));
   // Agent → server (signed with the shared LiveKit secret; raw body for the signature).
   app.use('/api/internal', limiter(600), internalRoutes);
 
