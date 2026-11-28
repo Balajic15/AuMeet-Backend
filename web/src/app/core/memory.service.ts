@@ -83,18 +83,75 @@ export interface Overview {
 }
 
 export interface AskSource {
+  /** The ref the answer cites inline ("K2", "X1"). */
+  ref: string;
   meetingCode: string;
   sessionId: string;
   meetingTitle: string;
   meetingDate: string | null;
-  kind: 'recap' | 'decision' | 'task' | 'transcript';
+  kind: string;
   excerpt: string;
+  /** Transcript line the evidence is on (opens the transcript there). */
+  line: number | null;
+  speaker: string | null;
+  thread: { threadId: string; title: string; state: string; change: string } | null;
 }
 
 export interface AskResult {
   answer: string;
+  found: boolean;
   sources: AskSource[];
 }
+
+export type KnowledgeKind = 'decision' | 'commitment' | 'update' | 'dependency' | 'issue';
+
+export interface KnowledgeVersion {
+  id: string;
+  statement: string;
+  state: string;
+  change: string;
+  changeNote: string;
+  owner: string | null;
+  ownerUserId: string | null;
+  dueDate: string | null;
+  people: string[];
+  origin: 'meeting' | 'person';
+  validFrom: string;
+  source: { sessionId: string; meetingCode: string; meetingTitle: string; date: string; itemId: string | null; evidence: Array<{ seq: number; speaker: string; quote: string }> };
+}
+
+export interface KnowledgeThread {
+  threadId: string;
+  kind: KnowledgeKind;
+  project: string;
+  projectKey: string;
+  title: string;
+  /** What is valid now. */
+  current: KnowledgeVersion;
+  /** A later statement that contradicts it and is not resolved yet. */
+  conflict: KnowledgeVersion | null;
+  history: KnowledgeVersion[];
+  dependsOn: Array<{ threadId: string; title: string; state: string }>;
+  flags: { conflict: boolean; changed: boolean; stale: boolean; overdue: boolean; open: boolean };
+}
+
+export interface KnowledgeOverview {
+  projects: Array<{ project: string; key: string; threads: number; open: number; conflicts: number; stale: number; lastActivity: string }>;
+  people: Array<{ name: string; userId: string | null; open: number; overdue: number; blocked: number; done: number }>;
+  attention: { conflicts: number; stale: number; overdue: number; blocked: number };
+  threads: KnowledgeThread[];
+  total: number;
+}
+
+export interface KnowledgeQuery {
+  project?: string;
+  person?: string;
+  mine?: boolean;
+  kind?: KnowledgeKind;
+  view?: 'all' | 'attention' | 'changed';
+}
+
+export type KnowledgeMark = 'still_valid' | 'outdated' | 'done' | 'reopen';
 
 @Injectable({ providedIn: 'root' })
 export class MemoryService {
@@ -112,6 +169,22 @@ export class MemoryService {
 
   ask(question: string): Promise<AskResult> {
     return firstValueFrom(this.http.post<AskResult>('/api/memory/ask', { question }));
+  }
+
+  /** Organisational knowledge I may see (projects, people, decision history, conflicts, outdated items). */
+  knowledge(q: KnowledgeQuery = {}): Promise<KnowledgeOverview> {
+    const params = new URLSearchParams();
+    if (q.project) params.set('project', q.project);
+    if (q.person) params.set('person', q.person);
+    if (q.mine) params.set('mine', '1');
+    if (q.kind) params.set('kind', q.kind);
+    if (q.view && q.view !== 'all') params.set('view', q.view);
+    const qs = params.toString();
+    return firstValueFrom(this.http.get<KnowledgeOverview>('/api/memory/knowledge' + (qs ? '?' + qs : '')));
+  }
+
+  markKnowledge(threadId: string, mark: KnowledgeMark): Promise<{ thread: KnowledgeThread }> {
+    return firstValueFrom(this.http.post<{ thread: KnowledgeThread }>('/api/memory/knowledge/' + encodeURIComponent(threadId) + '/mark', { mark }));
   }
 
   /** Who owns what across all my meetings. */

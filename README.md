@@ -21,6 +21,25 @@ decisions and tasks, speaks up when a decision is left unresolved, and remembers
 | **Learning** | Every correction you make (owner, deadline, status, speaker, a missed or wrong item) becomes training data. Recurring mistakes become lessons the note-taker follows, but only with enough independent evidence. Lessons are versioned, expire, and can be rolled back. |
 | **Analytics** | Participation balance, speaking time, agenda completion, time to decide, unresolved items, and task completion over time, with AI recommendations. |
 
+## Organisational memory
+
+After each meeting the worker links what it decided, committed to, reported, depends on and left open to what the
+team already knows, as versioned **threads** ( collection): confirmed, changed, reversed, progressed,
+completed, or **in conflict** with what was valid. Every version keeps the transcript lines it rests on.
+
+- **Per-viewer and leak-safe:** a version is visible exactly to the people who may see its source session; "current",
+  "what changed" and conflicts are computed only from versions the viewer may see. A conflict does not replace what
+  is valid; it waits to be settled.
+- **Memory page** (): needs attention (conflicts, overdue, blocked, possibly outdated), decisions with their
+  history, commitments, projects and people; mark items still valid / outdated / done. Ticking a task off in the
+  notes updates it too. Older meetings are added by the worker sweep, oldest first.
+- **Ask your meetings** cites every fact ([K1] knowledge, [L1] task status, [X1] excerpt) with a link to the meeting
+  and the transcript line; an answer without a valid citation is withheld.
+- **In a meeting**, Maaya gets related knowledge as background (to connect old decisions, spot contradictions and
+  dependency clashes) and can answer "who owns …" / "what did we decide …" – only from the meeting's own history
+  and meetings every signed-in person present may see; with a guest present, only the meeting's own history.
+- Review periods and live limits are AI settings (Organisational memory).
+
 ## AI providers, screens and Jira
 
 - **API keys and models:** every Gemini key in `GOOGLE_API_KEY`, `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3` … (or

@@ -48,6 +48,15 @@ export const Behaviour = z.object({
       maxSide: z.number().int().min(480).max(2048),
     })
     .optional(),
+  /** Organisational memory (server/src/memory/knowledge.ts): how much related knowledge the live AI gets, how often. */
+  memory: z
+    .object({
+      enabled: z.boolean(),
+      liveItems: z.number().int().min(0).max(60),
+      liveRefreshMinutes: z.number().int().min(1).max(60),
+    })
+    .passthrough()
+    .optional(),
   /** Free text from the host, e.g. "Mostly speak Hindi", "Be very brief", "Never joke". */
   customInstructions: z.string().max(2000),
   /** Use how this team reacted to earlier remarks. */

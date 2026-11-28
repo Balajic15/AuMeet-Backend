@@ -27,7 +27,7 @@ const fakeAi: AiClient = {
   async structured<T>(schema: z.ZodType<T>, opts: { prompt: string }) {
     calls.push(opts.prompt);
     if (opts.prompt.startsWith('QUESTION:')) {
-      return schema.parse({ answer: 'The team chose PostgreSQL in Sprint planning.', sources: [1, 99] });
+      return schema.parse({ found: true, answer: 'The team chose PostgreSQL in Sprint planning [X1].', citations: ['X1', 'X99'] });
     }
     return schema.parse({
       headline: 'Team picked PostgreSQL',
@@ -178,7 +178,7 @@ describe('memory API', () => {
     const ask = await request(app).post('/api/memory/ask').set(bearer(asha.token)).send({ question: 'Which database did we choose, PostgreSQL or MongoDB?' });
     expect(ask.status).toBe(200);
     expect(ask.body.answer).toContain('PostgreSQL');
-    expect(ask.body.sources).toHaveLength(1); // the bogus source number 99 is dropped
+    expect(ask.body.sources).toHaveLength(1); // the bogus ref X99 is dropped
     expect(ask.body.sources[0].meetingCode).toBe('aaa-bbbb-ccc');
     // The prompt only contained excerpts from Asha's meetings.
     expect(calls.at(-1)).not.toContain('Secret roadmap');
@@ -194,7 +194,7 @@ describe('memory API', () => {
   it('says so when nothing relevant is found', async () => {
     const asha = await register('asha@test.dev', 'Asha');
     const res = await request(app).post('/api/memory/ask').set(bearer(asha.token)).send({ question: 'What about the offsite?' });
-    expect(res.body).toEqual({ answer: "I couldn't find anything about that in your meetings.", sources: [] });
+    expect(res.body).toMatchObject({ answer: "I couldn't find anything about that in your meetings.", found: false, sources: [] });
   });
 });
 

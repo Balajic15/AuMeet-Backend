@@ -9,6 +9,7 @@ import { env } from './config/env.js';
 import { connectDb, disconnectDb } from './db.js';
 import { getAi } from './ai/gemini.js';
 import { findSessionsToProcess, processSession } from './memory/process.js';
+import { consolidateWithRetryCount, findSessionsForKnowledge } from './memory/knowledge.js';
 import { sendFollowUps } from './memory/followup.js';
 import { purgeOldContent } from './memory/retention.js';
 import { planFollowThrough, planOverdueNudges, runDueActions } from './services/followThrough.js';
@@ -69,12 +70,29 @@ async function main() {
       if (job.name === 'sweep') {
         const ids = await findSessionsToProcess();
         for (const id of ids) await enqueueSession(queue, id);
-        return { queued: ids.length };
+        // Organisational memory for sessions processed before it existed (or whose consolidation failed):
+        // oldest first, one at a time, so each thread's history builds in order.
+        let knowledge = 0;
+        for (const id of await findSessionsForKnowledge(5)) {
+          try {
+            await consolidateWithRetryCount(id, ai);
+            knowledge++;
+          } catch (err) {
+            logger.warn({ err, sessionId: id }, 'knowledge consolidation failed');
+          }
+        }
+        return { queued: ids.length, knowledge };
       }
       if (job.name === 'process-session') {
         const { sessionId } = job.data as ProcessSessionJob;
         const res = await processSession(sessionId, ai);
         logger.info({ sessionId, chunks: res.chunks, skipped: res.skipped }, 'session processed');
+        // Organisational memory: link this session's decisions, commitments and updates to what the team knows.
+        try {
+          await consolidateWithRetryCount(sessionId, ai);
+        } catch (err) {
+          logger.warn({ err, sessionId }, 'knowledge consolidation failed (the sweep retries)');
+        }
         if (res.recap) {
           // A failed email must not fail (and re-run) the memory job.
           try {

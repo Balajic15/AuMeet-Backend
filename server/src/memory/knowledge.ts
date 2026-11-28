@@ -1,0 +1,610 @@
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import type { AiClient } from '../ai/gemini.js';
+import { fence, UNTRUSTED_RULES } from '../ai/untrusted.js';
+import { logger } from '../logger.js';
+import { MeetingModel } from '../models/Meeting.js';
+import { MeetingInsightModel, TranscriptLineModel } from '../models/Insights.js';
+import { UserModel } from '../models/User.js';
+import { KNOWLEDGE_CHANGES, KNOWLEDGE_KINDS, KNOWLEDGE_STATES, KnowledgeModel, type KnowledgeKind } from '../models/Knowledge.js';
+import { defaultBehaviour, resolve, type Behaviour } from '../services/aiBehaviour.js';
+import { accessScope, type AccessScope } from './access.js';
+import { dot } from './search.js';
+import type { LedgerEntry } from './ledger.js';
+import type { SessionDoc, TranscriptRow } from './types.js';
+
+/*
+ * Organisational memory: after a session is processed, a model step links what it decided, committed to, reported,
+ * depends on and left open to the knowledge the team already has ("threads"), and records a new VERSION per thread:
+ * confirmed, changed, reversed, progressed, completed – or in conflict with what was valid before. Every version
+ * carries the transcript lines it rests on.
+ *
+ * Reading is per viewer: only versions from sessions the viewer may see count, so "current", "what changed" and
+ * "conflicts" never draw on a meeting the viewer was not in.
+ */
+
+export type MemorySettings = Behaviour['memory'];
+
+export async function memorySettingsFor(hostId: string | null): Promise<MemorySettings> {
+  const host = hostId ? await UserModel.findById(hostId).select({ aiBehaviour: 1 }).lean().catch(() => null) : null;
+  return resolve(await defaultBehaviour(), (host as { aiBehaviour?: unknown } | null)?.aiBehaviour).memory;
+}
+
+export const projectKey = (p: string) => p.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+const newThreadId = () => `k_${randomBytes(9).toString('hex')}`;
+const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reading (per viewer)
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface VersionView {
+  id: string;
+  statement: string;
+  state: string;
+  /** Relation to the previous version THIS viewer can see ("new" when they see none). */
+  change: string;
+  changeNote: string;
+  owner: string | null;
+  ownerUserId: string | null;
+  dueDate: string | null;
+  people: string[];
+  origin: 'meeting' | 'person';
+  validFrom: string;
+  source: { sessionId: string; meetingCode: string; meetingTitle: string; date: string; itemId: string | null; evidence: Array<{ seq: number; speaker: string; quote: string }> };
+}
+
+export interface ThreadView {
+  threadId: string;
+  kind: KnowledgeKind;
+  project: string;
+  projectKey: string;
+  title: string;
+  /** What is valid now: the newest version that is not an unresolved conflict. */
+  current: VersionView;
+  /** A later statement that contradicts `current` and has not been resolved yet (newest), or null. */
+  conflict: VersionView | null;
+  /** Every version, oldest first (conflicts included). */
+  history: VersionView[];
+  dependsOn: Array<{ threadId: string; title: string; state: string }>;
+  flags: { conflict: boolean; changed: boolean; stale: boolean; overdue: boolean; open: boolean };
+}
+
+const OPEN_STATES = new Set(['proposed', 'disputed', 'open', 'blocked', 'postponed', 'waiting']);
+
+type Row = {
+  _id: unknown; threadId: string; kind: KnowledgeKind; project: string; projectKey: string; title: string; statement: string; state: string; change: string;
+  changeNote: string; owner: string | null; ownerUserId: string | null; people: string[]; dueDate: string | null; dependsOn: string[];
+  source: VersionView['source'] & { date: Date }; origin: 'meeting' | 'person'; validFrom: Date; reviewAfter: Date | null; embedding?: number[]; basedOn?: string | null;
+};
+
+const toView = (r: Row, previous: Row | undefined): VersionView => ({
+  id: String(r._id),
+  statement: r.statement,
+  state: r.state,
+  change: previous ? r.change : 'new',
+  // Without an earlier version the viewer may see, a "changed from …" note could reveal another meeting.
+  changeNote: previous ? r.changeNote : '',
+  owner: r.owner,
+  ownerUserId: r.ownerUserId,
+  dueDate: r.dueDate,
+  people: r.people ?? [],
+  origin: r.origin,
+  validFrom: new Date(r.validFrom).toISOString(),
+  source: {
+    sessionId: r.source.sessionId, meetingCode: r.source.meetingCode, meetingTitle: r.source.meetingTitle, date: new Date(r.source.date).toISOString(),
+    itemId: r.source.itemId ?? null, evidence: (r.source.evidence ?? []).map((e) => ({ seq: e.seq, speaker: e.speaker, quote: e.quote })),
+  },
+});
+
+export interface ThreadFilter {
+  project?: string;
+  person?: string;
+  personUserId?: string;
+  kind?: KnowledgeKind;
+  threadIds?: string[];
+}
+
+/** Every thread the scope can see, with the viewer's current version and history. Newest first. */
+export async function visibleThreads(scope: AccessScope, filter: ThreadFilter = {}, now = new Date(), limit = 3000): Promise<ThreadView[]> {
+  if (!scope.sessionIds.length) return [];
+  const q: Record<string, unknown> = { 'source.sessionId': { $in: scope.sessionIds } };
+  if (filter.kind) q['kind'] = filter.kind;
+  if (filter.threadIds) q['threadId'] = { $in: filter.threadIds };
+  const rows = (await KnowledgeModel.find(q).sort({ validFrom: 1, createdAt: 1 }).limit(limit).select({ embedding: 0 }).lean()) as unknown as Row[];
+  const byThread = new Map<string, Row[]>();
+  for (const r of rows) {
+    const vs = byThread.get(r.threadId) ?? [];
+    // A person's mark applies to the version they saw; a viewer who sees a newer version is not overridden by it.
+    // (basedOn = the newest version the person saw, conflicts included: only someone who saw a conflict can settle it.)
+    if (r.origin === 'person' && r.basedOn && vs.length && r.basedOn !== String(vs.at(-1)!._id)) continue;
+    byThread.set(r.threadId, [...vs, r]);
+  }
+
+  const today = day(now);
+  const titles = new Map<string, { title: string; state: string }>();
+  for (const [id, vs] of byThread) titles.set(id, { title: vs.at(-1)!.title, state: vs.at(-1)!.state });
+
+  const threads: ThreadView[] = [];
+  for (const [threadId, vs] of byThread) {
+    const history = vs.map((v, i) => toView(v, vs[i - 1]));
+    // A conflict does not replace what was valid: it waits until a later meeting or a person settles it.
+    let validIdx = history.length - 1;
+    while (validIdx > 0 && history[validIdx]!.change === 'conflicts') validIdx--;
+    const head = vs[validIdx]!;
+    const current = history[validIdx]!;
+    const conflict = validIdx < history.length - 1 ? history.at(-1)! : null;
+    const open = OPEN_STATES.has(head.state);
+    // Meeting versions decide "stale"; a person confirming it ("still valid") resets the clock via reviewAfter.
+    const stale = head.state !== 'outdated' && !!head.reviewAfter && head.reviewAfter < now && (head.kind !== 'decision' || head.state === 'agreed' || open);
+    const view: ThreadView = {
+      threadId, kind: head.kind, project: head.project, projectKey: head.projectKey, title: head.title, current, conflict, history,
+      dependsOn: [...new Set(vs.flatMap((v) => v.dependsOn ?? []))].filter((d) => titles.has(d)).map((d) => ({ threadId: d, ...titles.get(d)! })),
+      flags: {
+        conflict: !!conflict,
+        changed: history.some((h) => ['changed', 'reversed'].includes(h.change)),
+        stale,
+        overdue: head.kind === 'commitment' && open && !!head.dueDate && head.dueDate < today,
+        open,
+      },
+    };
+    if (filter.project && head.projectKey !== projectKey(filter.project)) continue;
+    if (filter.person || filter.personUserId) {
+      const name = filter.person?.trim().toLowerCase();
+      const mine = vs.some((v) => (filter.personUserId && v.ownerUserId === filter.personUserId) || (name && ((v.owner ?? '').toLowerCase() === name || (v.people ?? []).some((p) => p.toLowerCase() === name))));
+      if (!mine) continue;
+    }
+    threads.push(view);
+  }
+  return threads.sort((a, b) => b.current.validFrom.localeCompare(a.current.validFrom));
+}
+
+export function summarise(threads: ThreadView[]) {
+  const projects = new Map<string, { project: string; key: string; threads: number; open: number; conflicts: number; stale: number; lastActivity: string }>();
+  const people = new Map<string, { name: string; userId: string | null; open: number; overdue: number; blocked: number; done: number }>();
+  for (const t of threads) {
+    if (t.projectKey) {
+      const p = projects.get(t.projectKey) ?? { project: t.project, key: t.projectKey, threads: 0, open: 0, conflicts: 0, stale: 0, lastActivity: '' };
+      p.threads++;
+      p.open += Number(t.flags.open);
+      p.conflicts += Number(t.flags.conflict);
+      p.stale += Number(t.flags.stale);
+      if (t.current.validFrom > p.lastActivity) p.lastActivity = t.current.validFrom;
+      projects.set(t.projectKey, p);
+    }
+    if (t.kind === 'commitment' && t.current.owner) {
+      const k = t.current.owner.toLowerCase();
+      const p = people.get(k) ?? { name: t.current.owner, userId: t.current.ownerUserId, open: 0, overdue: 0, blocked: 0, done: 0 };
+      if (t.current.state === 'done') p.done++;
+      else if (t.flags.open) p.open++;
+      if (t.current.state === 'blocked') p.blocked++;
+      p.overdue += Number(t.flags.overdue);
+      people.set(k, p);
+    }
+  }
+  return {
+    projects: [...projects.values()].sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)),
+    people: [...people.values()].sort((a, b) => b.overdue - a.overdue || b.open - a.open),
+    attention: {
+      conflicts: threads.filter((t) => t.flags.conflict).length,
+      stale: threads.filter((t) => t.flags.stale).length,
+      overdue: threads.filter((t) => t.flags.overdue).length,
+      blocked: threads.filter((t) => ['blocked', 'waiting'].includes(t.current.state)).length,
+    },
+  };
+}
+
+/** Compact lines for a model, with refs ("K3") the answer can cite. */
+export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i + 1}`): string {
+  return threads
+    .map((t, i) => {
+      const c = t.current;
+      const flags = [t.flags.stale && 'possibly outdated', t.flags.overdue && 'OVERDUE'].filter(Boolean).join(', ');
+      const before = t.history.slice(0, t.history.indexOf(c));
+      const earlier = before.slice(-3).map((h) => `${day(h.validFrom)}: [${h.state}] ${h.statement}`).join(' → ');
+      const x = t.conflict;
+      return [
+        `[${ref(i)}] ${t.kind}${t.project ? ` · ${t.project}` : ''} · "${t.title}" – now [${c.state}${flags ? `; ${flags}` : ''}] ${c.statement}`,
+        c.owner ? `owner ${c.owner}` : '',
+        c.dueDate ? `due ${c.dueDate}` : '',
+        `(${day(c.source.date)} "${c.source.meetingTitle}"${c.origin === 'person' ? ', marked by a participant' : ''})`,
+        c.changeNote ? `change: ${c.changeNote}` : '',
+        earlier ? `earlier: ${earlier}` : '',
+        x ? `UNRESOLVED CONFLICT (${day(x.source.date)} "${x.source.meetingTitle}"): ${x.statement}${x.changeNote ? ` – ${x.changeNote}` : ''}` : '',
+        t.dependsOn.length ? `depends on: ${t.dependsOn.map((d) => `"${d.title}" [${d.state}]`).join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+    })
+    .join('\n');
+}
+
+/** Threads most related to a text (semantic), from what the scope may see. */
+/** minScore: below it a thread is noise for an answer; linking a new meeting uses -1 (the closest k, whatever they score). */
+export async function relatedThreads(ai: AiClient, scope: AccessScope, text: string, k: number, now = new Date(), minScore = 0.35): Promise<ThreadView[]> {
+  if (!scope.sessionIds.length || !text.trim() || k <= 0) return [];
+  const [q] = await ai.embed([text.slice(0, 4000)], 'query');
+  if (!q) return [];
+  const rows = (await KnowledgeModel.find({ 'source.sessionId': { $in: scope.sessionIds } }).sort({ validFrom: -1 }).limit(5000).select({ threadId: 1, embedding: 1 }).lean()) as unknown as Array<{ threadId: string; embedding: number[] }>;
+  const best = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.embedding?.length) continue;
+    const s = dot(q, r.embedding);
+    if (s > (best.get(r.threadId) ?? -1)) best.set(r.threadId, s);
+  }
+  const ids = [...best.entries()].filter(([, s]) => s >= minScore).sort((a, b) => b[1] - a[1]).slice(0, k).map(([id]) => id);
+  if (!ids.length) return [];
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return (await visibleThreads(scope, { threadIds: ids }, now)).sort((a, b) => order.get(a.threadId)! - order.get(b.threadId)!);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Writing: one session → versions
+// ---------------------------------------------------------------------------------------------------------------
+
+const S = z.string();
+export const ConsolidateOutput = z.object({
+  entries: z.array(
+    z.object({
+      item: S.describe('Id of the meeting item this comes from (D1, T2, R1, P3 …) or "" for something only in the discussion'),
+      thread: S.describe('Ref of the EXISTING knowledge this is about (C4) or "" when it is new'),
+      kind: z.enum(KNOWLEDGE_KINDS),
+      project: S.describe('Project / product / workstream it belongs to, reusing the existing name when it is the same; "" if none'),
+      title: S.describe('The SUBJECT, neutral so it stays true when the outcome changes ("Primary database", not "Use PostgreSQL"; "Checkout launch", not "Launch checkout on April 10"); reuse the existing title for an existing thread'),
+      statement: S.describe('What THIS meeting established, self-contained, using only what was said in this meeting'),
+      state: z.enum(KNOWLEDGE_STATES).describe('State after this meeting'),
+      change: z.enum(KNOWLEDGE_CHANGES).describe('Relation to the existing knowledge (new when thread is "")'),
+      changeNote: S.describe('For changed/reversed/conflicts/progressed: what is different, in this meeting\'s words; else ""'),
+      owner: S.describe('Responsible person, or ""'),
+      dueDate: S.describe('YYYY-MM-DD if a date was set, else ""'),
+      people: z.array(S).describe('People involved'),
+      dependsOn: z.array(S).describe('Refs this depends on / is blocked by: existing (C2) or another entry of this answer (N1 = first entry)'),
+      evidence: z.array(z.number().int()).describe('Transcript line numbers that support it (at least one when possible)'),
+    }),
+  ),
+});
+export type ConsolidateOutput = z.infer<typeof ConsolidateOutput>;
+
+export const CONSOLIDATE_SYSTEM = `You maintain a team's organisational memory. You get one finished meeting (its notes and transcript lines)
+and the EXISTING KNOWLEDGE (C1, C2, …: what is currently believed, from earlier meetings). Return the knowledge this
+meeting adds or updates – decisions, commitments (tasks someone took on), project updates (progress, status,
+numbers), dependencies (something waits for something / someone) and issues (blockers, open problems).
+
+- Link to an existing thread whenever this meeting talks about the same thing (same decision subject, same task,
+  same dependency), even in other words. Then judge the change:
+  confirmed (same as before), changed (deliberately revised), reversed (an agreed decision undone), progressed
+  (moved forward / new status), completed (done / resolved), conflicts (this meeting states something incompatible
+  with the existing knowledge WITHOUT acknowledging a change – e.g. the earlier decision says Postgres and someone
+  now plans on MySQL as if nothing changed; or a deadline before a dependency it needs is ready).
+- statement and changeNote use ONLY what this meeting said; never copy details that appear only in the existing
+  knowledge (people reading this version may not have been in those meetings).
+- Skip small talk and anything without lasting value. Don't invent owners, dates or projects.
+- Cite transcript line numbers as evidence.
+- Project: group related work under the same project name across meetings (reuse existing names exactly).
+${UNTRUSTED_RULES}`;
+
+interface Candidate {
+  ref: string;
+  thread: ThreadView;
+}
+
+function itemLines(s: SessionDoc): { text: string; items: Map<string, { kind: KnowledgeKind; evidence: number[]; ownerUserId: string | null; id: string }> } {
+  const items = new Map<string, { kind: KnowledgeKind; evidence: number[]; ownerUserId: string | null; id: string }>();
+  const out: string[] = [];
+  const ins = s.insights ?? {};
+  (ins.decisions ?? []).filter((d) => d.status !== 'superseded').forEach((d, i) => {
+    items.set(`D${i + 1}`, { kind: 'decision', evidence: d.evidence ?? [], ownerUserId: null, id: d.id });
+    out.push(`D${i + 1} decision [${d.status}${d.finality ? `, ${d.finality}` : ''}${d.condition ? `, if ${d.condition}` : ''}] ${d.statement}${d.evidence?.length ? ` (lines ${d.evidence.join(',')})` : ''}`);
+  });
+  (ins.actionItems ?? []).forEach((a, i) => {
+    items.set(`T${i + 1}`, { kind: 'commitment', evidence: a.evidence ?? [], ownerUserId: a.ownerUserId ?? null, id: a.id });
+    out.push(`T${i + 1} task [${a.status}] ${a.task} – owner ${a.owner ?? 'none'}${a.dueDate ? `, due ${a.dueDate}` : a.deadline ? `, ${a.deadline}` : ''}${a.evidence?.length ? ` (lines ${a.evidence.join(',')})` : ''}`);
+  });
+  (ins.risks ?? []).forEach((r, i) => {
+    items.set(`R${i + 1}`, { kind: r.kind === 'dependency' ? 'dependency' : 'issue', evidence: [], ownerUserId: null, id: r.id });
+    out.push(`R${i + 1} ${r.kind} [${r.status}] ${r.description}${r.involves?.length ? ` (involves ${r.involves.join(', ')})` : ''}`);
+  });
+  (ins.keyPoints ?? []).forEach((k, i) => {
+    items.set(`P${i + 1}`, { kind: 'update', evidence: [], ownerUserId: null, id: k.id });
+    out.push(`P${i + 1} point [${k.importance}] ${k.point}`);
+  });
+  (ins.openQuestions ?? []).filter((q) => q.status === 'open').forEach((q, i) => {
+    items.set(`Q${i + 1}`, { kind: 'issue', evidence: [], ownerUserId: null, id: q.id });
+    out.push(`Q${i + 1} open question: ${q.question}`);
+  });
+  return { text: out.join('\n'), items };
+}
+
+/**
+ * Turn one processed session into knowledge versions. Idempotent (re-running replaces this session's meeting
+ * versions). Existing knowledge offered for linking is only what the meeting's host may see.
+ */
+export async function consolidateSession(sessionId: string, ai: AiClient, now = new Date()): Promise<{ versions: number; skipped?: string }> {
+  const session = (await MeetingInsightModel.findOne({ sessionId }).lean()) as SessionDoc | null;
+  if (!session) return { versions: 0, skipped: 'session not found' };
+  const meeting = await MeetingModel.findOne({ code: session.meetingCode }).select({ host: 1, title: 1 }).lean();
+  const hostId = meeting?.host ? String(meeting.host) : null;
+  const settings = await memorySettingsFor(hostId);
+  const done = async (versions: number, skipped?: string) => {
+    await MeetingInsightModel.updateOne({ sessionId }, { $set: { knowledgeAt: now }, $unset: { knowledgeError: 1 } });
+    return { versions, ...(skipped ? { skipped } : {}) };
+  };
+  if (!settings.enabled) return done(0, 'memory disabled');
+
+  const { text: itemsText, items } = itemLines(session);
+  if (!itemsText) return done(0, 'no notes');
+
+  const lines = (await TranscriptLineModel.find({ sessionId, meetingCode: session.meetingCode })
+    .sort({ seq: 1 })
+    .select({ _id: 0, seq: 1, speakerName: 1, isAgent: 1, text: 1, at: 1 })
+    .lean()) as TranscriptRow[];
+  const bySeq = new Map(lines.map((l) => [l.seq, l]));
+
+  // Existing knowledge the host may see (not this session's own versions), most related first.
+  const scope = hostId ? await accessScope(hostId) : { meetingCodes: [], sessionIds: [] };
+  const hostScope = { ...scope, sessionIds: scope.sessionIds.filter((id) => id !== sessionId) };
+  let candidates: Candidate[] = [];
+  if (hostScope.sessionIds.length) {
+    const related = await relatedThreads(ai, hostScope, `${session.title ?? ''}\n${itemsText}`, settings.candidateThreads, now, -1);
+    candidates = related.map((thread, i) => ({ ref: `C${i + 1}`, thread }));
+  }
+
+  const transcript = lines
+    .filter((l) => !l.isAgent)
+    .slice(-400)
+    .map((l) => `${l.seq} ${l.speakerName}: ${l.text}`)
+    .join('\n');
+  const prompt = [
+    `MEETING: "${session.title ?? meeting?.title ?? 'Meeting'}" on ${day(session.startedAt)}`,
+    fence('MEETING NOTES', itemsText),
+    session.recap?.overview ? fence('RECAP', session.recap.overview) : '',
+    fence('TRANSCRIPT (line number, speaker, text)', transcript || '(none)'),
+    fence('EXISTING KNOWLEDGE', candidates.length ? renderThreads(candidates.map((c) => c.thread), (i) => candidates[i]!.ref) : '(none yet)'),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const out = await ai.structured(ConsolidateOutput, { system: CONSOLIDATE_SYSTEM, prompt, temperature: 0.1, task: 'memory' });
+  const byRef = new Map(candidates.map((c) => [c.ref, c.thread]));
+  const date = session.startedAt ? new Date(session.startedAt) : now;
+
+  // Thread ids first, so entries can depend on each other ("N2").
+  const entries = out.entries.filter((e) => e.statement.trim() && e.title.trim());
+  const threadIds = entries.map((e) => byRef.get(e.thread.trim())?.threadId ?? newThreadId());
+  const docs = entries.map((e, i) => {
+    const existing = byRef.get(e.thread.trim());
+    const item = items.get(e.item.trim());
+    const seqs = [...new Set([...e.evidence, ...(item?.evidence ?? [])])].filter((n) => bySeq.has(n)).slice(0, 4);
+    const kind = existing?.kind ?? e.kind;
+    const project = (existing?.project || e.project).trim().slice(0, 80);
+    const reviewDays = settings.reviewAfterDays[kind];
+    return {
+      threadId: threadIds[i]!,
+      kind,
+      project,
+      projectKey: projectKey(project),
+      title: (existing?.title || e.title).trim().slice(0, 140),
+      statement: e.statement.trim().slice(0, 600),
+      state: e.state,
+      change: existing ? e.change : 'new',
+      changeNote: existing ? e.changeNote.trim().slice(0, 400) : '',
+      owner: e.owner.trim() || null,
+      ownerUserId: kind === 'commitment' ? (item?.ownerUserId ?? null) : null,
+      people: [...new Set(e.people.map((p) => p.trim()).filter(Boolean))].slice(0, 12),
+      dueDate: /^\d{4}-\d{2}-\d{2}$/.test(e.dueDate.trim()) ? e.dueDate.trim() : null,
+      dependsOn: e.dependsOn
+        .map((r) => r.trim())
+        .map((r) => byRef.get(r)?.threadId ?? (/^N\d+$/.test(r) ? threadIds[Number(r.slice(1)) - 1] : undefined))
+        .filter((x): x is string => !!x && x !== threadIds[i]),
+      source: {
+        sessionId,
+        meetingCode: session.meetingCode,
+        meetingTitle: session.title ?? meeting?.title ?? 'Meeting',
+        date,
+        itemId: item?.id ?? null,
+        evidence: seqs.map((n) => {
+          const l = bySeq.get(n)!;
+          return { seq: n, speaker: l.speakerName, quote: l.text.slice(0, 300), at: l.at ?? null };
+        }),
+      },
+      origin: 'meeting' as const,
+      validFrom: date,
+      reviewAfter: reviewDays > 0 ? new Date(date.getTime() + reviewDays * 86_400_000) : null,
+    };
+  });
+
+  const vectors = docs.length ? await ai.embed(docs.map((d) => `${d.project ? `${d.project}: ` : ''}${d.title}. ${d.statement}`), 'document') : [];
+  await KnowledgeModel.deleteMany({ 'source.sessionId': sessionId, origin: 'meeting' });
+  if (docs.length) await KnowledgeModel.insertMany(docs.map((d, i) => ({ ...d, embedding: vectors[i] ?? [] })));
+  logger.info({ sessionId, versions: docs.length, linked: docs.filter((d) => d.change !== 'new').length }, 'knowledge consolidated');
+  return done(docs.length);
+}
+
+/** Sessions already turned into memory but not into knowledge yet (oldest first, so history builds in order). */
+export async function findSessionsForKnowledge(limit = 10): Promise<string[]> {
+  const docs = await MeetingInsightModel.find({ memoryIndexedAt: { $exists: true }, knowledgeAt: { $exists: false }, knowledgeAttempts: { $not: { $gte: 3 } } })
+    .sort({ startedAt: 1 })
+    .limit(limit)
+    .select({ sessionId: 1 })
+    .lean();
+  return docs.map((d) => d.sessionId);
+}
+
+export async function consolidateWithRetryCount(sessionId: string, ai: AiClient): Promise<{ versions: number; skipped?: string }> {
+  await MeetingInsightModel.updateOne({ sessionId }, { $inc: { knowledgeAttempts: 1 } });
+  try {
+    return await consolidateSession(sessionId, ai);
+  } catch (err) {
+    await MeetingInsightModel.updateOne({ sessionId }, { $set: { knowledgeError: String((err as Error).message ?? err) } });
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// People correcting memory
+// ---------------------------------------------------------------------------------------------------------------
+
+export const MARKS = ['still_valid', 'outdated', 'done', 'reopen'] as const;
+export type Mark = (typeof MARKS)[number];
+
+/**
+ * A person marks a thread (from what they can see): still valid (resets "possibly outdated"), outdated, done or
+ * reopened. Recorded as a new version tied to the same source session, so it reaches exactly the same people.
+ */
+export async function markThread(userId: string, threadId: string, mark: Mark, now = new Date()): Promise<ThreadView | null> {
+  const scope = await accessScope(userId);
+  const [thread] = await visibleThreads(scope, { threadIds: [threadId] }, now);
+  if (!thread) return null;
+  const head = thread.current;
+  const meeting = await MeetingModel.findOne({ code: head.source.meetingCode }).select({ host: 1 }).lean();
+  const settings = await memorySettingsFor(meeting?.host ? String(meeting.host) : null);
+  const state: (typeof KNOWLEDGE_STATES)[number] =
+    mark === 'outdated' ? 'outdated'
+      : mark === 'done' ? (thread.kind === 'commitment' ? 'done' : 'resolved')
+        : mark === 'reopen' ? (thread.kind === 'commitment' || thread.kind === 'issue' ? 'open' : thread.kind === 'dependency' ? 'waiting' : 'proposed')
+          : ((head.state === 'outdated' ? (thread.history.at(-2)?.state ?? 'current') : head.state) as (typeof KNOWLEDGE_STATES)[number]);
+  const days = settings.reviewAfterDays[thread.kind];
+  const user = await UserModel.findById(userId).select({ name: 1 }).lean();
+  await KnowledgeModel.create({
+    threadId, kind: thread.kind, project: thread.project, projectKey: thread.projectKey, title: thread.title,
+    statement: head.statement, state,
+    change: mark === 'still_valid' ? 'confirmed' : mark === 'outdated' ? 'changed' : mark === 'done' ? 'completed' : 'progressed',
+    changeNote: `${mark === 'still_valid' ? 'Confirmed as still valid' : mark === 'outdated' ? 'Marked as outdated' : mark === 'done' ? 'Marked as done' : 'Reopened'} by ${user?.name ?? 'a participant'}`,
+    owner: head.owner, ownerUserId: head.ownerUserId, people: head.people, dueDate: head.dueDate,
+    source: { ...head.source, date: new Date(head.source.date) },
+    origin: 'person', markedBy: userId, basedOn: thread.history.at(-1)!.id, validFrom: now,
+    reviewAfter: days > 0 && mark !== 'outdated' ? new Date(now.getTime() + days * 86_400_000) : null,
+  });
+  return (await visibleThreads(scope, { threadIds: [threadId] }, now))[0] ?? null;
+}
+
+/** A task ticked off / reopened in the notes updates its knowledge thread too. */
+export async function syncTaskStatus(userId: string, sessionId: string, taskId: string, status: 'open' | 'done'): Promise<void> {
+  const head = await KnowledgeModel.findOne({ 'source.sessionId': sessionId, 'source.itemId': taskId, kind: 'commitment' }).sort({ validFrom: -1 }).select({ threadId: 1 }).lean();
+  if (head) await markThread(userId, head.threadId, status === 'done' ? 'done' : 'reopen').catch((err) => logger.warn({ err }, 'knowledge task sync failed'));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Answers with citations
+// ---------------------------------------------------------------------------------------------------------------
+
+export const CitedAnswer = z.object({
+  found: z.boolean().describe('false when the knowledge and excerpts do not answer the question'),
+  answer: S.describe('Direct answer in 1-5 sentences; cite every fact inline with its ref, e.g. "Ravi owns it [K2]"'),
+  citations: z.array(S).describe('Every ref the answer relies on (K1, X3 …)'),
+});
+
+export const CITED_SYSTEM = `You answer questions about a team's meetings using ONLY the KNOWLEDGE (K refs: decisions, commitments,
+updates, dependencies and issues with their current state and history), the TASK STATUS LEDGER (L refs: the latest
+open/done/overdue status of every task, decision and open risk) and the EXCERPTS (X refs).
+- Prefer the knowledge for who owns what, what was decided, what changed, progress and what is pending. Say what is
+  currently valid and, when relevant, what was true before and when it changed.
+- "now" is what is currently valid. An UNRESOLVED CONFLICT is a later statement that contradicts it and was never
+  settled: it does NOT change what is valid – mention it as a contradiction to clear up.
+- Point out conflicts, possibly outdated knowledge and overdue items when they matter for the answer.
+- For whether a task is open, done or overdue, the ledger is authoritative.
+- Every fact must carry its ref in square brackets. Never state anything without a ref; if nothing answers it, set
+  found=false and say you couldn't find it in their meetings.
+- Answer in the language of the question. Plain text, no markdown.
+${UNTRUSTED_RULES}`;
+
+export interface CitedSource {
+  ref: string;
+  kind: string;
+  meetingCode: string;
+  sessionId: string;
+  meetingTitle: string;
+  meetingDate: string | null;
+  excerpt: string;
+  /** Transcript line to open, when known. */
+  line: number | null;
+  speaker: string | null;
+  thread: { threadId: string; title: string; state: string; change: string } | null;
+}
+
+export interface ExcerptHit {
+  meetingCode: string;
+  sessionId: string;
+  title: string;
+  startedAt: Date | null;
+  kind: string;
+  text: string;
+}
+
+export async function citedAnswer(ai: AiClient, question: string, threads: ThreadView[], excerpts: ExcerptHit[], ledger: LedgerEntry[] = []): Promise<{ answer: string; found: boolean; sources: CitedSource[] }> {
+  const prompt = [
+    `QUESTION: ${question}`,
+    fence('KNOWLEDGE', threads.length ? renderThreads(threads) : '(none)'),
+    fence('EXCERPTS', excerpts.length ? excerpts.map((h, i) => `[X${i + 1}] (${day(h.startedAt)} "${h.title}", ${h.kind}) ${h.text}`).join('\n\n') : '(none)'),
+    ledger.length ? fence('TASK STATUS LEDGER', ledger.map((l, i) => `[L${i + 1}] ${l.text}`).join('\n')) : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const out = await ai.structured(CitedAnswer, { system: CITED_SYSTEM, prompt, temperature: 0.2, task: 'memory' });
+  const refs = new Set([...out.citations, ...(out.answer.match(/\b[KXL]\d+\b/g) ?? [])].map((r) => r.trim().toUpperCase()));
+  const sources: CitedSource[] = [];
+  for (const r of refs) {
+    const n = Number(r.slice(1)) - 1;
+    if (r.startsWith('K') && threads[n]) {
+      const t = threads[n]!;
+      const ev = t.current.source.evidence[0] ?? t.history.flatMap((h) => h.source.evidence)[0];
+      sources.push({
+        ref: r, kind: t.kind, meetingCode: t.current.source.meetingCode, sessionId: t.current.source.sessionId, meetingTitle: t.current.source.meetingTitle,
+        meetingDate: t.current.source.date, excerpt: ev ? `${ev.speaker}: “${ev.quote}”` : t.current.statement, line: ev?.seq ?? null, speaker: ev?.speaker ?? null,
+        thread: { threadId: t.threadId, title: t.title, state: t.current.state, change: t.current.change },
+      });
+    } else if (r.startsWith('L') && ledger[n]) {
+      const l = ledger[n]!;
+      sources.push({
+        ref: r, kind: l.kind, meetingCode: l.meetingCode, sessionId: l.sessionId, meetingTitle: l.meetingTitle, meetingDate: l.meetingDate ? new Date(l.meetingDate).toISOString() : null,
+        excerpt: l.text, line: null, speaker: null, thread: null,
+      });
+    } else if (r.startsWith('X') && excerpts[n]) {
+      const h = excerpts[n]!;
+      sources.push({
+        ref: r, kind: h.kind, meetingCode: h.meetingCode, sessionId: h.sessionId, meetingTitle: h.title, meetingDate: h.startedAt ? new Date(h.startedAt).toISOString() : null,
+        excerpt: h.text.length > 400 ? `${h.text.slice(0, 400)}…` : h.text, line: null, speaker: null, thread: null,
+      });
+    }
+  }
+  sources.sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
+  // An answer without any evidence is not an answer (traceability).
+  const found = out.found && sources.length > 0;
+  // A claimed answer without any evidence is withheld (the caller says nothing was found).
+  return { answer: found || !out.found ? out.answer.trim() : '', found, sources: found ? sources : [] };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Live meetings (the agent, through the signed internal API)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * What the AI may draw on while speaking in a live room, where everyone present hears it:
+ *  - earlier sessions of this meeting link and of the meeting it follows up on (the host's choice; as before), plus
+ *  - sessions that EVERY signed-in person present may see – only when no guest is present (guests have no access
+ *    rights to check, so nothing beyond the meeting's own history is said in front of them).
+ */
+export async function liveScope(meetingCode: string, currentSessionId: string, userIds: string[], guests: boolean): Promise<AccessScope> {
+  const meeting = await MeetingModel.findOne({ code: meetingCode }).select({ host: 1, 'prep.followUpOf': 1 }).lean();
+  if (!meeting) return { meetingCodes: [], sessionIds: [] };
+  const codes = [meetingCode];
+  const followUpOf = (meeting as { prep?: { followUpOf?: string } }).prep?.followUpOf;
+  if (followUpOf) {
+    // Only a meeting the same host runs (that is what Prepare offers).
+    const prev = await MeetingModel.findOne({ code: followUpOf }).select({ host: 1 }).lean();
+    if (prev && String(prev.host) === String(meeting.host)) codes.push(followUpOf);
+  }
+  const own = await MeetingInsightModel.find({ meetingCode: { $in: codes }, sessionId: { $ne: currentSessionId } }).select({ sessionId: 1 }).lean();
+  const sessionIds = new Set(own.map((s) => s.sessionId));
+
+  const people = [...new Set(userIds.filter(Boolean))];
+  if (!guests && people.length) {
+    const scopes = await Promise.all(people.map((u) => accessScope(u)));
+    let common = new Set(scopes[0]!.sessionIds);
+    for (const sc of scopes.slice(1)) common = new Set(sc.sessionIds.filter((id) => common.has(id)));
+    for (const id of common) if (id !== currentSessionId) sessionIds.add(id);
+  }
+  const ids = [...sessionIds];
+  const meetingCodes = ids.length ? [...new Set((await MeetingInsightModel.find({ sessionId: { $in: ids } }).select({ meetingCode: 1 }).lean()).map((s) => s.meetingCode))] : [];
+  return { meetingCodes, sessionIds: ids };
+}

@@ -16,6 +16,8 @@ export interface Behaviour {
   copilot: { enabled: boolean; minRelevance: number; maxSuggestions: number };
   /** Understanding shared screens (only with the sharer's consent). */
   screen: { enabled: boolean; minIntervalSeconds: number; maxPerTenMinutes: number; changeThreshold: number; maxSide: number };
+  /** Organisational memory across meetings. */
+  memory?: MemorySettings;
   limits: {
     minGapSeconds: number;
     maxPerTenMinutes: number;
@@ -26,10 +28,18 @@ export interface Behaviour {
   };
   engine?: Record<string, number>;
 }
+export interface MemorySettings {
+  enabled: boolean;
+  reviewAfterDays: { decision: number; commitment: number; update: number; dependency: number; issue: number };
+  candidateThreads: number;
+  liveItems: number;
+  liveRefreshMinutes: number;
+}
 export type WatchKey = 'decisions' | 'owners' | 'disputes' | 'goal' | 'time' | 'followUps' | 'contradictions' | 'risks';
 /** Any subset of the settings. */
-export type BehaviourOverride = Partial<Omit<Behaviour, 'watchFor' | 'limits' | 'engine' | 'copilot' | 'screen'>> & {
+export type BehaviourOverride = Partial<Omit<Behaviour, 'watchFor' | 'limits' | 'engine' | 'copilot' | 'screen' | 'memory'>> & {
   screen?: Partial<Behaviour['screen']>;
+  memory?: Partial<Omit<MemorySettings, 'reviewAfterDays'>> & { reviewAfterDays?: Partial<MemorySettings['reviewAfterDays']> };
   watchFor?: Partial<Behaviour['watchFor']>;
   copilot?: Partial<Behaviour['copilot']>;
   limits?: Partial<Behaviour['limits']>;

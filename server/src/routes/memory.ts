@@ -5,12 +5,15 @@ import { requireAuth } from '../middleware/auth.js';
 import { MeetingModel } from '../models/Meeting.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { accessScope } from '../memory/access.js';
-import { ANSWER_SYSTEM, AnswerOutput, answerPrompt, searchMemory } from '../memory/search.js';
+import { searchMemory } from '../memory/search.js';
 import type { SessionDoc } from '../memory/types.js';
 import { conflict, forbidden, notFound } from '../utils/httpError.js';
-import { buildLedger, renderLedger, type LedgerTask } from '../memory/ledger.js';
+import { buildLedger, ledgerEntries, type LedgerTask } from '../memory/ledger.js';
 import { FollowActionModel, type FollowAction } from '../models/FollowAction.js';
 import { publicAction, reportTaskProgress } from '../services/followThrough.js';
+import { KNOWLEDGE_KINDS } from '../models/Knowledge.js';
+import { citedAnswer, markThread, MARKS, relatedThreads, summarise, syncTaskStatus, visibleThreads } from '../memory/knowledge.js';
+import { badRequest } from '../utils/httpError.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -99,7 +102,10 @@ router.patch('/tasks/:sessionId/:taskId', async (req, res) => {
     { $set: { 'insights.actionItems.$[t].status': status, 'insights.actionItems.$[t].updatedAt': new Date().toISOString() } },
     { arrayFilters: [{ 't.id': taskId }] },
   );
-  if (status !== task.status) void reportTaskProgress(session.meetingCode, sessionId, task, status);
+  if (status !== task.status) {
+    void reportTaskProgress(session.meetingCode, sessionId, task, status);
+    void syncTaskStatus(uid, sessionId, taskId, status);
+  }
   res.json({ ok: true, status });
 });
 
@@ -145,32 +151,60 @@ router.get('/follow-through', async (req, res) => {
 
 const AskBody = z.object({ question: z.string().trim().min(3).max(500) });
 
-/** "What did we decide about the database?" – answered from the user's own meetings. */
+/**
+ * "What did we decide about the database?" – answered from the knowledge and discussion of the user's own meetings,
+ * every fact with a citation to the meeting and transcript line it comes from.
+ */
 router.post('/ask', async (req, res) => {
   const { question } = AskBody.parse(req.body);
   const ai = getAi(); // 503 if not configured
   const scope = await accessScope(req.auth!.sub);
-  const [hits, ledger] = await Promise.all([searchMemory(ai, scope, question, 8), buildLedger(scope.sessionIds)]);
-  const ledgerText = renderLedger(ledger);
-
-  if (hits.length === 0 && !ledgerText) {
-    res.json({ answer: "I couldn't find anything about that in your meetings.", sources: [] });
+  const [threads, hits, ledger] = await Promise.all([relatedThreads(ai, scope, question, 12), searchMemory(ai, scope, question, 6), buildLedger(scope.sessionIds)]);
+  const entries = ledgerEntries(ledger, 120);
+  if (!threads.length && !hits.length && !entries.length) {
+    res.json({ answer: "I couldn't find anything about that in your meetings.", found: false, sources: [] });
     return;
   }
+  const out = await citedAnswer(ai, question, threads, hits, entries);
+  res.json({ ...out, answer: out.answer || "I couldn't find a sourced answer to that in your meetings." });
+});
 
-  const out = await ai.structured(AnswerOutput, { system: ANSWER_SYSTEM, prompt: answerPrompt(question, hits, ledgerText), temperature: 0.2 });
-  const used = [...new Set(out.sources)].filter((n) => n >= 1 && n <= hits.length).map((n) => hits[n - 1]!);
-  res.json({
-    answer: out.answer.trim(),
-    sources: used.map((h) => ({
-      meetingCode: h.meetingCode,
-      sessionId: h.sessionId,
-      meetingTitle: h.title,
-      meetingDate: h.startedAt,
-      kind: h.kind,
-      excerpt: h.text.length > 400 ? `${h.text.slice(0, 400)}…` : h.text,
-    })),
-  });
+const KnowledgeQuery = z.object({
+  project: z.string().trim().max(80).optional(),
+  person: z.string().trim().max(80).optional(),
+  mine: z.enum(['1', 'true']).optional(),
+  kind: z.enum(KNOWLEDGE_KINDS).optional(),
+  view: z.enum(['all', 'attention', 'changed']).optional(),
+});
+
+/**
+ * The organisation's knowledge as this user may see it: projects, people's commitments, decision history,
+ * conflicts and possibly outdated items. Every thread shows its current state, its history and its sources.
+ */
+router.get('/knowledge', async (req, res) => {
+  const q = KnowledgeQuery.parse(req.query);
+  const uid = req.auth!.sub;
+  const scope = await accessScope(uid);
+  const all = await visibleThreads(scope);
+  let threads = await visibleThreads(scope, { project: q.project, person: q.person, personUserId: q.mine ? uid : undefined, kind: q.kind });
+  if (q.view === 'attention') threads = threads.filter((t) => t.flags.conflict || t.flags.stale || t.flags.overdue || ['blocked', 'waiting'].includes(t.current.state));
+  if (q.view === 'changed') threads = threads.filter((t) => t.flags.changed);
+  res.json({ ...summarise(all), threads: threads.slice(0, 200), total: threads.length });
+});
+
+router.get('/knowledge/:threadId', async (req, res) => {
+  const scope = await accessScope(req.auth!.sub);
+  const [thread] = await visibleThreads(scope, { threadIds: [String(req.params.threadId)] });
+  if (!thread) throw notFound('Not found');
+  res.json({ thread });
+});
+
+router.post('/knowledge/:threadId/mark', async (req, res) => {
+  const parsed = z.object({ mark: z.enum(MARKS) }).safeParse(req.body);
+  if (!parsed.success) throw badRequest('mark must be one of ' + MARKS.join(', '));
+  const thread = await markThread(req.auth!.sub, String(req.params.threadId), parsed.data.mark);
+  if (!thread) throw notFound('Not found');
+  res.json({ thread });
 });
 
 export default router;

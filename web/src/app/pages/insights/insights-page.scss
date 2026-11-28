@@ -36,6 +36,7 @@ h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
   border-bottom: 1px solid #222; font-size: 14.5px; line-height: 1.5;
 }
 .transcript li.ai .t-who { color: var(--brand); }
+.transcript li.hl { background: rgba(255, 207, 115, 0.1); box-shadow: inset 3px 0 0 #ffcf73; padding-left: 8px; }
 .t-time { color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .t-who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; em { font-weight: 400; color: var(--text-muted); } }
 .t-text { white-space: pre-wrap; word-wrap: break-word; }

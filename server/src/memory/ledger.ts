@@ -55,6 +55,29 @@ export async function buildLedger(sessionIds: string[], now = new Date(), maxSes
 
 const day = (d: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : '?');
 
+export interface LedgerEntry {
+  text: string;
+  kind: 'task' | 'decision' | 'risk';
+  sessionId: string;
+  meetingCode: string;
+  meetingTitle: string;
+  meetingDate: Date | null;
+}
+
+/** One line per task / decision / open risk (newest meetings first), kept with its source for citations. */
+export function ledgerEntries(l: Ledger, max = 250): LedgerEntry[] {
+  const out: LedgerEntry[] = [];
+  for (const t of l.tasks) {
+    out.push({ kind: 'task', text: `task [${t.status}${t.overdue ? ', OVERDUE' : ''}] "${t.task}" – owner ${t.owner ?? 'none'}${t.dueDate ? `, due ${t.dueDate}` : ''} (${day(t.meetingDate)} "${t.meetingTitle}")`, ...src(t) });
+  }
+  for (const d of l.decisions) out.push({ kind: 'decision', text: `decision [${d.status}] ${d.statement} (${day(d.meetingDate)} "${d.meetingTitle}")`, ...src(d) });
+  for (const r of l.risks) out.push({ kind: 'risk', text: `risk [open, ${r.kind}] ${r.description} (${day(r.meetingDate)} "${r.meetingTitle}")`, ...src(r) });
+  return out.slice(0, max);
+}
+const src = (x: { sessionId: string; meetingCode: string; meetingTitle: string; meetingDate: Date | null }) => ({
+  sessionId: x.sessionId, meetingCode: x.meetingCode, meetingTitle: x.meetingTitle, meetingDate: x.meetingDate,
+});
+
 /** Compact text for the answer model (newest meetings first). */
 export function renderLedger(l: Ledger, maxLines = 250): string {
   const lines: string[] = [];

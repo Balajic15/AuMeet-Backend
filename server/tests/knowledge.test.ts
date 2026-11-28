@@ -1,0 +1,226 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import request from 'supertest';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import type { z } from 'zod';
+import { tokenFrom } from './session.js';
+import type { AiClient } from '../src/ai/gemini.js';
+
+/** Deterministic stand-ins for the model: bag-of-words embeddings and scripted structured answers. */
+const answers: unknown[] = [];
+const prompts: string[] = [];
+const embedText = (t: string) => {
+  const v = new Array(64).fill(0);
+  for (const w of t.toLowerCase().match(/[a-z]{3,}/g) ?? []) {
+    let h = 0;
+    for (const c of w) h = (h * 31 + c.charCodeAt(0)) % 64;
+    v[h] += 1;
+  }
+  const n = Math.sqrt(v.reduce((s, x) => s + x * x, 0)) || 1;
+  return v.map((x) => x / n);
+};
+const fakeAi: AiClient = {
+  async structured<T>(schema: z.ZodType<T>, opts: { prompt: string }) {
+    prompts.push(opts.prompt);
+    const next = answers.shift();
+    if (next === undefined) throw new Error('no scripted answer');
+    return schema.parse(typeof next === 'function' ? next(opts.prompt) : next);
+  },
+  async embed(texts: string[]) {
+    return texts.map(embedText);
+  },
+};
+vi.mock('../src/ai/gemini.js', async (orig) => ({ ...(await orig<typeof import('../src/ai/gemini.js')>()), getAi: () => fakeAi, aiConfigured: () => true }));
+vi.mock('../src/services/livekit.js', async (orig) => ({
+  ...(await orig<typeof import('../src/services/livekit.js')>()),
+  setRoomSettings: vi.fn(async () => {}),
+  ensureAgent: vi.fn(async () => {}),
+  notifyRoom: vi.fn(async () => {}),
+}));
+
+const { createApp } = await import('../src/app.js');
+const { consolidateSession, visibleThreads, markThread, liveScope } = await import('../src/memory/knowledge.js');
+const { accessScope } = await import('../src/memory/access.js');
+const { signInternal } = await import('../src/routes/internal.js');
+const { KnowledgeModel } = await import('../src/models/Knowledge.js');
+
+const app = createApp();
+let mongo: MongoMemoryServer;
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri());
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  await mongo.stop();
+});
+beforeEach(async () => {
+  await mongoose.connection.db!.dropDatabase();
+  await mongoose.connection.syncIndexes();
+  answers.length = 0;
+  prompts.length = 0;
+});
+const db = () => mongoose.connection.db!;
+
+async function user(email: string, name: string) {
+  const res = await request(app).post('/api/auth/register').send({ email, name, password: 'password123' });
+  return { id: res.body.user.id as string, auth: { Authorization: `Bearer ${tokenFrom(res)}` } };
+}
+
+async function session(code: string, sessionId: string, startedAt: string, people: string[], insights: Record<string, unknown>, lines: Array<[string, string]>) {
+  await db().collection('meeting_insights').insertOne({
+    sessionId, meetingCode: code, title: `Session ${sessionId}`, startedAt: new Date(startedAt), endedAt: new Date(startedAt), participantUserIds: people, insights, memoryIndexedAt: new Date(),
+  });
+  await db().collection('transcripts').insertMany(lines.map(([who, text], i) => ({ meetingCode: code, sessionId, seq: i + 1, speakerName: who, isAgent: false, text, at: new Date(startedAt) })));
+}
+
+/** The ref the prompt gave an existing thread with this title (C1, C2 … follow similarity order). */
+const refOf = (prompt: string, title: string) => [...prompt.matchAll(/\[(C\d+)\][^\n]*?"([^"]+)"/g)].find((m) => m[2] === title)?.[1] ?? '';
+
+const entry = (over: Record<string, unknown>) => ({
+  item: '', thread: '', kind: 'decision', project: 'Shop rewrite', title: 'Primary database', statement: '', state: 'agreed', change: 'new', changeNote: '',
+  owner: '', dueDate: '', people: [], dependsOn: [], evidence: [], ...over,
+});
+
+/** Host H runs two meetings: A with Uma (shared) and B alone (private). */
+async function world() {
+  const h = await user('h@test.dev', 'Hana');
+  const u = await user('u@test.dev', 'Uma');
+  const a = (await request(app).post('/api/meetings').set(h.auth).send({ title: 'Architecture' })).body.meeting.code as string;
+  const b = (await request(app).post('/api/meetings').set(h.auth).send({ title: 'Private planning' })).body.meeting.code as string;
+  await session(a, 'sA', '2026-03-02T10:00:00Z', [h.id, u.id], {
+    decisions: [{ id: 'd1', statement: 'Use Postgres as the primary database', status: 'agreed', evidence: [2] }],
+    actionItems: [{ id: 't1', task: 'Set up the Postgres cluster', owner: 'Uma', ownerUserId: u.id, deadline: null, dueDate: '2026-03-20', status: 'open', evidence: [3] }],
+  }, [['Hana', 'Which database?'], ['Hana', "Let's go with Postgres for the shop."], ['Uma', "I'll set up the cluster by March 20."]]);
+  await session(b, 'sB', '2026-05-04T10:00:00Z', [h.id], {
+    decisions: [{ id: 'd9', statement: 'Move the shop to MongoDB', status: 'agreed', evidence: [1] }],
+  }, [['Hana', 'We are moving the shop from Postgres to MongoDB because of the catalogue model.']]);
+  return { h, u, a, b };
+}
+
+describe('organisational memory', () => {
+  it('builds versioned threads with evidence, and each viewer sees only what their meetings support', async () => {
+    const { h, u } = await world();
+    answers.push({
+      entries: [
+        entry({ item: 'D1', statement: 'The shop uses Postgres as its primary database.', evidence: [2] }),
+        entry({ item: 'T1', kind: 'commitment', title: 'Postgres cluster setup', statement: 'Uma sets up the Postgres cluster.', state: 'open', owner: 'Uma', dueDate: '2026-03-20', evidence: [3] }),
+      ],
+    });
+    expect((await consolidateSession('sA', fakeAi)).versions).toBe(2);
+    // B links to A's thread (offered because the host can see A) and records the change.
+    answers.push((p: string) => ({ entries: [entry({ item: 'D1', thread: refOf(p, 'Primary database'), statement: 'The shop moves to MongoDB.', change: 'changed', changeNote: 'Moving from Postgres to MongoDB for the catalogue model', evidence: [1] })] }));
+    await consolidateSession('sB', fakeAi);
+    expect(prompts[1]).toContain('Primary database');
+
+    const host = await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10'));
+    const db1 = host.find((t) => t.title === 'Primary database')!;
+    expect(db1.history.map((v) => v.statement)).toEqual(['The shop uses Postgres as its primary database.', 'The shop moves to MongoDB.']);
+    expect(db1.current).toMatchObject({ change: 'changed', changeNote: expect.stringContaining('MongoDB') });
+    expect(db1.history[0]!.source.evidence[0]).toMatchObject({ seq: 2, speaker: 'Hana', quote: "Let's go with Postgres for the shop." });
+    expect(db1.flags.changed).toBe(true);
+    // The commitment is overdue on May 10 and belongs to the project.
+    expect(host.find((t) => t.kind === 'commitment')!.flags.overdue).toBe(true);
+
+    // Uma was never in B: she sees Postgres as current and no trace of the change.
+    const uma = await visibleThreads(await accessScope(u.id), {}, new Date('2026-05-10'));
+    const db2 = uma.find((t) => t.title === 'Primary database')!;
+    expect(db2.history).toHaveLength(1);
+    expect(db2.current).toMatchObject({ statement: 'The shop uses Postgres as its primary database.', change: 'new', changeNote: '' });
+    expect(JSON.stringify(uma)).not.toContain('MongoDB');
+  });
+
+  it('is idempotent per session and keeps statements from the source meeting only', async () => {
+    await world();
+    const one = { entries: [entry({ item: 'D1', statement: 'Postgres it is.', evidence: [2, 99] })] };
+    answers.push(one, one);
+    await consolidateSession('sA', fakeAi);
+    await consolidateSession('sA', fakeAi);
+    const rows = await KnowledgeModel.find({}).lean();
+    expect(rows).toHaveLength(1);
+    // Line 99 does not exist: evidence is only real transcript lines.
+    expect(rows[0]!.source.evidence.map((e) => e.seq)).toEqual([2]);
+  });
+
+  it('flags conflicts, possibly outdated knowledge, and takes people\'s marks', async () => {
+    const { h, u } = await world();
+    answers.push({ entries: [entry({ item: 'D1', statement: 'Postgres is the primary database.', evidence: [2] })] });
+    await consolidateSession('sA', fakeAi);
+    // Default review period for decisions is 180 days.
+    const later = new Date('2026-10-01');
+    let [t] = await visibleThreads(await accessScope(u.id), {}, later);
+    expect(t!.flags.stale).toBe(true);
+    t = (await markThread(u.id, t!.threadId, 'still_valid', later))!;
+    expect(t.flags.stale).toBe(false);
+    expect(t.current).toMatchObject({ origin: 'person', change: 'confirmed' });
+    // The mark reaches the same audience (the host sees it too).
+    const [ht] = await visibleThreads(await accessScope(h.id), {}, later);
+    expect(ht!.history).toHaveLength(2);
+
+    answers.push((p: string) => ({ entries: [entry({ item: 'D1', thread: refOf(p, 'Primary database'), statement: 'We plan the reporting service on MySQL.', change: 'conflicts', changeNote: 'Plans MySQL as if nothing changed', evidence: [1] })] }));
+    await consolidateSession('sB', fakeAi);
+    const [c] = await visibleThreads(await accessScope(h.id), {}, later);
+    expect(c!.flags.conflict).toBe(true);
+  });
+
+  it('answers with citations to the meeting and transcript line', async () => {
+    const { u } = await world();
+    answers.push({ entries: [entry({ item: 'D1', statement: 'The shop uses Postgres as its primary database.', evidence: [2] })] });
+    await consolidateSession('sA', fakeAi);
+    answers.push({ found: true, answer: 'You agreed on Postgres [K1].', citations: ['K1'] });
+    const r = await request(app).post('/api/memory/ask').set(u.auth).send({ question: 'Which database does the shop use?' });
+    expect(r.body).toMatchObject({ found: true, answer: 'You agreed on Postgres [K1].' });
+    expect(r.body.sources[0]).toMatchObject({ ref: 'K1', meetingTitle: 'Session sA', line: 2, speaker: 'Hana', thread: { title: 'Primary database' } });
+    // A claimed answer with no valid citation is withheld.
+    answers.push({ found: true, answer: 'It is Oracle.', citations: ['K7'] });
+    const bad = await request(app).post('/api/memory/ask').set(u.auth).send({ question: 'Which database does the shop use?' });
+    expect(bad.body.found).toBe(false);
+    expect(bad.body.answer).not.toContain('Oracle');
+  });
+
+  it('lists projects, people and items needing attention; marks need access', async () => {
+    const { u, h } = await world();
+    answers.push({
+      entries: [
+        entry({ item: 'D1', statement: 'Postgres.', evidence: [2] }),
+        entry({ item: 'T1', kind: 'commitment', title: 'Postgres cluster setup', statement: 'Uma sets up the cluster.', state: 'open', owner: 'Uma', dueDate: '2026-03-20', evidence: [3] }),
+      ],
+    });
+    await consolidateSession('sA', fakeAi);
+    const r = await request(app).get('/api/memory/knowledge?view=attention').set(u.auth);
+    expect(r.body.projects[0]).toMatchObject({ project: 'Shop rewrite', threads: 2 });
+    expect(r.body.people[0]).toMatchObject({ name: 'Uma', open: 1, overdue: 1 });
+    expect(r.body.threads.map((t: { title: string }) => t.title)).toContain('Postgres cluster setup');
+    const mine = await request(app).get('/api/memory/knowledge?mine=1').set(u.auth);
+    expect(mine.body.threads.map((t: { kind: string }) => t.kind)).toEqual(['commitment']);
+    // Ticking the task off in the notes updates the memory.
+    await request(app).patch('/api/memory/tasks/sA/t1').set(u.auth).send({ status: 'done' });
+    await new Promise((x) => setTimeout(x, 300));
+    const after = await request(app).get('/api/memory/knowledge?kind=commitment').set(h.auth);
+    expect(after.body.threads[0].current.state).toBe('done');
+    // A stranger can't mark it.
+    const x = await user('x@test.dev', 'Xavi');
+    const id = after.body.threads[0].threadId;
+    expect((await request(app).post(`/api/memory/knowledge/${id}/mark`).set(x.auth).send({ mark: 'outdated' })).status).toBe(404);
+  });
+
+  it('live rooms: own history always; other meetings only what everyone present may see, and never with guests', async () => {
+    const { h, u, a, b } = await world();
+    const c = (await request(app).post('/api/meetings').set(h.auth).send({ title: 'Weekly' })).body.meeting.code as string;
+    expect((await liveScope(c, 'now', [h.id], false)).sessionIds.sort()).toEqual(['sA', 'sB']);
+    expect((await liveScope(c, 'now', [h.id, u.id], false)).sessionIds).toEqual(['sA']);
+    expect((await liveScope(c, 'now', [h.id], true)).sessionIds).toEqual([]);
+    // The meeting's own earlier sessions are part of the room's memory (the host's choice).
+    expect((await liveScope(b, 'now', [u.id], true)).sessionIds).toEqual(['sB']);
+    void a;
+
+    answers.push({ entries: [entry({ item: 'D1', statement: 'Postgres is the primary database.', evidence: [2] })] });
+    await consolidateSession('sA', fakeAi);
+    const raw = JSON.stringify({ meetingCode: c, sessionId: 'now', userIds: [h.id, u.id], guests: false, query: 'database for the shop' });
+    const r = await request(app).post('/api/internal/memory/context').set('content-type', 'application/json').set('x-aumeet-signature', signInternal(raw)).send(raw);
+    expect(r.body.threads[0]).toMatchObject({ title: 'Primary database', state: 'agreed' });
+    const withGuest = JSON.stringify({ meetingCode: c, sessionId: 'now', userIds: [h.id], guests: true, query: 'database for the shop' });
+    const g = await request(app).post('/api/internal/memory/context').set('content-type', 'application/json').set('x-aumeet-signature', signInternal(withGuest)).send(withGuest);
+    expect(g.body.threads).toEqual([]);
+  });
+});

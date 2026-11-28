@@ -36,6 +36,10 @@ type View = 'notes' | 'transcript' | 'analytics' | 'follow' | 'activity';
 })
 export class InsightsPage {
   readonly code = input.required<string>();
+  /** Deep link from a citation: ?at=<sessionId>&line=<transcript line>. */
+  readonly at = input<string | undefined>();
+  readonly line = input<string | undefined>();
+  protected readonly highlight = signal<number | null>(null);
 
   private readonly api = inject(InsightsService);
   private readonly title = inject(Title);
@@ -103,6 +107,17 @@ export class InsightsPage {
       this.title.setTitle(`Notes · ${res.meeting.title} · AuMeet`);
       void this.meetingsApi.recordings(code).then((r) => this.recordings.set(r), () => this.recordings.set([]));
       if (keepSelection && this.session()) return;
+      const linked = this.at() ? res.sessions.find((s) => s.sessionId === this.at()) : undefined;
+      if (linked) {
+        await this.select(linked.sessionId);
+        const seq = Number(this.line());
+        if (Number.isFinite(seq) && seq > 0) {
+          this.view.set('transcript');
+          this.highlight.set(seq);
+          setTimeout(() => document.getElementById('line-' + seq)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+        }
+        return;
+      }
       // Prefer the newest session that actually has notes.
       const first = res.sessions.find((s) => !isEmptyInsights(s.insights)) ?? res.sessions[0];
       if (first) await this.select(first.sessionId);

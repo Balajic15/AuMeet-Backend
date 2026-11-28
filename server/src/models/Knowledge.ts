@@ -1,0 +1,84 @@
+import { Schema, model, type InferSchemaType } from 'mongoose';
+
+/*
+ * Organisational memory as connected, versioned knowledge. One document = one VERSION of a piece of knowledge
+ * (a decision, a commitment, a project update, a dependency or an issue) as one meeting stated it. Versions of
+ * the same thing share a `threadId`: "we'll use Postgres" (March) → "we're moving to Mongo" (May) is one thread
+ * with two versions.
+ *
+ * Access is per version: a version is visible exactly to the people who may see its source session. "What is
+ * currently valid" and "what changed" are computed per viewer from the versions they may see (memory/knowledge.ts),
+ * so a meeting someone was not in never shapes what they are told – not even that something changed.
+ */
+
+export const KNOWLEDGE_KINDS = ['decision', 'commitment', 'update', 'dependency', 'issue'] as const;
+export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
+
+/** decision: agreed/proposed/disputed/rejected/reversed · commitment: open/done/blocked/postponed/dropped ·
+ *  dependency: waiting/resolved · issue: open/resolved · update: current. Plus "outdated" (marked by a person). */
+export const KNOWLEDGE_STATES = [
+  'agreed', 'proposed', 'disputed', 'rejected', 'reversed',
+  'open', 'done', 'blocked', 'postponed', 'dropped',
+  'waiting', 'resolved', 'current', 'outdated',
+] as const;
+
+/** How this version relates to the one before it (as the consolidating model judged it). */
+export const KNOWLEDGE_CHANGES = ['new', 'confirmed', 'changed', 'reversed', 'progressed', 'completed', 'conflicts'] as const;
+
+const EvidenceSchema = new Schema(
+  {
+    seq: { type: Number, required: true },
+    speaker: { type: String, default: '' },
+    quote: { type: String, required: true },
+    at: { type: Date, default: null },
+  },
+  { _id: false },
+);
+
+const KnowledgeSchema = new Schema(
+  {
+    threadId: { type: String, required: true, index: true },
+    kind: { type: String, enum: KNOWLEDGE_KINDS, required: true },
+    /** Project / product / workstream this belongs to ("" when none was apparent). */
+    project: { type: String, default: '' },
+    projectKey: { type: String, default: '', index: true },
+    /** Short, stable subject ("Primary database", "Pricing page launch"). */
+    title: { type: String, required: true },
+    /** What this source said, on its own terms. */
+    statement: { type: String, required: true },
+    state: { type: String, enum: KNOWLEDGE_STATES, required: true },
+    change: { type: String, enum: KNOWLEDGE_CHANGES, default: 'new' },
+    /** For changes and conflicts: what is different, in this source's words. */
+    changeNote: { type: String, default: '' },
+    owner: { type: String, default: null },
+    ownerUserId: { type: String, default: null },
+    people: { type: [String], default: [] },
+    dueDate: { type: String, default: null },
+    /** Threads this one depends on (blocked by / waits for). */
+    dependsOn: { type: [String], default: [] },
+    source: {
+      sessionId: { type: String, required: true, index: true },
+      meetingCode: { type: String, required: true, index: true },
+      meetingTitle: { type: String, default: '' },
+      date: { type: Date, required: true },
+      evidence: { type: [EvidenceSchema], default: [] },
+      /** The insights item this came from (decision/task/risk id), when there is one. */
+      itemId: { type: String, default: null },
+    },
+    /** 'meeting' = consolidated from a session; 'person' = someone marked it (outdated / still valid / done). */
+    origin: { type: String, enum: ['meeting', 'person'], default: 'meeting' },
+    markedBy: { type: String, default: null },
+    /** For a person's mark: the version they saw. It only counts for viewers whose latest version is that one. */
+    basedOn: { type: String, default: null },
+    validFrom: { type: Date, required: true, index: true },
+    /** After this, the knowledge should be re-confirmed (stored AI settings per kind). */
+    reviewAfter: { type: Date, default: null },
+    embedding: { type: [Number], default: [] },
+  },
+  { collection: 'knowledge', timestamps: true },
+);
+KnowledgeSchema.index({ 'source.sessionId': 1, origin: 1 });
+KnowledgeSchema.index({ threadId: 1, validFrom: 1 });
+
+export type Knowledge = InferSchemaType<typeof KnowledgeSchema> & { _id: unknown };
+export const KnowledgeModel = model('Knowledge', KnowledgeSchema);

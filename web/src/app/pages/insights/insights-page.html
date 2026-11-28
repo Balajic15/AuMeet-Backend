@@ -94,7 +94,7 @@
         } @else {
           <ol class="transcript">
             @for (l of lines(); track l.seq) {
-              <li [class.ai]="l.isAgent">
+              <li [class.ai]="l.isAgent" [id]="'line-' + l.seq" [class.hl]="highlight() === l.seq">
                 <span class="t-time">{{ time(l.at) }}</span>
                 @if (editable() && !l.isAgent) {
                   <button type="button" class="t-who who-btn" title="Correct the speaker" (click)="openFix(l)">{{ l.speakerName }}@if (l.channel === 'chat') { <em> (chat)</em> }</button>

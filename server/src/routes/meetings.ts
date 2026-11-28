@@ -501,7 +501,7 @@ async function editableSession(req: Request) {
 /** Mark the session for a fresh recap + memory index, and record who edited. */
 const editedUpdate = (uid: string) => ({
   $set: { notesEditedAt: new Date(), notesEditedBy: uid },
-  $unset: { memoryIndexedAt: 1, memoryAttempts: 1, memoryError: 1 },
+  $unset: { memoryIndexedAt: 1, memoryAttempts: 1, memoryError: 1, knowledgeAt: 1, knowledgeAttempts: 1, knowledgeError: 1 },
 });
 
 type Item = { id: string; evidence?: number[] } & Record<string, unknown>;

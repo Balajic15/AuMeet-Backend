@@ -41,6 +41,7 @@ import { renderScreen, ScreenIntel, type ScreenPolicy } from './screen/vision.js
 import { downscale, encodePng } from './screen/image.js';
 import { IssueDesk } from './jira/flow.js';
 import { internalClient } from './jira/server.js';
+import { OrgMemory } from './orgmemory.js';
 import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
@@ -247,6 +248,49 @@ export default defineAgent<ProcData>({
       }
     };
     const tools: Record<string, ReturnType<typeof llm.tool>> = {};
+    const internal = internalClient(cfg.AUMEET_API_URL, cfg.LIVEKIT_API_SECRET);
+    // ---------- organisational memory (what this room may hear is decided by the server) ----------
+    const humans = () => [...ctx.room.remoteParticipants.values()].filter(isHuman);
+    const org = new OrgMemory({
+      internal,
+      meetingCode: info.meetingCode,
+      sessionId: ctx.job.id,
+      people: () => {
+        const ids = humans().map((p) => userIdOf(p));
+        return { userIds: ids.filter((x): x is string => !!x), guests: ids.some((x) => !x) };
+      },
+      topic: () =>
+        [
+          info.title,
+          prep.goal,
+          ...prep.agenda.map((a) => a.title),
+          analyzer.insights.summary,
+          ...analyzer.insights.topics.map((t) => t.title),
+          ...transcript.all.slice(-8).filter((u) => !u.isAgent).map((u) => u.text),
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      onChange: () => {
+        baseInstructions = composeBase();
+        void refreshInstructions();
+        logger.info({ items: org.threads.length }, 'organisational memory updated');
+      },
+      log: (msg, extra) => logger.warn(extra ?? {}, msg),
+    });
+    const memoryOn = () => (behaviour as Behaviour | null)?.memory?.enabled !== false;
+    tools['ask_organisation_memory'] = llm.tool({
+      description:
+        "Answer questions about the team's knowledge across meetings: who owns a task, what was decided before and whether it " +
+        'changed, progress on a project, what is still pending or blocked, dependencies. Covers only meetings everyone here may ' +
+        'see. Always say which meeting and date the answer comes from.',
+      parameters: z.object({ question: z.string().describe('The question, in full') }),
+      execute: async ({ question }) => {
+        if (!memoryOn()) return 'Organisational memory is turned off for this meeting.';
+        const r = await org.ask(question);
+        if (!r.found) return 'Nothing about that in the meetings everyone here may see.';
+        return `${r.answer}\nSources: ${r.sources.map((s) => `${s.ref} "${s.meetingTitle}" ${s.date ?? ''}${s.speaker ? ` (${s.speaker})` : ''}`).join('; ')}\n(Mention the meeting and date; don't read out the [K1]-style refs.)`;
+      },
+    });
     if (mongo) {
       try {
         prep = await loadPrep(mongo.db, info.meetingCode);
@@ -346,6 +390,7 @@ export default defineAgent<ProcData>({
         prep && renderPrep(prep) ? fence('MEETING PREPARATION', renderPrep(prep)) : '',
         continuity.carryover ? fence('LEFT OPEN AT THE PREVIOUS MEETING', renderCarryover(continuity.carryover)) : '',
         earlier ? fence('EARLIER SESSIONS OF THIS MEETING', earlier) : '',
+        memoryOn() ? org.render() : '',
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -376,8 +421,8 @@ export default defineAgent<ProcData>({
       prep: () => ({
         goal: prep.goal,
         agenda: trackedAgenda(),
-        pastDecisions: continuity.pastDecisions,
-        earlierItems: continuity.earlierItems,
+        pastDecisions: memoryOn() ? [...continuity.pastDecisions, ...org.pastDecisions(continuity.pastDecisions)] : continuity.pastDecisions,
+        earlierItems: memoryOn() ? [...continuity.earlierItems, ...org.earlierItems(continuity.earlierItems)] : continuity.earlierItems,
         lessons,
         copilot: (behaviour as Behaviour | null)?.copilot,
         copilotFeedback: learning
@@ -414,6 +459,19 @@ export default defineAgent<ProcData>({
         now: new Date(),
       });
     seedNotes();
+
+    let orgTimer: NodeJS.Timeout | null = null;
+    const refreshOrg = (delayMs = 3000) => {
+      if (!memoryOn()) return;
+      if (orgTimer) clearTimeout(orgTimer);
+      orgTimer = setTimeout(() => void org.refresh().catch((err) => logger.warn({ err }, 'organisational memory refresh failed')), delayMs);
+    };
+    refreshOrg(0);
+    const orgInterval = setInterval(() => refreshOrg(0), Math.max(1, (behaviour as Behaviour | null)?.memory?.liveRefreshMinutes ?? 5) * 60_000);
+    ctx.addShutdownCallback(async () => {
+      clearInterval(orgInterval);
+      if (orgTimer) clearTimeout(orgTimer);
+    });
 
     // ---------- adaptive intervention ----------
     let lastLanguage = 'en';
@@ -480,7 +538,7 @@ export default defineAgent<ProcData>({
           hostId: () => hostId,
           transcript: () => transcript.all,
           screen: () => analyzer.insights.screen ?? null,
-          internal: internalClient(cfg.AUMEET_API_URL, cfg.LIVEKIT_API_SECRET),
+          internal,
           screenshot: async () => {
             const w = [...screenWatchers.values()][0];
             if (!w?.watcher.latest) return null;
@@ -940,6 +998,7 @@ export default defineAgent<ProcData>({
         if (emptyTimer) clearTimeout(emptyTimer);
         emptyTimer = null;
         remember(p);
+        if (isHuman(p)) refreshOrg();
         // Late joiners get the notes so far right away.
         if (isHuman(p) && (analyzer.insights.analyzedThrough > 0 || analyzer.insights.carryover)) {
           void sendInsights(analyzer.insights, [p.identity]);
@@ -949,6 +1008,7 @@ export default defineAgent<ProcData>({
         stopListening(p.identity);
         stopWatching(p.identity);
         moderator.participantLeft(p.identity);
+        refreshOrg();
         if (!humansPresent() && !emptyTimer) {
           emptyTimer = setTimeout(() => {
             if (!humansPresent()) ctx.shutdown('everyone left');

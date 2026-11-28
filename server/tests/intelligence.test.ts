@@ -11,7 +11,7 @@ import { hostsToLearn, learnLessons, LessonsOutput } from '../src/services/feedb
 import { planFollowThrough, planOverdueNudges, runDueActions, isPrivateAddress, PlanOutput, NudgeOutput } from '../src/services/followThrough.js';
 import { balanceIndex } from '../src/services/analytics.js';
 import { ensureDefaultProfile, defaultBehaviour } from '../src/services/aiBehaviour.js';
-import { AnswerOutput } from '../src/memory/search.js';
+import { CitedAnswer } from '../src/memory/knowledge.js';
 
 const app = createApp();
 const mail = captureMailForTests();
@@ -221,10 +221,11 @@ describe('organisational memory', () => {
     expect(c.body.owners[0]).toMatchObject({ owner: 'Ravi Kumar', overdue: 1 });
     expect(c.body.risks[0].description).toContain('final price');
 
-    replies.set(AnswerOutput, { answer: 'Ravi owns it; it is overdue.', sources: [] });
+    replies.set(CitedAnswer, { found: true, answer: 'Ravi owns it; it is overdue [L1].', citations: ['L1'] });
     const a = await request(app).post('/api/memory/ask').set(ravi.auth).send({ question: 'Who owns the launch post?' });
-    expect(a.body.answer).toBe('Ravi owns it; it is overdue.');
-    expect(prompts.at(-1)!.prompt).toContain('task [open, OVERDUE] "Write the launch post" – owner Ravi Kumar, due 2026-11-25');
+    expect(a.body.answer).toBe('Ravi owns it; it is overdue [L1].');
+    expect(a.body.sources[0]).toMatchObject({ ref: 'L1', kind: 'task' });
+    expect(prompts.at(-1)!.prompt).toContain('[L1] task [open, OVERDUE] "Write the launch post" – owner Ravi Kumar, due 2026-11-25');
   });
 });
 

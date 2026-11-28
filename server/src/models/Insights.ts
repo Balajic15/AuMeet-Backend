@@ -21,6 +21,10 @@ const MeetingInsightSchema = new Schema(
     memoryIndexedAt: Date,
     memoryAttempts: Number,
     memoryError: String,
+    // Organisational memory (memory/knowledge.ts): when this session was turned into knowledge versions.
+    knowledgeAt: Date,
+    knowledgeAttempts: Number,
+    knowledgeError: String,
     // Recap email sent to attendees (once per session, even if the notes are edited later).
     followUpSentAt: Date,
     // People can correct the AI notes after the meeting; this triggers a fresh recap + index.

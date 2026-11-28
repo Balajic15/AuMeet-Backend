@@ -28,6 +28,19 @@
     "minRelevance": 0.6,
     "maxSuggestions": 4
   },
+  "memory": {
+    "enabled": true,
+    "reviewAfterDays": {
+      "decision": 180,
+      "commitment": 30,
+      "update": 30,
+      "dependency": 21,
+      "issue": 45
+    },
+    "candidateThreads": 150,
+    "liveItems": 20,
+    "liveRefreshMinutes": 5
+  },
   "limits": {
     "minGapSeconds": 60,
     "maxPerTenMinutes": 4,

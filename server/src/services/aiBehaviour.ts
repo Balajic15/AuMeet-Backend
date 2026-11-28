@@ -49,6 +49,19 @@ const Screen = z.object({
   maxSide: z.number().int().min(480).max(2048),
 });
 
+const Days = z.number().int().min(0).max(3650);
+const Memory = z.object({
+  enabled: z.boolean(),
+  /** After this many days without being re-confirmed, knowledge is flagged as possibly outdated (0 = never). */
+  reviewAfterDays: z.object({ decision: Days, commitment: Days, update: Days, dependency: Days, issue: Days }),
+  /** Existing knowledge threads compared with each new meeting (most related first). */
+  candidateThreads: z.number().int().min(10).max(500),
+  /** Knowledge items given to the live AI as relevant background. */
+  liveItems: z.number().int().min(0).max(60),
+  /** How often the live AI refreshes that background as the discussion moves (minutes). */
+  liveRefreshMinutes: z.number().int().min(1).max(60),
+});
+
 export const Behaviour = z.object({
   name: z.string().trim().min(1).max(30),
   wakeWords: z.array(z.string().trim().min(2).max(40)).max(30),
@@ -60,6 +73,7 @@ export const Behaviour = z.object({
   learnFromReactions: z.boolean(),
   copilot: Copilot,
   screen: Screen,
+  memory: Memory,
   limits: Limits,
   engine: Engine,
 });
@@ -78,6 +92,7 @@ export const BehaviourOverride = z
     learnFromReactions: Behaviour.shape.learnFromReactions,
     copilot: Copilot.partial(),
     screen: Screen.partial(),
+    memory: Memory.partial().extend({ reviewAfterDays: Memory.shape.reviewAfterDays.partial() }).partial(),
     limits: Limits.partial(),
   })
   .partial()

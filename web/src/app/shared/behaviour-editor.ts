@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { talkLabel, type Behaviour, type WatchKey } from '../core/ai.service';
+import { talkLabel, type Behaviour, type MemorySettings, type WatchKey } from '../core/ai.service';
 
 const WATCH: Array<{ key: WatchKey; label: string }> = [
   { key: 'decisions', label: 'Unconfirmed decisions' },
@@ -104,6 +104,24 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
     </section>
 
     <section class="sec">
+      <h3>Organisational memory</h3>
+      <p class="hint">Connects decisions, commitments, project updates and dependencies across meetings, tracks what changed, and flags conflicts and knowledge that may be outdated. In a meeting, the AI only uses meetings everyone present may see.</p>
+      <label class="check"><input type="checkbox" [checked]="memory().enabled" (change)="setMemory({ enabled: $any($event.target).checked })" /> Build and use organisational memory</label>
+      @if (memory().enabled) {
+        <p class="hint sub">Flag as possibly outdated when not re-confirmed for (days, 0 = never):</p>
+        <div class="grid">
+          @for (k of memoryKinds; track k.key) {
+            <label>{{ k.label }} <input class="input num" type="number" min="0" max="3650" [value]="memory().reviewAfterDays[k.key]" (change)="setReview(k.key, clampInt($event, 0, 3650))" /></label>
+          }
+        </div>
+        <div class="grid">
+          <label>Related items the AI keeps in mind during a meeting <input class="input num" type="number" min="0" max="60" [value]="memory().liveItems" (change)="setMemory({ liveItems: clampInt($event, 0, 60) })" /></label>
+          <label>Refresh them every <input class="input num" type="number" min="1" max="60" [value]="memory().liveRefreshMinutes" (change)="setMemory({ liveRefreshMinutes: clampInt($event, 1, 60) })" /> min</label>
+        </div>
+      }
+    </section>
+
+    <section class="sec">
       <h3>Learning</h3>
       <label class="check"><input type="checkbox" [checked]="b.learnFromReactions" (change)="set({ learnFromReactions: $any($event.target).checked })" /> Learn from how people react to its remarks and suggestions</label>
     </section>
@@ -161,6 +179,31 @@ export class BehaviourEditor {
 
   protected screen(): Behaviour['screen'] {
     return this.value().screen ?? { enabled: true, minIntervalSeconds: 20, maxPerTenMinutes: 12, changeThreshold: 0.08, maxSide: 1280 };
+  }
+
+  protected readonly memoryKinds: Array<{ key: keyof MemorySettings['reviewAfterDays']; label: string }> = [
+    { key: 'decision', label: 'Decisions' },
+    { key: 'commitment', label: 'Commitments' },
+    { key: 'update', label: 'Project updates' },
+    { key: 'dependency', label: 'Dependencies' },
+    { key: 'issue', label: 'Issues' },
+  ];
+
+  /** Older profiles may not have memory settings yet. */
+  protected memory(): MemorySettings {
+    return (
+      this.value().memory ?? {
+        enabled: true, reviewAfterDays: { decision: 180, commitment: 30, update: 30, dependency: 21, issue: 45 }, candidateThreads: 150, liveItems: 20, liveRefreshMinutes: 5,
+      }
+    );
+  }
+
+  protected setMemory(patch: Partial<MemorySettings>): void {
+    this.set({ memory: { ...this.memory(), ...patch } });
+  }
+
+  protected setReview(key: keyof MemorySettings['reviewAfterDays'], days: number): void {
+    this.setMemory({ reviewAfterDays: { ...this.memory().reviewAfterDays, [key]: days } });
   }
 
   protected setScreen(patch: Partial<Behaviour['screen']>): void {

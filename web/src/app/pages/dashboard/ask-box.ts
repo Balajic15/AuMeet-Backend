@@ -40,8 +40,9 @@ const EXAMPLES = ['What did we decide about the database?', 'What tasks did I ta
             <ul class="sources">
               @for (s of r.sources; track $index) {
                 <li>
-                  <a [routerLink]="['/', s.meetingCode, 'insights']">{{ s.meetingTitle }}</a>
-                  <span class="when">{{ date(s.meetingDate) }} · {{ kindLabel(s.kind) }}</span>
+                  <span class="ref">{{ s.ref }}</span>
+                  <a [routerLink]="['/', s.meetingCode, 'insights']" [queryParams]="s.line ? { at: s.sessionId, line: s.line } : { at: s.sessionId }">{{ s.meetingTitle }}</a>
+                  <span class="when">{{ date(s.meetingDate) }} · {{ s.thread ? s.thread.title : kindLabel(s.kind) }}@if (s.thread) { · {{ s.thread.state }} }</span>
                   <p class="excerpt">{{ s.excerpt }}</p>
                 </li>
               }
@@ -68,6 +69,7 @@ const EXAMPLES = ['What did we decide about the database?', 'What tasks did I ta
     .answer > p { margin: 0; line-height: 1.55; font-size: 15px; }
     .sources { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid #262626; display: grid; gap: 12px; }
     .sources a { font-size: 14px; font-weight: 500; }
+    .ref { display: inline-block; min-width: 26px; margin-right: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--brand); border: 1px solid #2c2c2c; text-align: center; }
     .when { margin-left: 8px; color: var(--text-muted); font-size: 12.5px; }
     .excerpt { margin: 4px 0 0; color: #bdbdbd; font-size: 13px; line-height: 1.45; white-space: pre-line;
       display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -102,6 +104,6 @@ export class AskBox {
   }
 
   protected kindLabel(k: string): string {
-    return { recap: 'Recap', decision: 'Decision', task: 'Task', transcript: 'Discussion' }[k] ?? k;
+    return ({ recap: 'Recap', decision: 'Decision', task: 'Task', transcript: 'Discussion', document: 'Document', commitment: 'Commitment', update: 'Update', dependency: 'Dependency', issue: 'Issue' } as Record<string, string>)[k] ?? k;
   }
 }

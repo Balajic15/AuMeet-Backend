@@ -7,6 +7,10 @@ import { IssueDraftModel } from '../models/IssueDraft.js';
 import { createIssueFromDraft, IssueFlowError, startScreenRecording, stopScreenRecording } from '../services/issues.js';
 import { audit } from '../services/audit.js';
 import { unauthorized } from '../utils/httpError.js';
+import { getAi } from '../ai/gemini.js';
+import { citedAnswer, liveScope, memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
+import { searchMemory } from '../memory/search.js';
+import { MeetingModel } from '../models/Meeting.js';
 
 /*
  * Server-to-server API for the AI agent (it never holds Jira credentials). Every request is signed with the LiveKit
@@ -69,6 +73,45 @@ router.post('/issues/:id/recording/start', async (req, res) => {
 
 router.post('/issues/:id/recording/stop', async (req, res) => {
   res.json({ stopped: await stopScreenRecording(String(req.params.id)) });
+});
+
+// ---------- organisational memory for the live AI ----------
+const Room = z.object({
+  meetingCode: z.string().min(3).max(40),
+  sessionId: z.string().min(1).max(80),
+  /** Signed-in people present (from their signed participant metadata). */
+  userIds: z.array(z.string().max(40)).max(100),
+  /** Anyone present without an account. */
+  guests: z.boolean(),
+});
+
+/** Knowledge related to what the meeting is about (background for the live AI). */
+router.post('/memory/context', async (req, res) => {
+  const body = Room.extend({ query: z.string().max(6000), limit: z.number().int().min(0).max(60).optional() }).parse(req.body);
+  const meeting = await MeetingModel.findOne({ code: body.meetingCode }).select({ host: 1 }).lean();
+  const settings = await memorySettingsFor(meeting?.host ? String(meeting.host) : null);
+  if (!settings.enabled) return res.json({ threads: [] });
+  const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
+  const threads = await relatedThreads(getAi(), scope, body.query, body.limit ?? settings.liveItems);
+  res.json({
+    threads: threads.map((t) => ({
+      threadId: t.threadId, kind: t.kind, project: t.project, title: t.title, state: t.current.state, statement: t.current.statement,
+      owner: t.current.owner, dueDate: t.current.dueDate, date: t.current.source.date.slice(0, 10), meetingTitle: t.current.source.meetingTitle,
+      flags: t.flags, earlier: t.history.slice(0, t.history.indexOf(t.current)).slice(-2).map((h) => ({ date: h.validFrom.slice(0, 10), state: h.state, statement: h.statement })),
+      conflict: t.conflict ? { date: t.conflict.validFrom.slice(0, 10), meetingTitle: t.conflict.source.meetingTitle, statement: t.conflict.statement } : null,
+    })),
+  });
+});
+
+/** A question asked in the room, answered from what everyone present may see, with sources. */
+router.post('/memory/ask', async (req, res) => {
+  const body = Room.extend({ question: z.string().min(2).max(500) }).parse(req.body);
+  const ai = getAi();
+  const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
+  const [threads, hits] = await Promise.all([relatedThreads(ai, scope, body.question, 10), searchMemory(ai, scope, body.question, 5)]);
+  if (!threads.length && !hits.length) return res.json({ found: false, answer: '', sources: [] });
+  const out = await citedAnswer(ai, body.question, threads, hits);
+  res.json({ ...out, sources: out.sources.map((s) => ({ ref: s.ref, meetingTitle: s.meetingTitle, date: s.meetingDate?.slice(0, 10) ?? null, speaker: s.speaker, excerpt: s.excerpt })) });
 });
 
 export default router;
