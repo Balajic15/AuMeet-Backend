@@ -9,7 +9,7 @@
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { closeStores, connectStores, STORES, type Store } from '../db/stores.js';
-import { readManifest, restoreBackup, s3Storage } from '../services/backup.js';
+import { backupDays, readManifest, restoreBackup, s3Storage } from '../services/backup.js';
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -19,8 +19,7 @@ const flag = (name: string) => process.argv.includes(`--${name}`);
 
 const storage = s3Storage();
 if (flag('list')) {
-  const days = [...new Set((await storage.list(env.BACKUP_S3_PREFIX)).map((k) => k.slice(env.BACKUP_S3_PREFIX.replace(/\/?$/, '/').length, -0).slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
-  for (const d of days) {
+  for (const d of await backupDays(storage)) {
     const m = await readManifest(storage, d);
     const docs = m ? Object.values(m.stores).reduce((a, s) => a + Object.values(s.collections).reduce((x, y) => x + y, 0), 0) : 0;
     console.log(`${d}  ${m ? `${docs} documents in ${Object.keys(m.stores).join(', ')}` : '(no manifest)'}`);

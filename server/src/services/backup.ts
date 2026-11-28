@@ -13,8 +13,12 @@ import { STORES, storeConnection, type Store } from '../db/stores.js';
  * Binary survive), a manifest with counts, server-side encryption, and old days pruned. restoreBackup() reads them
  * back – by default into a separate database, never over live data unless asked.
  *
+ *   backups/index.json                                   the days kept and their files
  *   backups/<YYYY-MM-DD>/manifest.json
  *   backups/<YYYY-MM-DD>/<store>/<collection>.ndjson.gz
+ *
+ * The index means pruning and listing never need permission to list the bucket (narrow IAM policies often
+ * allow only put / get / delete under one prefix).
  */
 
 const { EJSON } = BSON;
@@ -130,27 +134,52 @@ export async function runBackup(storage: BackupStorage, now = new Date()): Promi
   }
   manifest.ms = Date.now() - t;
   await storage.put(`${prefix()}${day}/manifest.json`, Buffer.from(JSON.stringify(manifest, null, 2)), 'application/json');
+  const index = await readIndex(storage);
+  index.days[day] = [
+    `${prefix()}${day}/manifest.json`,
+    ...Object.entries(manifest.stores).flatMap(([store, st]) => Object.keys(st.collections).map((c) => `${prefix()}${day}/${store}/${c}.ndjson.gz`)),
+  ];
+  await writeIndex(storage, index);
   return manifest;
+}
+
+interface BackupIndex {
+  days: Record<string, string[]>;
+}
+
+async function readJson<T>(storage: BackupStorage, key: string): Promise<T | null> {
+  const body = await storage.get(key);
+  if (!body) return null;
+  const chunks: Buffer[] = [];
+  for await (const c of body) chunks.push(Buffer.from(c as Buffer));
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as T;
+}
+
+export async function readIndex(storage: BackupStorage): Promise<BackupIndex> {
+  return (await readJson<BackupIndex>(storage, `${prefix()}index.json`).catch(() => null)) ?? { days: {} };
+}
+
+const writeIndex = (storage: BackupStorage, index: BackupIndex) => storage.put(`${prefix()}index.json`, Buffer.from(JSON.stringify(index, null, 2)), 'application/json');
+
+/** The backup days available, oldest first. */
+export async function backupDays(storage: BackupStorage): Promise<string[]> {
+  return Object.keys((await readIndex(storage)).days).sort();
 }
 
 /** Delete backup days older than `keepDays`. */
 export async function pruneBackups(storage: BackupStorage, keepDays: number, now = new Date()): Promise<string[]> {
   const cutoff = new Date(now.getTime() - keepDays * 86_400_000).toISOString().slice(0, 10);
-  const keys = await storage.list(prefix());
-  const old = keys.filter((k) => {
-    const d = k.slice(prefix().length, prefix().length + 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d < cutoff;
-  });
-  if (old.length) await storage.remove(old);
-  return [...new Set(old.map((k) => k.slice(prefix().length, prefix().length + 10)))];
+  const index = await readIndex(storage);
+  const oldDays = Object.keys(index.days).filter((d) => d < cutoff);
+  const keys = oldDays.flatMap((d) => index.days[d]!);
+  if (keys.length) await storage.remove(keys);
+  for (const d of oldDays) delete index.days[d];
+  if (oldDays.length) await writeIndex(storage, index);
+  return oldDays.sort();
 }
 
 export async function readManifest(storage: BackupStorage, day: string): Promise<Manifest | null> {
-  const body = await storage.get(`${prefix()}${day}/manifest.json`);
-  if (!body) return null;
-  const chunks: Buffer[] = [];
-  for await (const c of body) chunks.push(Buffer.from(c as Buffer));
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Manifest;
+  return readJson<Manifest>(storage, `${prefix()}${day}/manifest.json`);
 }
 
 /**

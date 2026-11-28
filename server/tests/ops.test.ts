@@ -13,7 +13,7 @@ const { createApp } = await import('../src/app.js');
 const { tokenFrom } = await import('./session.js');
 const { captureMailForTests } = await import('../src/services/mailer.js');
 const { raiseAlert, resolveAlert, runChecks, resetCheckCounters, standardChecks } = await import('../src/services/alerts.js');
-const { runBackup, pruneBackups, restoreBackup, readManifest } = await import('../src/services/backup.js');
+const { runBackup, pruneBackups, restoreBackup, readManifest, backupDays } = await import('../src/services/backup.js');
 const { checkBudgets, priceOf, pricing, spendFor } = await import('../src/services/aiBudget.js');
 const { withUsageHost, currentUsageHost } = await import('../src/ai/usageContext.js');
 const { voiceSummary } = await import('../src/services/analytics.js');
@@ -96,9 +96,15 @@ describe('backups', () => {
     // Live data untouched by a default restore.
     expect(await db.collection('transcripts').countDocuments()).toBe(2);
 
-    await storage.put('backups/2026-11-01/manifest.json', Buffer.from('{}'));
+    // An older day, then pruning – without ever listing the bucket.
+    await runBackup(storage, new Date('2026-11-01T02:30:00Z'));
+    expect(await backupDays(storage)).toEqual(['2026-11-01', '2026-11-28']);
+    storage.list = async () => {
+      throw new Error('AccessDenied: list');
+    };
     expect(await pruneBackups(storage, 14, new Date('2026-11-28'))).toEqual(['2026-11-01']);
     expect([...storage.files.keys()].some((k) => k.includes('2026-11-01'))).toBe(false);
+    expect(await backupDays(storage)).toEqual(['2026-11-28']);
   });
 });
 
