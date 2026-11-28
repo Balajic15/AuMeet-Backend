@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService, apiErrorMessage } from '../../core/auth.service';
@@ -11,16 +12,14 @@ import {
 import { Icon } from '../../shared/icon';
 import { Modal } from '../../shared/modal';
 import { ToastService } from '../../shared/toast';
-import { UserMenu } from '../../shared/user-menu';
 import { TeamCommitments } from './team-commitments';
 import { MemoryService, type MyTask, type Overview } from '../../core/memory.service';
-import { AskBox } from './ask-box';
 import { MyTasks } from './my-tasks';
 import { PrepareDialog } from './prepare-dialog';
 import { MeetingAiDialog } from './meeting-ai-dialog';
 
-type Tab = 'upcoming' | 'recent' | 'tasks' | 'team';
 type Dialog =
+  | { kind: 'new' }
   | { kind: 'link'; meeting: Meeting }
   | { kind: 'schedule' }
   | { kind: 'settings'; meeting: Meeting }
@@ -44,12 +43,17 @@ function nextHalfHour(): Date {
 @Component({
   selector: 'app-dashboard',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, Modal, UserMenu, ReactiveFormsModule, RouterLink, AskBox, MyTasks, PrepareDialog, MeetingAiDialog, TeamCommitments],
+  imports: [Icon, Modal, ReactiveFormsModule, RouterLink, NgTemplateOutlet, MyTasks, PrepareDialog, MeetingAiDialog, TeamCommitments],
   host: { '(document:click)': 'closeMenus($event)' },
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.scss',
 })
 export class Dashboard {
+  /** Route data: '' is home, /meetings is the full list (same component: it owns the meeting actions). */
+  readonly view = input<'home' | 'meetings'>('home');
+  /** ?new=instant|later|schedule|menu – from the navbar's "New meeting". */
+  readonly newParam = input<string | undefined>(undefined, { alias: 'new' });
+
   protected readonly auth = inject(AuthService);
   private readonly meetings = inject(MeetingsService);
   private readonly router = inject(Router);
@@ -59,8 +63,7 @@ export class Dashboard {
   protected readonly all = signal<Meeting[]>([]);
   protected readonly loading = signal(true);
   protected readonly loadError = signal<string | null>(null);
-  protected readonly tab = signal<Tab>('upcoming');
-  protected readonly newMenuOpen = signal(false);
+  protected readonly filter = signal('');
   protected readonly rowMenu = signal<string | null>(null);
   protected readonly dialog = signal<Dialog | null>(null);
   protected readonly busy = signal(false);
@@ -89,10 +92,56 @@ export class Dashboard {
       .sort((a, b) => when(b) - when(a));
   });
 
-  protected readonly visible = computed(() => (this.tab() === 'upcoming' ? this.upcoming() : this.recent()));
+  private readonly isToday = (m: Meeting) => new Date(this.when(m)).toDateString() === new Date().toDateString();
+  private readonly when = (m: Meeting) => m.status === 'live' ? (m.startedAt ?? m.createdAt) : (m.scheduledFor ?? m.endedAt ?? m.startedAt ?? m.createdAt);
+
+  /** What is on today: live first, then by time. */
+  protected readonly today = computed(() => {
+    const live = this.all().filter((m) => m.status === 'live');
+    const rest = this.all().filter((m) => m.status !== 'live' && this.isToday(m)).sort((a, b) => +new Date(this.when(a)) - +new Date(this.when(b)));
+    return [...live, ...rest];
+  });
+
+  /** The meeting to put first on Home: one that is live, else the next scheduled one. */
+  protected readonly spotlight = computed(() => this.upcoming()[0] ?? null);
+
+  /** Meetings page: Today / Upcoming / Past, filtered by title or code. */
+  protected readonly groups = computed(() => {
+    const q = this.filter().trim().toLowerCase();
+    const match = (m: Meeting) => !q || m.title.toLowerCase().includes(q) || m.code.includes(q);
+    const todayIds = new Set(this.today().map((m) => m.id));
+    const upcoming = this.upcoming().filter((m) => !todayIds.has(m.id));
+    const past = this.recent().filter((m) => !todayIds.has(m.id));
+    return [
+      { label: 'Today', items: this.today().filter(match) },
+      { label: 'Upcoming', items: upcoming.filter(match) },
+      { label: 'Past', items: past.filter(match) },
+    ].filter((g) => g.items.length);
+  });
+
+  protected readonly greeting = computed(() => {
+    const h = new Date().getHours();
+    const part = h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+    return this.firstName() ? `${part}, ${this.firstName()}` : part;
+  });
+  protected readonly todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 
   protected readonly overview = signal<Overview | null>(null);
   protected readonly openTaskCount = computed(() => this.overview()?.tasks.filter((t) => t.status === 'open').length ?? 0);
+  protected readonly pendingApprovals = signal<number | null>(null);
+
+  /** "Needs you": overdue tasks, decisions waiting, follow-ups to approve. */
+  protected readonly needs = computed(() => {
+    const o = this.overview();
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const overdue = (o?.tasks ?? []).filter((t) => t.status === 'open' && !!t.dueDate && t.dueDate < todayStr);
+    const decisions = o?.openDecisions ?? [];
+    return [
+      { key: 'overdue', count: overdue.length, title: overdue.length === 1 ? 'Overdue task' : 'Overdue tasks', detail: overdue.slice(0, 2).map((t) => t.task).join(' · ') || 'Nothing overdue', warn: overdue.length > 0, link: '/memory' },
+      { key: 'decisions', count: decisions.length, title: decisions.length === 1 ? 'Decision waiting' : 'Decisions waiting', detail: decisions[0]?.statement ?? 'Nothing waiting', warn: false, link: '/memory' },
+      { key: 'approvals', count: this.pendingApprovals() ?? 0, title: 'Follow-ups to approve', detail: (this.pendingApprovals() ?? 0) ? 'Emails and invites drafted after meetings' : 'Nothing to approve', warn: false, link: '' },
+    ];
+  });
 
   protected readonly scheduleForm = new FormGroup({
     title: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.maxLength(120)] }),
@@ -117,6 +166,23 @@ export class Dashboard {
   constructor() {
     void this.load();
     void this.loadOverview();
+    void this.memory.pendingActions().then((r) => this.pendingApprovals.set(r.actions.length), () => this.pendingApprovals.set(0));
+    // "New meeting" from the navbar (on any page) lands here.
+    effect(() => {
+      const kind = this.newParam();
+      if (!kind) return;
+      untracked(() => {
+        void this.router.navigate([], { queryParams: { new: null }, queryParamsHandling: 'merge', replaceUrl: true });
+        if (kind === 'instant') void this.startInstant();
+        else if (kind === 'later') void this.createForLater();
+        else if (kind === 'schedule') this.openSchedule();
+        else if (kind === 'menu') this.dialog.set({ kind: 'new' });
+      });
+    });
+  }
+
+  protected scrollToTeam(): void {
+    document.getElementById('team')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   /** My tasks + decisions waiting on the team (from the memory API). */
@@ -140,7 +206,6 @@ export class Dashboard {
     try {
       const list = await this.meetings.list();
       this.all.set(list);
-      if (this.tab() !== 'tasks' && this.upcoming().length === 0 && list.length > 0) this.tab.set('recent');
     } catch (err) {
       this.loadError.set(apiErrorMessage(err, 'Could not load your meetings.'));
     } finally {
@@ -181,12 +246,11 @@ export class Dashboard {
 
   protected closeMenus(e: MouseEvent): void {
     const t = e.target as HTMLElement;
-    if (!t.closest('.new-wrap')) this.newMenuOpen.set(false);
     if (!t.closest('.row-menu-wrap')) this.rowMenu.set(null);
   }
 
   protected async startInstant(): Promise<void> {
-    this.newMenuOpen.set(false);
+    this.dialog.set(null);
     if (this.busy()) return;
     this.busy.set(true);
     try {
@@ -200,13 +264,11 @@ export class Dashboard {
   }
 
   protected async createForLater(): Promise<void> {
-    this.newMenuOpen.set(false);
     if (this.busy()) return;
     this.busy.set(true);
     try {
       const m = await this.meetings.create({ title: `${this.firstName() || 'My'}'s meeting` });
       this.all.update((l) => [m, ...l]);
-      this.tab.set('recent');
       this.dialog.set({ kind: 'link', meeting: m });
     } catch (err) {
       this.toast.error(apiErrorMessage(err, 'Could not create a meeting.'));
@@ -216,7 +278,6 @@ export class Dashboard {
   }
 
   protected openSchedule(): void {
-    this.newMenuOpen.set(false);
     this.dialogError.set(null);
     this.scheduleForm.reset({ title: '', when: toLocalInput(nextHalfHour()), allowGuests: true, aiEnabled: true, aiProactive: true });
     this.dialog.set({ kind: 'schedule' });
@@ -240,7 +301,6 @@ export class Dashboard {
         settings: { allowGuests: v.allowGuests, aiEnabled: v.aiEnabled, aiProactive: v.aiProactive },
       });
       this.all.update((l) => [m, ...l]);
-      this.tab.set('upcoming');
       this.dialog.set({ kind: 'link', meeting: m });
     } catch (err) {
       this.dialogError.set(apiErrorMessage(err));

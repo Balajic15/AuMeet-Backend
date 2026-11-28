@@ -1,10 +1,5 @@
-<header class="topbar">
-  <a routerLink="/"><img src="aumeet-logo.png" alt="AuMeet" class="wordmark" /></a>
-  <app-user-menu />
-</header>
 
-<main class="wrap">
-  <a routerLink="/" class="back"><app-icon name="arrow-left" [size]="16" /> All meetings</a>
+<main class="page"><div class="wrap">
 
   @if (loading()) {
     <div class="center"><span class="spinner"></span></div>
@@ -174,7 +169,7 @@
       }
     }
   }
-</main>
+</div></main>
 
 @if (editingDecision()) {
   <app-modal heading="Edit decision" (closed)="editingDecision.set(null)">

@@ -12,7 +12,6 @@ import {
 } from '../../core/memory.service';
 import { Icon } from '../../shared/icon';
 import { ToastService } from '../../shared/toast';
-import { UserMenu } from '../../shared/user-menu';
 import { AskBox } from '../dashboard/ask-box';
 
 type Tab = 'attention' | 'decision' | 'commitment' | 'projects' | 'people' | 'all';
@@ -39,14 +38,9 @@ const CHANGE: Record<string, string> = {
 @Component({
   selector: 'app-memory-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, UserMenu, AskBox],
+  imports: [RouterLink, Icon, AskBox],
   template: `
-    <header class="topbar">
-      <a routerLink="/"><img src="aumeet-logo.png" alt="AuMeet" class="wordmark" /></a>
-      <app-user-menu />
-    </header>
-    <main class="wrap">
-      <a routerLink="/" class="back"><app-icon name="arrow-left" [size]="16" /> All meetings</a>
+    <main class="page">
       <div class="head">
         <p class="eyebrow"><app-icon name="sparkles" [size]="14" /> Memory</p>
         <h1>What your team knows</h1>
@@ -110,7 +104,7 @@ const CHANGE: Record<string, string> = {
           }
           <ul class="threads">
             @for (t of o.threads; track t.threadId) {
-              <li class="th" [class.conflict]="t.flags.conflict">
+              <li class="th am-in" [class.conflict]="t.flags.conflict" [style.--i]="$index">
                 <div class="row1">
                   <span class="kind">{{ kind(t.kind) }}</span>
                   @if (t.project) { <button type="button" class="proj" (click)="project.set(t.project)">{{ t.project }}</button> }
@@ -179,17 +173,13 @@ const CHANGE: Record<string, string> = {
   `,
   styles: `
     :host { display: block; min-height: 100dvh; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 32px; border-bottom: 1px solid #1c1c1c; }
-    .wordmark { height: 46px; width: auto; display: block; margin-left: -12px; }
-    .wrap { max-width: 960px; margin: 0 auto; padding: 28px 24px 80px; }
-    .back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 14px; }
-    .head { margin: 24px 0 0; }
+    .head { margin: 0; }
     .eyebrow { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--brand); font-size: 13px; font-weight: 600; }
     h1 { margin: 0; font-size: 30px; font-weight: 600; }
     .sub { margin: 8px 0 0; color: var(--text-muted); font-size: 14.5px; line-height: 1.5; max-width: 680px; }
     app-ask-box { display: block; margin-top: -12px; }
     .attn { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
-    .attn button { padding: 8px 12px; background: var(--surface); border: 1px solid #262626; color: var(--text-muted); font-size: 13.5px; cursor: pointer; b { color: var(--text); margin-right: 4px; } }
+    .attn button { padding: 8px 12px; background: var(--card); border: 1px solid #262626; border-radius: 999px; color: var(--text-muted); font-size: 13.5px; cursor: pointer; b { color: var(--text); margin-right: 4px; } }
     .attn button.hot b { color: #ffcf73; }
     .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 24px 0 14px; border-bottom: 1px solid #222; }
     .tabs button { padding: 10px 12px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 14px; cursor: pointer; }
@@ -199,16 +189,16 @@ const CHANGE: Record<string, string> = {
     .link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font: inherit; }
     .center { display: flex; justify-content: center; padding: 60px 0; }
     .err { color: var(--danger); }
-    .empty { padding: 44px 24px; text-align: center; color: var(--text-muted); background: var(--surface); border: 1px solid #222; }
+    .empty { padding: 44px 24px; text-align: center; color: var(--text-muted); background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
     .muted { color: var(--text-muted); font-size: 13px; }
     .warn { color: #ffcf73; font-style: normal; }
     .grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
-    .tile { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--surface); border: 1px solid #222; color: inherit; text-align: left; cursor: pointer; &:hover { border-color: var(--border-strong); } }
+    .tile { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; color: inherit; text-align: left; cursor: pointer; &:hover { border-color: var(--border-strong); } }
     .tile .t { font-weight: 600; font-size: 15px; }
     .tile .m { color: var(--text-muted); font-size: 13px; }
     .threads { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-    .th { padding: 14px 16px; background: var(--surface); border: 1px solid #222; border-left: 3px solid #333; min-width: 0; }
-    .th.conflict { border-left-color: #ffcf73; }
+    .th { padding: 14px 16px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; min-width: 0; }
+    .th.conflict { border-color: #4a3d1c; }
     .row1 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
     .kind { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #9db4ff; }
     .proj { background: none; border: 1px solid #2c2c2c; padding: 1px 7px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
@@ -237,8 +227,6 @@ const CHANGE: Record<string, string> = {
     .chg[data-c='conflicts'] { color: #ffcf73; }
     .chg[data-c='completed'] { color: var(--brand); }
     @media (max-width: 640px) {
-      .topbar { padding: 10px 16px; }
-      .wrap { padding: 20px 16px 64px; }
       .timeline li { grid-template-columns: 1fr; gap: 2px; }
       .mine { margin-left: 0; padding: 8px 0; }
     }

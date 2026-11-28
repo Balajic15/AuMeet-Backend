@@ -1,7 +1,5 @@
 :host { display: block; min-height: 100dvh; }
-.topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 32px; border-bottom: 1px solid #1c1c1c; }
-.wordmark { height: 46px; width: auto; display: block; margin-left: -12px; }
-.wrap { max-width: 860px; margin: 0 auto; padding: 28px 24px 80px; }
+.wrap { max-width: 1200px; }
 .back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 14px; }
 .back:hover { color: var(--text); text-decoration: none; }
 .center { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 80px 0; color: var(--text-muted); }
@@ -70,7 +68,6 @@ select.input, input[type='date'].input { font-size: 15px; height: 44px; }
 
 @media (max-width: 600px) {
   .panel { padding: 18px; }
-  .topbar { padding: 10px 16px; }
   .transcript li { grid-template-columns: 1fr; gap: 2px; }
 }
 

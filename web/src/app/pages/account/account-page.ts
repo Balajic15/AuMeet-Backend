@@ -21,21 +21,15 @@ import { DataSourcesCard } from './data-sources-card';
 import { AiUsageCard } from './ai-usage-card';
 import { Modal } from '../../shared/modal';
 import { ToastService } from '../../shared/toast';
-import { UserMenu } from '../../shared/user-menu';
 
 @Component({
   selector: 'app-account-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, RouterLink, Icon, Modal, UserMenu, BehaviourEditor, NotesLearning, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard, AiUsageCard],
+  imports: [ReactiveFormsModule, Modal, BehaviourEditor, NotesLearning, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard, AiUsageCard],
   template: `
-    <header class="topbar">
-      <a routerLink="/"><img src="aumeet-logo.png" alt="AuMeet" class="wordmark" /></a>
-      <app-user-menu />
-    </header>
 
     @if (auth.user(); as u) {
-      <main class="wrap">
-        <a routerLink="/" class="back"><app-icon name="arrow-left" [size]="16" /> All meetings</a>
+      <main class="page"><div class="wrap">
         <h1>Settings</h1>
         <nav class="tabs" role="tablist" aria-label="Settings sections">
           @for (t of tabs(); track t.id) {
@@ -188,7 +182,7 @@ import { UserMenu } from '../../shared/user-menu';
         </section>
         }
         }
-      </main>
+      </div></main>
 
       @if (deleting()) {
         <app-modal heading="Delete your account?" (closed)="deleting.set(false)">
@@ -218,10 +212,7 @@ import { UserMenu } from '../../shared/user-menu';
   `,
   styles: `
     :host { display: block; min-height: 100dvh; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 32px; border-bottom: 1px solid #1c1c1c; }
-    .wordmark { height: 46px; width: auto; display: block; margin-left: -12px; }
-    .wrap { max-width: 640px; margin: 0 auto; padding: 28px 20px 80px; }
-    .back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 14px; }
+    .wrap { max-width: 900px; }
     h1 { margin: 20px 0 16px; font-size: 30px; font-weight: 600; }
     .tabs { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
     .tabs a { padding: 10px 12px 9px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted);
@@ -244,7 +235,7 @@ import { UserMenu } from '../../shared/user-menu';
     .dlg-text { margin: 0 0 16px; color: var(--text-muted); line-height: 1.55; strong { color: var(--text); } }
     .dlg-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 12px;
       .btn { width: auto; min-width: 120px; height: 44px; font-size: 15px; } }
-    @media (max-width: 520px) { .card { padding: 20px; } .topbar { padding: 10px 16px; } }
+    @media (max-width: 520px) { .card { padding: 20px; } }
   `,
 })
 export class AccountPage implements OnInit {

@@ -4,7 +4,6 @@ import { RouterLink } from '@angular/router';
 import { apiErrorMessage } from '../../core/auth.service';
 import { AnalyticsService, type AnalyticsInsight, type AnalyticsOverview, type AnalyticsSummary } from '../../core/memory.service';
 import { Icon } from '../../shared/icon';
-import { UserMenu } from '../../shared/user-menu';
 
 type Fmt = 'num' | 'pct' | 'min' | 'ratio';
 interface Tile {
@@ -32,14 +31,9 @@ const TILES: Tile[] = [
 @Component({
   selector: 'app-analytics-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, UserMenu, DatePipe],
+  imports: [RouterLink, Icon, DatePipe],
   template: `
-    <header class="topbar">
-      <a routerLink="/"><img src="aumeet-logo.png" alt="AuMeet" class="wordmark" /></a>
-      <app-user-menu />
-    </header>
-    <main class="wrap">
-      <a routerLink="/" class="back"><app-icon name="arrow-left" [size]="16" /> All meetings</a>
+    <main class="page">
       <div class="head">
         <div>
           <p class="eyebrow"><app-icon name="sparkles" [size]="14" /> Analytics</p>
@@ -192,28 +186,24 @@ const TILES: Tile[] = [
   `,
   styles: `
     :host { display: block; min-height: 100dvh; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 32px; border-bottom: 1px solid #1c1c1c; }
-    .wordmark { height: 46px; width: auto; display: block; margin-left: -12px; }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 24px 80px; }
-    .back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 14px; }
-    .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin: 24px 0 20px; }
+    .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin: 0 0 20px; }
     .eyebrow { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--brand); font-size: 13px; font-weight: 600; }
     h1 { margin: 0; font-size: 30px; font-weight: 600; }
-    .period { display: inline-flex; border: 1px solid var(--border); }
+    .period { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
     .period button { padding: 8px 14px; background: none; border: none; color: var(--text-muted); font-size: 14px; cursor: pointer; }
     .period button.active { background: #232323; color: var(--text); }
     .center { display: flex; justify-content: center; padding: 80px 0; }
     .err { color: var(--danger); }
-    .empty { padding: 56px 24px; text-align: center; color: var(--text-muted); background: var(--surface); border: 1px solid #222; }
+    .empty { padding: 56px 24px; text-align: center; color: var(--text-muted); background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
     .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
-    .tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--surface); border: 1px solid #222; }
+    .tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
     .l { color: var(--text-muted); font-size: 13px; }
     .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
     .d { font-size: 12px; color: var(--text-muted); }
     .d.good { color: var(--brand); }
     .d.bad { color: #ffb020; }
     .flags { display: flex; flex-wrap: wrap; gap: 16px; margin: 12px 0 0; color: #ffcf73; font-size: 14px; span { display: inline-flex; gap: 6px; align-items: center; } }
-    .card { margin-top: 16px; padding: 20px 22px; background: var(--surface); border: 1px solid #222; min-width: 0; }
+    .card { margin-top: 16px; padding: 20px 22px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; min-width: 0; }
     .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     h2 { margin: 0 0 14px; font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
     .card-head h2 { margin: 0; }
@@ -245,7 +235,7 @@ const TILES: Tile[] = [
     th { text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12.5px; padding: 8px 10px; border-bottom: 1px solid #2a2a2a; white-space: nowrap; }
     td { padding: 10px; border-bottom: 1px solid #222; font-variant-numeric: tabular-nums; white-space: nowrap; }
     td:first-child { white-space: normal; min-width: 180px; small { display: block; color: var(--text-muted); font-size: 12px; } }
-    @media (max-width: 600px) { .topbar { padding: 10px 16px; } .wrap { padding: 20px 16px 60px; } }
+    
   `,
 })
 export class AnalyticsPage {

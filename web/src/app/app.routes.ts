@@ -44,6 +44,14 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/account/account-page').then((m) => m.AccountPage),
   },
   {
+    // The same component as home, showing the full list (it owns the meeting actions and dialogs).
+    path: 'meetings',
+    canActivate: [authGuard],
+    title: 'Meetings · AuMeet',
+    data: { view: 'meetings' },
+    loadComponent: () => import('./pages/dashboard/dashboard').then((m) => m.Dashboard),
+  },
+  {
     path: 'memory',
     canActivate: [authGuard],
     title: 'Memory · AuMeet',

@@ -1,8 +1,3 @@
-<header class="topbar">
-  <img src="aumeet-logo.png" alt="AuMeet" class="wordmark" />
-  <app-user-menu />
-</header>
-
 @if (auth.user(); as u) {
   @if (!u.emailVerified) {
     <div class="verify-banner" role="status">
@@ -15,188 +10,228 @@
   }
 }
 
-<main class="wrap">
-  <!-- ======= Start / join ======= -->
-  <section class="hero">
-    <h1>Meetings with an AI<br />that actually listens.</h1>
-    <p class="lede">
-      Start a call, share the link, and AuMeet's AI participant keeps track of what was decided,
-      what's still open, and who's doing what.
-    </p>
-
-    <div class="start">
-      <div class="new-wrap">
-        <button type="button" class="btn btn-primary new-btn" [disabled]="busy()"
-                (click)="newMenuOpen.set(!newMenuOpen())" aria-haspopup="menu" [attr.aria-expanded]="newMenuOpen()">
-          @if (busy() && !dialog()) { <span class="spinner"></span> } @else { <app-icon name="plus" /> }
-          New meeting
-        </button>
-        @if (newMenuOpen()) {
-          <div class="menu new-menu" role="menu">
-            <button type="button" role="menuitem" (click)="startInstant()">
-              <app-icon name="video" /> Start an instant meeting
+<!-- One meeting row (Home "Today" and the Meetings page). -->
+<ng-template #row let-m let-i="i">
+  @let d = dateParts(m);
+  <li class="row am-in" [style.--i]="i" [class.ended]="m.status === 'ended'">
+    <div class="when" [class.live]="m.status === 'live'">
+      @if (m.status === 'live') {
+        <span class="live-dot am-live" aria-hidden="true"></span><span>Live</span>
+      } @else {
+        <span class="w-time">{{ d.time }}</span>
+        <span class="w-day">{{ d.label }} {{ d.day }} {{ d.month }}</span>
+      }
+    </div>
+    <div class="info">
+      <div class="title">{{ m.title }}</div>
+      <div class="meta">
+        <span class="code">{{ m.code }}</span>
+        @if (isHost(m)) { <span class="badge">Host</span> }
+        @if (m.status === 'ended') { <span class="badge muted">Ended</span> }
+        @if (m.settings.aiEnabled) { <span class="badge ai" title="AI participant on"><app-icon name="sparkles" [size]="12" /> AI</span> }
+        @if (m.prep?.goal || m.prep?.agenda?.length) { <span class="badge" title="Goal / agenda prepared">Prepared</span> }
+      </div>
+    </div>
+    <div class="actions">
+      @if (m.status !== 'ended') {
+        <button type="button" class="btn small" [class.btn-brand]="m.status === 'live'" [class.btn-primary]="m.status !== 'live'" (click)="join(m)">{{ m.status === 'live' ? 'Rejoin' : 'Join' }}</button>
+      }
+      <div class="hover-actions">
+        @if (m.settings.aiEnabled || m.status === 'ended') {
+          <a class="icon-btn" [routerLink]="['/', m.code, 'insights']" title="Meeting notes" aria-label="Meeting notes"><app-icon name="sparkles" [size]="18" /></a>
+        }
+        @if (m.status !== 'ended') {
+          <button type="button" class="icon-btn" title="Copy invite link" aria-label="Copy invite link" (click)="copyLink(m)"><app-icon name="copy" [size]="18" /></button>
+        }
+        @if (isHost(m) && m.status !== 'ended') {
+          <div class="row-menu-wrap">
+            <button type="button" class="icon-btn" aria-label="More options" aria-haspopup="menu" [attr.aria-expanded]="rowMenu() === m.id"
+                    (click)="rowMenu.set(rowMenu() === m.id ? null : m.id)">
+              <app-icon name="more" [size]="18" />
             </button>
-            <button type="button" role="menuitem" (click)="createForLater()">
-              <app-icon name="link" /> Create a meeting for later
-            </button>
-            <button type="button" role="menuitem" (click)="openSchedule()">
-              <app-icon name="calendar" /> Schedule a meeting
-            </button>
+            @if (rowMenu() === m.id) {
+              <div class="menu row-menu am-pop" role="menu">
+                <button type="button" role="menuitem" (click)="openPrepare(m)"><app-icon name="sparkles" [size]="18" /> Prepare (goal, agenda, files)</button>
+                <button type="button" role="menuitem" (click)="openAi(m)"><app-icon name="settings" [size]="18" /> AI behaviour</button>
+                <button type="button" role="menuitem" (click)="openInvite(m)"><app-icon name="mail" [size]="18" /> Invite by email</button>
+                <button type="button" role="menuitem" (click)="openSettings(m)"><app-icon name="edit" [size]="18" /> Edit meeting</button>
+                <button type="button" role="menuitem" class="danger" (click)="confirmEnd(m)"><app-icon name="circle-stop" [size]="18" /> End meeting</button>
+              </div>
+            }
           </div>
         }
       </div>
-
-      <form class="join" (submit)="$event.preventDefault(); submitJoin()" novalidate>
-        <input class="input" type="text" placeholder="Enter a code or link" aria-label="Meeting code or link"
-               [formControl]="joinInput" (input)="joinError.set(null)" [class.invalid]="joinError()" />
-        <button type="submit" class="btn btn-outline join-btn" [disabled]="!joinInput.value.trim()">Join</button>
-      </form>
     </div>
-    @if (joinError()) {
-      <p class="field-error join-error">{{ joinError() }}</p>
-    }
+  </li>
+</ng-template>
 
-    @if (overview()?.askEnabled) {
-      <app-ask-box />
-    }
-  </section>
+<!-- Join by code or link (both views). -->
+<ng-template #joinForm>
+  <form class="join" (submit)="$event.preventDefault(); submitJoin()" novalidate>
+    <input class="input" type="text" placeholder="Join with a code or link" aria-label="Meeting code or link"
+           [formControl]="joinInput" (input)="joinError.set(null)" [class.invalid]="joinError()" />
+    <button type="submit" class="btn btn-outline join-btn" [disabled]="!joinInput.value.trim()">Join</button>
+  </form>
+</ng-template>
 
-  <!-- ======= Meetings list ======= -->
-  <section class="panel" aria-label="Your meetings">
-    <div class="tabs" role="tablist">
-      <button type="button" role="tab" [attr.aria-selected]="tab() === 'upcoming'" [class.active]="tab() === 'upcoming'"
-              (click)="tab.set('upcoming')">
-        Upcoming <span class="count">{{ upcoming().length }}</span>
-      </button>
-      <button type="button" role="tab" [attr.aria-selected]="tab() === 'recent'" [class.active]="tab() === 'recent'"
-              (click)="tab.set('recent')">
-        Recent <span class="count">{{ recent().length }}</span>
-      </button>
-      <button type="button" role="tab" [attr.aria-selected]="tab() === 'tasks'" [class.active]="tab() === 'tasks'"
-              (click)="tab.set('tasks'); loadOverview()">
-        My tasks <span class="count">{{ openTaskCount() }}</span>
-      </button>
-      <button type="button" role="tab" [attr.aria-selected]="tab() === 'team'" [class.active]="tab() === 'team'"
-              (click)="tab.set('team')">
-        Team
-      </button>
-      <a routerLink="/memory" class="tab-link">Memory</a>
-      <a routerLink="/analytics" class="tab-link">Analytics</a>
-    </div>
-
-    @if (tab() === 'team') {
-      <app-team-commitments />
-    } @else if (tab() === 'tasks') {
-      <app-my-tasks [tasks]="overview()?.tasks ?? []" [decisions]="overview()?.openDecisions ?? []"
-                    (changed)="onTaskChanged($event)" />
-    } @else if (loading()) {
-      <div class="rows">
-        @for (i of [1, 2, 3]; track i) {
-          <div class="row skeleton"><div class="sk-date"></div><div class="sk-lines"><div></div><div></div></div></div>
-        }
+<main class="page">
+  @if (view() === 'meetings') {
+    <!-- ======= Meetings ======= -->
+    <div class="page-head am-in">
+      <h1>Meetings</h1>
+      <div class="head-tools">
+        <label class="filter">
+          <app-icon name="search" [size]="15" />
+          <span class="sr-only">Filter meetings</span>
+          <input type="search" placeholder="Filter by title or code" [value]="filter()" (input)="filter.set($any($event.target).value)" />
+        </label>
+        <ng-container *ngTemplateOutlet="joinForm" />
       </div>
+    </div>
+    @if (joinError()) { <p class="field-error join-error">{{ joinError() }}</p> }
+
+    @if (loading()) {
+      <div class="skel-list" aria-hidden="true">@for (i of [1, 2, 3, 4]; track i) { <div class="am-skel sk-row"></div> }</div>
     } @else if (loadError()) {
-      <div class="empty">
-        <p>{{ loadError() }}</p>
-        <button type="button" class="btn btn-outline small" (click)="load()">Try again</button>
-      </div>
-    } @else if (visible().length === 0) {
-      <div class="empty">
-        <app-icon [name]="tab() === 'upcoming' ? 'calendar' : 'inbox'" [size]="28" />
-        @if (tab() === 'upcoming') {
-          <p class="empty-title">Nothing scheduled</p>
-          <p>Schedule a meeting and it will show up here.</p>
-          <button type="button" class="btn btn-outline small" (click)="openSchedule()">Schedule a meeting</button>
-        } @else {
-          <p class="empty-title">No meetings yet</p>
-          <p>Meetings you host or join will appear here.</p>
-        }
+      <div class="empty"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
+    } @else if (groups().length === 0) {
+      <div class="empty am-in">
+        <app-icon name="calendar" [size]="28" />
+        <p class="empty-title">{{ filter() ? 'No meetings match' : 'No meetings yet' }}</p>
+        <p>{{ filter() ? 'Try another title or code.' : 'Start or schedule one with New meeting.' }}</p>
       </div>
     } @else {
-      <ul class="rows">
-        @for (m of visible(); track m.id) {
-          @let d = dateParts(m);
-          <li class="row" [class.ended]="m.status === 'ended'">
-            <div class="date" [class.live]="m.status === 'live'">
-              @if (m.status === 'live') {
-                <span class="live-dot"></span><span class="date-label">Live</span>
-              } @else {
-                <span class="date-label">{{ d.label }}</span>
-                <span class="date-day">{{ d.day }}</span>
-                <span class="date-month">{{ d.month }}</span>
-              }
-            </div>
-
-            <div class="info">
-              <div class="title">{{ m.title }}</div>
-              <div class="meta">
-                <span>{{ d.time }}</span>
-                <span class="sep">·</span>
-                <span class="code">{{ m.code }}</span>
-                @if (isHost(m)) { <span class="badge">Host</span> }
-                @if (m.status === 'ended') { <span class="badge muted">Ended</span> }
-                @if (m.settings.aiEnabled) {
-                  <span class="badge ai" title="AI participant on"><app-icon name="sparkles" [size]="12" /> AI</span>
-                }
-                @if (m.prep?.goal || m.prep?.agenda?.length) {
-                  <span class="badge" title="Goal / agenda prepared">Prepared</span>
-                }
-              </div>
-            </div>
-
-            <div class="actions">
-              @if (m.settings.aiEnabled || m.status === 'ended') {
-                <a class="icon-btn" [routerLink]="['/', m.code, 'insights']" title="Meeting notes" aria-label="Meeting notes">
-                  <app-icon name="sparkles" [size]="18" />
-                </a>
-              }
-              @if (m.status !== 'ended') {
-                <button type="button" class="btn btn-primary small" (click)="join(m)">
-                  {{ m.status === 'live' ? 'Rejoin' : 'Join' }}
-                </button>
-                <button type="button" class="icon-btn" title="Copy invite link" aria-label="Copy invite link"
-                        (click)="copyLink(m)">
-                  <app-icon name="copy" [size]="18" />
-                </button>
-              }
-              @if (isHost(m) && m.status !== 'ended') {
-                <div class="row-menu-wrap">
-                  <button type="button" class="icon-btn" aria-label="More options" aria-haspopup="menu"
-                          [attr.aria-expanded]="rowMenu() === m.id"
-                          (click)="rowMenu.set(rowMenu() === m.id ? null : m.id)">
-                    <app-icon name="more" [size]="18" />
-                  </button>
-                  @if (rowMenu() === m.id) {
-                    <div class="menu row-menu" role="menu">
-                      <button type="button" role="menuitem" (click)="openPrepare(m)">
-                        <app-icon name="sparkles" [size]="18" /> Prepare (goal, agenda, files)
-                      </button>
-                      <button type="button" role="menuitem" (click)="openAi(m)">
-                        <app-icon name="settings" [size]="18" /> AI behaviour
-                      </button>
-                      <button type="button" role="menuitem" (click)="openInvite(m)">
-                        <app-icon name="mail" [size]="18" /> Invite by email
-                      </button>
-                      <button type="button" role="menuitem" (click)="openSettings(m)">
-                        <app-icon name="edit" [size]="18" /> Edit meeting
-                      </button>
-                      <button type="button" role="menuitem" class="danger" (click)="confirmEnd(m)">
-                        <app-icon name="circle-stop" [size]="18" /> End meeting
-                      </button>
-                    </div>
-                  }
-                </div>
-              }
-            </div>
-          </li>
-        }
-      </ul>
+      @for (g of groups(); track g.label; let gi = $index) {
+        <section class="group" [attr.aria-label]="g.label">
+          <h2 class="section-label am-in" [style.--i]="gi * 3">{{ g.label }} <span class="count">{{ g.items.length }}</span></h2>
+          <ul class="rows">
+            @for (m of g.items; track m.id; let i = $index) {
+              <ng-container *ngTemplateOutlet="row; context: { $implicit: m, i: gi * 3 + i + 1 }" />
+            }
+          </ul>
+        </section>
+      }
     }
-  </section>
+  } @else {
+    <!-- ======= Home ======= -->
+    <div class="page-head am-in">
+      <div>
+        <p class="date">{{ todayLabel }}</p>
+        <h1>{{ greeting() }}</h1>
+      </div>
+      <ng-container *ngTemplateOutlet="joinForm" />
+    </div>
+    @if (joinError()) { <p class="field-error join-error">{{ joinError() }}</p> }
+
+    @if (loading()) {
+      <div class="skel-home" aria-hidden="true">
+        <div class="am-skel sk-hero"></div>
+        <div class="needs">@for (i of [1, 2, 3]; track i) { <div class="am-skel sk-card"></div> }</div>
+        <div class="am-skel sk-block"></div>
+      </div>
+    } @else {
+      <!-- Live now / next -->
+      @if (spotlight(); as s) {
+        @let d = dateParts(s);
+        <section class="spot am-in am-lift" style="--i: 1" aria-label="Next meeting">
+          <div class="spot-main">
+            @if (s.status === 'live') { <span class="live-dot big am-live" aria-hidden="true"></span> }
+            <div>
+              <p class="spot-kicker" [class.live]="s.status === 'live'">{{ s.status === 'live' ? 'Live now' : 'Next · ' + d.label + ' ' + d.time }}</p>
+              <p class="spot-title">{{ s.title }}</p>
+              <p class="spot-meta">
+                {{ s.code }}
+                @if (s.settings.aiEnabled) { · Maaya joins and takes notes }
+                @if (s.prep?.goal) { · Goal: {{ s.prep?.goal }} }
+              </p>
+            </div>
+          </div>
+          <div class="spot-actions">
+            @if (s.settings.aiEnabled && s.status === 'live') {
+              <a class="btn btn-outline" [routerLink]="['/', s.code, 'insights']">Live notes</a>
+            } @else if (isHost(s)) {
+              <button type="button" class="btn btn-outline" (click)="openPrepare(s)">Prepare</button>
+            }
+            <button type="button" class="btn btn-brand" (click)="join(s)">Join</button>
+          </div>
+        </section>
+      } @else {
+        <section class="spot quiet am-in" style="--i: 1">
+          <div class="spot-main"><div>
+            <p class="spot-title">Nothing scheduled</p>
+            <p class="spot-meta">Start an instant meeting or schedule one – use New meeting at the top.</p>
+          </div></div>
+          <div class="spot-actions"><button type="button" class="btn btn-outline" (click)="openSchedule()">Schedule a meeting</button></div>
+        </section>
+      }
+
+      <!-- Needs you -->
+      <section aria-labelledby="needs-h">
+        <h2 id="needs-h" class="section-label am-in" style="--i: 2">Needs you</h2>
+        <div class="needs">
+          @for (n of needs(); track n.key; let i = $index) {
+            @if (n.link) {
+              <a class="need am-in am-lift" [style.--i]="i + 3" [routerLink]="n.link">
+                <span class="n-count" [class.warn]="n.warn">{{ n.count }}</span>
+                <span class="n-title">{{ n.title }}</span>
+                <span class="n-detail">{{ n.detail }}</span>
+              </a>
+            } @else {
+              <button type="button" class="need am-in am-lift" [style.--i]="i + 3" (click)="scrollToTeam()">
+                <span class="n-count brand">{{ n.count }}</span>
+                <span class="n-title">{{ n.title }}</span>
+                <span class="n-detail">{{ n.detail }}</span>
+              </button>
+            }
+          }
+        </div>
+      </section>
+
+      <!-- Today -->
+      <section aria-labelledby="today-h">
+        <div class="sec-head am-in" style="--i: 6">
+          <h2 id="today-h" class="section-label">Today</h2>
+          <a routerLink="/meetings" class="more">All meetings</a>
+        </div>
+        @if (loadError()) {
+          <div class="empty"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
+        } @else if (today().length === 0) {
+          <p class="none am-in" style="--i: 7">No meetings today.</p>
+        } @else {
+          <ul class="rows">
+            @for (m of today(); track m.id; let i = $index) {
+              <ng-container *ngTemplateOutlet="row; context: { $implicit: m, i: i + 7 }" />
+            }
+          </ul>
+        }
+      </section>
+
+      <!-- My tasks | Team -->
+      <div class="cols">
+        <section class="col am-in" style="--i: 9" aria-labelledby="tasks-h">
+          <h2 id="tasks-h" class="section-label">My tasks <span class="count">{{ openTaskCount() }}</span></h2>
+          <app-my-tasks [tasks]="overview()?.tasks ?? []" [decisions]="overview()?.openDecisions ?? []" (changed)="onTaskChanged($event)" />
+        </section>
+        <section id="team" class="col am-in" style="--i: 10" aria-labelledby="team-h">
+          <h2 id="team-h" class="section-label">Team</h2>
+          <app-team-commitments />
+        </section>
+      </div>
+    }
+  }
 </main>
 
 <!-- ======= Dialogs ======= -->
 @switch (dialog()?.kind) {
+  @case ('new') {
+    <app-modal heading="New meeting" (closed)="dialog.set(null)">
+      <div class="new-choices">
+        <button type="button" class="btn btn-outline" (click)="startInstant()"><app-icon name="video" /> Start an instant meeting</button>
+        <button type="button" class="btn btn-outline" (click)="dialog.set(null); createForLater()"><app-icon name="link" /> Create a meeting for later</button>
+        <button type="button" class="btn btn-outline" (click)="openSchedule()"><app-icon name="calendar" /> Schedule a meeting</button>
+      </div>
+    </app-modal>
+  }
   @case ('link') {
     @let m = $any(dialog()).meeting;
     <app-modal heading="Here's your meeting link" (closed)="dialog.set(null)">

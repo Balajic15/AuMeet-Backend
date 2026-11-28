@@ -18,7 +18,6 @@ import { Icon } from '../../shared/icon';
 import { InsightsView } from '../../shared/insights-view';
 import { Modal } from '../../shared/modal';
 import { ToastService } from '../../shared/toast';
-import { UserMenu } from '../../shared/user-menu';
 import { AuthService } from '../../core/auth.service';
 import { FollowThroughPanel } from './follow-through-panel';
 import { SessionAnalytics } from './session-analytics';
@@ -30,7 +29,7 @@ type View = 'notes' | 'transcript' | 'analytics' | 'follow' | 'activity';
 @Component({
   selector: 'app-insights-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, InsightsView, RouterLink, UserMenu, Modal, FormsModule, FollowThroughPanel, SessionAnalytics, MeetingActivity],
+  imports: [Icon, InsightsView, RouterLink, Modal, FormsModule, FollowThroughPanel, SessionAnalytics, MeetingActivity],
   templateUrl: './insights-page.html',
   styleUrl: './insights-page.scss',
 })
