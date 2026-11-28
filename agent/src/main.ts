@@ -43,6 +43,7 @@ import { IssueDesk } from './jira/flow.js';
 import { internalClient } from './jira/server.js';
 import { OrgMemory } from './orgmemory.js';
 import { VoiceMeter } from './voicemetrics.js';
+import { TurnGate } from './turngate.js';
 import { hostname } from 'node:os';
 import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
@@ -657,7 +658,12 @@ export default defineAgent<ProcData>({
     };
 
     // ---------- reacting to speech ----------
+    /** Replies wait until the person has finished their turn (turngate.ts); the pause length is an AI setting. */
+    const turnGate = new TurnGate({ pauseMs: () => (behaviour as Behaviour | null)?.limits.pauseMs ?? 1800 });
+    /** The language of each person's latest words (a reply uses the language of the whole turn). */
+    const languageBy = new Map<string, string>();
     const onSpeechStart = (p: RemoteParticipant) => {
+      turnGate.speechStart(p.identity);
       voiceMeter.humanSpeechStart(p.identity);
       moderator.humanSpeechStarted(p.identity);
       // Full duplex: anyone starting to talk stops the AI immediately.
@@ -692,15 +698,26 @@ export default defineAgent<ProcData>({
       analyzer.notify();
       moderator.lineAdded();
       if (language) lastLanguage = language;
+      if (language) languageBy.set(p.identity, language);
       const line = transcript.all[transcript.all.length - 1]!;
+
+      // A reply to this person is already waiting for the end of their turn: this line is part of that turn.
+      if (turnGate.pending(p.identity)) {
+        turnGate.utterance(p.identity, text);
+        return;
+      }
+      turnGate.utterance(p.identity, text);
 
       const answer = (why: string) => {
         lastAddressedBy = speakerKey;
         lastAddressedName = who;
         lastSpeaker = { identity: p.identity, name: who, userId: voice === null ? userIdOf(p) : null };
-        voiceOut.updateOptions({ language: voiceLanguage(language) });
-        voiceMeter.replyRequested('answer', p.identity);
-        session.generateReply({ instructions: replyInstruction(who, languageName(language), why), allowInterruptions: true });
+        turnGate.request(p.identity, () => {
+          const lang = languageBy.get(p.identity) || language;
+          voiceOut.updateOptions({ language: voiceLanguage(lang) });
+          voiceMeter.replyRequested('answer', p.identity);
+          session.generateReply({ instructions: replyInstruction(who, languageName(lang), why), allowInterruptions: true });
+        });
       };
 
       // A Jira draft is open: answers about it go to the issue workflow (without needing the AI's name).
@@ -929,6 +946,7 @@ export default defineAgent<ProcData>({
           onSpeechStart: () => onSpeechStart(p),
           onSpeechEnd: () => {
             voiceMeter.humanSpeechEnd(p.identity);
+            turnGate.speechEnd(p.identity);
             moderator.humanSpeechEnded(p.identity);
           },
           onPartial: (text) => sendCaption(p, text, false),
@@ -1035,6 +1053,8 @@ export default defineAgent<ProcData>({
         stopListening(p.identity);
         stopWatching(p.identity);
         moderator.participantLeft(p.identity);
+        turnGate.forget(p.identity);
+        languageBy.delete(p.identity);
         refreshOrg();
         if (!humansPresent() && !emptyTimer) {
           emptyTimer = setTimeout(() => {
