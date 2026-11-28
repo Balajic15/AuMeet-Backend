@@ -1,4 +1,5 @@
-import { Schema, model, type InferSchemaType } from 'mongoose';
+import { Schema, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /*
  * Organisational memory as connected, versioned knowledge. One document = one VERSION of a piece of knowledge
@@ -81,4 +82,4 @@ KnowledgeSchema.index({ 'source.sessionId': 1, origin: 1 });
 KnowledgeSchema.index({ threadId: 1, validFrom: 1 });
 
 export type Knowledge = InferSchemaType<typeof KnowledgeSchema> & { _id: unknown };
-export const KnowledgeModel = model('Knowledge', KnowledgeSchema);
+export const KnowledgeModel = connectionFor('knowledge').model('Knowledge', KnowledgeSchema);

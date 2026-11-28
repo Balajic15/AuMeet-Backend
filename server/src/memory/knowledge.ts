@@ -11,6 +11,7 @@ import { defaultBehaviour, resolve, type Behaviour } from '../services/aiBehavio
 import { accessScope, type AccessScope } from './access.js';
 import { dot } from './search.js';
 import type { LedgerEntry } from './ledger.js';
+import { renderRecords, type ExternalRecord } from '../services/dataSources.js';
 import type { SessionDoc, TranscriptRow } from './types.js';
 
 /*
@@ -496,13 +497,17 @@ export const CitedAnswer = z.object({
 
 export const CITED_SYSTEM = `You answer questions about a team's meetings using ONLY the KNOWLEDGE (K refs: decisions, commitments,
 updates, dependencies and issues with their current state and history), the TASK STATUS LEDGER (L refs: the latest
-open/done/overdue status of every task, decision and open risk) and the EXCERPTS (X refs).
+open/done/overdue status of every task, decision and open risk), the EXCERPTS (X refs) and EXTERNAL RECORDS (D refs:
+rows from the team's connected databases – tickets, project records … – with their source and time).
 - Prefer the knowledge for who owns what, what was decided, what changed, progress and what is pending. Say what is
   currently valid and, when relevant, what was true before and when it changed.
 - "now" is what is currently valid. An UNRESOLVED CONFLICT is a later statement that contradicts it and was never
   settled: it does NOT change what is valid – mention it as a contradiction to clear up.
 - Point out conflicts, possibly outdated knowledge and overdue items when they matter for the answer.
 - For whether a task is open, done or overdue, the ledger is authoritative.
+- Connect meeting knowledge with external records when they are about the same thing (a decision and its ticket).
+  When sources disagree (records marked DIFFERS, or a record vs the meetings), say so and prefer the newest,
+  naming both sources.
 - Every fact must carry its ref in square brackets. Never state anything without a ref; if nothing answers it, set
   found=false and say you couldn't find it in their meetings.
 - Answer in the language of the question. Plain text, no markdown.
@@ -520,6 +525,8 @@ export interface CitedSource {
   line: number | null;
   speaker: string | null;
   thread: { threadId: string; title: string; state: string; change: string } | null;
+  /** For a record from a connected database: where exactly it came from. */
+  external?: { sourceId: string; sourceName: string; provider: string; database: string; collection: string; recordId: string; org: string; alsoIn: string[] };
 }
 
 export interface ExcerptHit {
@@ -531,17 +538,25 @@ export interface ExcerptHit {
   text: string;
 }
 
-export async function citedAnswer(ai: AiClient, question: string, threads: ThreadView[], excerpts: ExcerptHit[], ledger: LedgerEntry[] = []): Promise<{ answer: string; found: boolean; sources: CitedSource[] }> {
+export async function citedAnswer(
+  ai: AiClient,
+  question: string,
+  threads: ThreadView[],
+  excerpts: ExcerptHit[],
+  ledger: LedgerEntry[] = [],
+  external: ExternalRecord[] = [],
+): Promise<{ answer: string; found: boolean; sources: CitedSource[] }> {
   const prompt = [
     `QUESTION: ${question}`,
     fence('KNOWLEDGE', threads.length ? renderThreads(threads) : '(none)'),
     fence('EXCERPTS', excerpts.length ? excerpts.map((h, i) => `[X${i + 1}] (${day(h.startedAt)} "${h.title}", ${h.kind}) ${h.text}`).join('\n\n') : '(none)'),
     ledger.length ? fence('TASK STATUS LEDGER', ledger.map((l, i) => `[L${i + 1}] ${l.text}`).join('\n')) : '',
+    external.length ? fence('EXTERNAL RECORDS', renderRecords(external)) : '',
   ]
     .filter(Boolean)
     .join('\n\n');
   const out = await ai.structured(CitedAnswer, { system: CITED_SYSTEM, prompt, temperature: 0.2, task: 'memory' });
-  const refs = new Set([...out.citations, ...(out.answer.match(/\b[KXL]\d+\b/g) ?? [])].map((r) => r.trim().toUpperCase()));
+  const refs = new Set([...out.citations, ...(out.answer.match(/\b[KXLD]\d+\b/g) ?? [])].map((r) => r.trim().toUpperCase()));
   const sources: CitedSource[] = [];
   for (const r of refs) {
     const n = Number(r.slice(1)) - 1;
@@ -552,6 +567,13 @@ export async function citedAnswer(ai: AiClient, question: string, threads: Threa
         ref: r, kind: t.kind, meetingCode: t.current.source.meetingCode, sessionId: t.current.source.sessionId, meetingTitle: t.current.source.meetingTitle,
         meetingDate: t.current.source.date, excerpt: ev ? `${ev.speaker}: “${ev.quote}”` : t.current.statement, line: ev?.seq ?? null, speaker: ev?.speaker ?? null,
         thread: { threadId: t.threadId, title: t.title, state: t.current.state, change: t.current.change },
+      });
+    } else if (r.startsWith('D') && external.find((e) => e.ref === r)) {
+      const e = external.find((x) => x.ref === r)!;
+      sources.push({
+        ref: r, kind: 'external', meetingCode: '', sessionId: '', meetingTitle: `${e.sourceName} › ${e.collection}`, meetingDate: e.timestamp,
+        excerpt: `${e.title ? `${e.title}: ` : ''}${e.text}`.slice(0, 400), line: null, speaker: null, thread: null,
+        external: { sourceId: e.sourceId, sourceName: e.sourceName, provider: e.provider, database: e.database, collection: e.collection, recordId: e.recordId, org: e.org, alsoIn: e.alsoIn },
       });
     } else if (r.startsWith('L') && ledger[n]) {
       const l = ledger[n]!;

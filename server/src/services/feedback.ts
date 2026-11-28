@@ -1,5 +1,6 @@
 import mongoose, { Types } from 'mongoose';
 import { fence, UNTRUSTED_RULES } from '../ai/untrusted.js';
+import { col } from '../db/stores.js';
 import { z } from 'zod';
 import type { AiClient } from '../ai/gemini.js';
 import policySeed from '../config/learning-policy.seed.json' with { type: 'json' };
@@ -51,8 +52,8 @@ export interface CorrectionRow {
   quarantinedBy?: number | null;
 }
 
-export const corrections = () => mongoose.connection.collection<CorrectionRow>('ai_corrections');
-export const lessonsCol = () => mongoose.connection.collection<LessonsDoc>('ai_lessons');
+export const corrections = () => col<CorrectionRow>('ai_corrections');
+export const lessonsCol = () => col<LessonsDoc>('ai_lessons');
 const profiles = () => mongoose.connection.collection<{ _id: string } & Record<string, unknown>>('ai_profiles');
 
 // ---------- policy (data, not code) ----------

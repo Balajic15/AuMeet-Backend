@@ -1,4 +1,5 @@
-import { Schema, model, type InferSchemaType } from 'mongoose';
+import { Schema, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /*
  * A Jira issue the AI is preparing from the conversation (agent/src/jira/flow.ts writes drafts; the server creates
@@ -49,7 +50,7 @@ const IssueDraftSchema = new Schema(
 );
 
 export type IssueDraft = InferSchemaType<typeof IssueDraftSchema> & { _id: unknown };
-export const IssueDraftModel = model('IssueDraft', IssueDraftSchema);
+export const IssueDraftModel = connectionFor('issue_drafts').model('IssueDraft', IssueDraftSchema);
 
 /** Binary evidence until it is uploaded (Mongo documents are limited to 16 MB; we cap well below). */
 const IssueAttachmentSchema = new Schema(
@@ -64,7 +65,7 @@ const IssueAttachmentSchema = new Schema(
   },
   { collection: 'issue_attachments', timestamps: true },
 );
-export const IssueAttachmentModel = model('IssueAttachment', IssueAttachmentSchema);
+export const IssueAttachmentModel = connectionFor('issue_attachments').model('IssueAttachment', IssueAttachmentSchema);
 
 /** Largest attachment kept or uploaded. */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;

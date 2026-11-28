@@ -1,4 +1,5 @@
-import { Schema, model, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { Schema, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /** A meeting recording made by LiveKit Egress into S3-compatible storage. */
 const RecordingSchema = new Schema(
@@ -24,4 +25,4 @@ const RecordingSchema = new Schema(
 
 export type Recording = InferSchemaType<typeof RecordingSchema>;
 export type RecordingDoc = HydratedDocument<Recording>;
-export const RecordingModel = model('Recording', RecordingSchema);
+export const RecordingModel = connectionFor('recordings').model('Recording', RecordingSchema);

@@ -1,6 +1,7 @@
-import mongoose from 'mongoose';
 import { MeetingInsightModel, TranscriptLineModel } from '../models/Insights.js';
+import { col } from '../db/stores.js';
 import { MemoryChunkModel } from '../models/MemoryChunk.js';
+import { KnowledgeModel } from '../models/Knowledge.js';
 import { deleteRecordings } from '../services/recording.js';
 
 /**
@@ -15,8 +16,10 @@ export async function purgeOldContent(days: number, now = new Date()) {
     MeetingInsightModel.deleteMany({ startedAt: { $lt: cutoff } }),
     MemoryChunkModel.deleteMany({ startedAt: { $lt: cutoff } }),
     deleteRecordings({ startedAt: { $lt: cutoff }, status: { $ne: 'active' } }),
-    mongoose.connection.collection('ai_corrections').deleteMany({ at: { $lt: cutoff } }),
-    mongoose.connection.collection('follow_actions').deleteMany({ createdAt: { $lt: cutoff } }),
+    col('ai_corrections').deleteMany({ at: { $lt: cutoff } }),
+    col('follow_actions').deleteMany({ createdAt: { $lt: cutoff } }),
+    KnowledgeModel.deleteMany({ validFrom: { $lt: cutoff } }),
+    col('issue_attachments').deleteMany({ createdAt: { $lt: cutoff } }),
   ]);
   return { transcripts: t.deletedCount, sessions: s.deletedCount, chunks: c.deletedCount, recordings: r };
 }

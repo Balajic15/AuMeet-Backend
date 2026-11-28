@@ -1,4 +1,5 @@
-import { Schema, model } from 'mongoose';
+import { Schema } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /*
  * Written by the AI agent (agent/src/intel/store.ts, agent/src/transcript.ts).
@@ -34,7 +35,7 @@ const MeetingInsightSchema = new Schema(
   { collection: 'meeting_insights', strict: false, timestamps: false, autoIndex: false },
 );
 
-export const MeetingInsightModel = model('MeetingInsight', MeetingInsightSchema);
+export const MeetingInsightModel = connectionFor('meeting_insights').model('MeetingInsight', MeetingInsightSchema);
 
 const TranscriptLineSchema = new Schema(
   {
@@ -54,4 +55,4 @@ const TranscriptLineSchema = new Schema(
   { collection: 'transcripts', strict: false, timestamps: false, autoIndex: false },
 );
 
-export const TranscriptLineModel = model('TranscriptLine', TranscriptLineSchema);
+export const TranscriptLineModel = connectionFor('transcripts').model('TranscriptLine', TranscriptLineSchema);

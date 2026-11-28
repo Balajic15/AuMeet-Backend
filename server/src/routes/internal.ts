@@ -11,6 +11,7 @@ import { getAi } from '../ai/gemini.js';
 import { citedAnswer, liveScope, memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
 import { searchMemory } from '../memory/search.js';
 import { MeetingModel } from '../models/Meeting.js';
+import { federatedSearch, sourcesFor } from '../services/dataSources.js';
 
 /*
  * Server-to-server API for the AI agent (it never holds Jira credentials). Every request is signed with the LiveKit
@@ -108,9 +109,14 @@ router.post('/memory/ask', async (req, res) => {
   const body = Room.extend({ question: z.string().min(2).max(500) }).parse(req.body);
   const ai = getAi();
   const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
-  const [threads, hits] = await Promise.all([relatedThreads(ai, scope, body.question, 10), searchMemory(ai, scope, body.question, 5)]);
-  if (!threads.length && !hits.length) return res.json({ found: false, answer: '', sources: [] });
-  const out = await citedAnswer(ai, body.question, threads, hits);
+  const sources = !body.guests && body.userIds.length ? await sourcesFor(body.userIds) : [];
+  const [threads, hits, external] = await Promise.all([
+    relatedThreads(ai, scope, body.question, 10),
+    searchMemory(ai, scope, body.question, 5),
+    sources.length ? federatedSearch(ai, sources, body.question).catch(() => ({ records: [], unavailable: [], queried: 0 })) : Promise.resolve({ records: [], unavailable: [], queried: 0 }),
+  ]);
+  if (!threads.length && !hits.length && !external.records.length) return res.json({ found: false, answer: '', sources: [] });
+  const out = await citedAnswer(ai, body.question, threads, hits, [], external.records);
   res.json({ ...out, sources: out.sources.map((s) => ({ ref: s.ref, meetingTitle: s.meetingTitle, date: s.meetingDate?.slice(0, 10) ?? null, speaker: s.speaker, excerpt: s.excerpt })) });
 });
 

@@ -14,6 +14,7 @@ import { publicAction, reportTaskProgress } from '../services/followThrough.js';
 import { KNOWLEDGE_KINDS } from '../models/Knowledge.js';
 import { citedAnswer, markThread, MARKS, relatedThreads, summarise, syncTaskStatus, visibleThreads } from '../memory/knowledge.js';
 import { badRequest } from '../utils/httpError.js';
+import { federatedSearch, sourcesFor, type FederatedResult } from '../services/dataSources.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -159,14 +160,22 @@ router.post('/ask', async (req, res) => {
   const { question } = AskBody.parse(req.body);
   const ai = getAi(); // 503 if not configured
   const scope = await accessScope(req.auth!.sub);
-  const [threads, hits, ledger] = await Promise.all([relatedThreads(ai, scope, question, 12), searchMemory(ai, scope, question, 6), buildLedger(scope.sessionIds)]);
+  const sources = await sourcesFor([req.auth!.sub]);
+  const noExternal: FederatedResult = { records: [], unavailable: [], queried: 0 };
+  const [threads, hits, ledger, external] = await Promise.all([
+    relatedThreads(ai, scope, question, 12),
+    searchMemory(ai, scope, question, 6),
+    buildLedger(scope.sessionIds),
+    // Connected databases are queried in parallel with the meeting memory; a failing one never fails the answer.
+    sources.length ? federatedSearch(ai, sources, question).catch(() => noExternal) : Promise.resolve(noExternal),
+  ]);
   const entries = ledgerEntries(ledger, 120);
-  if (!threads.length && !hits.length && !entries.length) {
-    res.json({ answer: "I couldn't find anything about that in your meetings.", found: false, sources: [] });
+  if (!threads.length && !hits.length && !entries.length && !external.records.length) {
+    res.json({ answer: "I couldn't find anything about that in your meetings.", found: false, sources: [], unavailable: external.unavailable });
     return;
   }
-  const out = await citedAnswer(ai, question, threads, hits, entries);
-  res.json({ ...out, answer: out.answer || "I couldn't find a sourced answer to that in your meetings." });
+  const out = await citedAnswer(ai, question, threads, hits, entries, external.records);
+  res.json({ ...out, answer: out.answer || "I couldn't find a sourced answer to that in your meetings.", unavailable: external.unavailable });
 });
 
 const KnowledgeQuery = z.object({

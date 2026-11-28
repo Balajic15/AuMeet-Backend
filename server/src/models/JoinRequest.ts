@@ -1,4 +1,5 @@
-import { Schema, model, type InferSchemaType } from 'mongoose';
+import { Schema, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /**
  * Someone waiting in the lobby of a meeting with the waiting room on. The requester polls
@@ -22,4 +23,4 @@ const JoinRequestSchema = new Schema(
 );
 
 export type JoinRequest = InferSchemaType<typeof JoinRequestSchema>;
-export const JoinRequestModel = model('JoinRequest', JoinRequestSchema);
+export const JoinRequestModel = connectionFor('join_requests').model('JoinRequest', JoinRequestSchema);

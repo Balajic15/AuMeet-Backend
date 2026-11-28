@@ -15,6 +15,8 @@ for (const key of [
 
 // Extra Gemini keys too (GEMINI_API_KEY_2 …, GEMINI_API_KEYS).
 for (const key of Object.keys(process.env)) if (/^GEMINI_API_KEY/.test(key)) delete process.env[key];
+// Extra MongoDB clusters: tests run on one in-memory database unless a test configures stores itself.
+for (const key of Object.keys(process.env)) if (/^MONGODB_(URL_\d+|STORES|STORE_DB_NAME)$/.test(key)) delete process.env[key];
 
 process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = 'mongodb://placeholder'; // real URI comes from mongodb-memory-server

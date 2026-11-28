@@ -1,4 +1,5 @@
-import { Schema, model, type InferSchemaType } from 'mongoose';
+import { Schema, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 export const CHUNK_KINDS = ['recap', 'decision', 'task', 'transcript', 'document'] as const;
 
@@ -26,4 +27,4 @@ const MemoryChunkSchema = new Schema(
 );
 
 export type MemoryChunk = InferSchemaType<typeof MemoryChunkSchema>;
-export const MemoryChunkModel = model('MemoryChunk', MemoryChunkSchema);
+export const MemoryChunkModel = connectionFor('memory_chunks').model('MemoryChunk', MemoryChunkSchema);

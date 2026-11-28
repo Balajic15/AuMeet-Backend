@@ -1,5 +1,5 @@
-import mongoose from 'mongoose';
 import { z } from 'zod';
+import { col } from '../db/stores.js';
 import seed from '../config/ai-behaviour.seed.json' with { type: 'json' };
 import { logger } from '../logger.js';
 
@@ -114,7 +114,7 @@ export function mergeLayers(...layers: unknown[]): Plain {
   return out;
 }
 
-const profiles = () => mongoose.connection.collection<{ _id: string } & Plain>('ai_profiles');
+const profiles = () => col<{ _id: string } & Plain>('ai_profiles');
 
 /**
  * Fill an empty database with the seed profile. An existing profile is never overwritten; settings added

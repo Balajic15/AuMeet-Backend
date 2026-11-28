@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import mongoose from 'mongoose';
+import { col, connectionFor } from '../db/stores.js';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
@@ -150,10 +150,9 @@ export function geminiClient(opts: {
 
 /** Same collection and shape as the agent's (agent/src/ai/usage.ts), source "server". */
 function recordUsage(u: UsageEvent): void {
-  if (mongoose.connection.readyState !== 1) return;
+  if (connectionFor('ai_usage').readyState !== 1) return;
   const day = new Date().toISOString().slice(0, 10);
-  void mongoose.connection
-    .collection('ai_usage')
+  void col('ai_usage')
     .updateOne(
       { day, source: 'server', task: u.task, model: u.model, keyId: u.keyId },
       {

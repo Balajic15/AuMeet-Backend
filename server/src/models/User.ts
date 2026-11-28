@@ -1,4 +1,5 @@
-import { Schema, model, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { Schema, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 const UserSchema = new Schema(
   {
@@ -29,7 +30,7 @@ const UserSchema = new Schema(
 export type User = InferSchemaType<typeof UserSchema>;
 export type UserDoc = HydratedDocument<User>;
 
-export const UserModel = model('User', UserSchema);
+export const UserModel = connectionFor('users').model('User', UserSchema);
 
 export function toPublicUser(user: UserDoc) {
   return {

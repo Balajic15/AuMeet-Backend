@@ -1,8 +1,9 @@
 import express from 'express';
 import cors from 'cors';
+import dataSourceRoutes from './routes/dataSources.js';
+import { storeHealth } from './db/stores.js';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import mongoose from 'mongoose';
 import { pinoHttp } from 'pino-http';
 import { randomUUID } from 'node:crypto';
 import { env } from './config/env.js';
@@ -62,8 +63,9 @@ export function createApp() {
 
   /** Liveness + readiness: 503 while the database is unreachable so orchestrators hold traffic. */
   app.get('/api/health', (_req, res) => {
-    const db = mongoose.connection.readyState === 1;
-    res.status(db ? 200 : 503).json({ ok: db, db: db ? 'connected' : 'disconnected' });
+    const stores = storeHealth();
+    const db = Object.values(stores).every(Boolean);
+    res.status(db ? 200 : 503).json({ ok: db, db: db ? 'connected' : 'disconnected', stores });
   });
 
   // Brute-force protection where credentials or emails are involved.
@@ -83,6 +85,7 @@ export function createApp() {
   app.use('/api/ai', aiRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/integrations', limiter(120), integrationRoutes);
+  app.use('/api/data-sources', limiter(120), dataSourceRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

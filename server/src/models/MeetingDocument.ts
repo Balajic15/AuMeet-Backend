@@ -1,4 +1,5 @@
-import { Schema, model, type InferSchemaType } from 'mongoose';
+import { Schema, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /**
  * A document attached to a meeting before it starts (spec, agenda notes, slides…).
@@ -25,4 +26,4 @@ const MeetingDocumentSchema = new Schema(
 );
 
 export type MeetingDocumentRecord = InferSchemaType<typeof MeetingDocumentSchema>;
-export const MeetingDocumentModel = model('MeetingDocument', MeetingDocumentSchema);
+export const MeetingDocumentModel = connectionFor('meeting_documents').model('MeetingDocument', MeetingDocumentSchema);

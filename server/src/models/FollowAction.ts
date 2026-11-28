@@ -1,4 +1,5 @@
-import { Schema, model, type InferSchemaType } from 'mongoose';
+import { Schema, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /*
  * Something the follow-through agent wants to do after a meeting: email a task owner, remind someone
@@ -55,4 +56,4 @@ const FollowActionSchema = new Schema(
 FollowActionSchema.index({ status: 1, when: 1 });
 
 export type FollowAction = InferSchemaType<typeof FollowActionSchema> & { _id: unknown };
-export const FollowActionModel = model('FollowAction', FollowActionSchema);
+export const FollowActionModel = connectionFor('follow_actions').model('FollowAction', FollowActionSchema);

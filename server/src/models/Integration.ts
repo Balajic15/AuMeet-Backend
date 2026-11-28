@@ -1,4 +1,5 @@
-import { Schema, model, type InferSchemaType } from 'mongoose';
+import { Schema, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 /*
  * A user's connection to an outside service the follow-through agent acts in:
@@ -31,4 +32,4 @@ const IntegrationSchema = new Schema(
 IntegrationSchema.index({ userId: 1, provider: 1 }, { unique: true });
 
 export type Integration = InferSchemaType<typeof IntegrationSchema>;
-export const IntegrationModel = model('Integration', IntegrationSchema);
+export const IntegrationModel = connectionFor('integrations').model('Integration', IntegrationSchema);

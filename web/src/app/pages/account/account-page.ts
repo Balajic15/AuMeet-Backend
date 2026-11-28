@@ -17,6 +17,7 @@ import { BehaviourEditor } from '../../shared/behaviour-editor';
 import { FollowThroughSettingsCard } from './follow-through-settings';
 import { NotesLearning } from './notes-learning';
 import { IntegrationsCard } from './integrations-card';
+import { DataSourcesCard } from './data-sources-card';
 import { Modal } from '../../shared/modal';
 import { ToastService } from '../../shared/toast';
 import { UserMenu } from '../../shared/user-menu';
@@ -24,7 +25,7 @@ import { UserMenu } from '../../shared/user-menu';
 @Component({
   selector: 'app-account-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, RouterLink, Icon, Modal, UserMenu, BehaviourEditor, NotesLearning, FollowThroughSettingsCard, IntegrationsCard],
+  imports: [ReactiveFormsModule, RouterLink, Icon, Modal, UserMenu, BehaviourEditor, NotesLearning, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard],
   template: `
     <header class="topbar">
       <a routerLink="/"><img src="aumeet-logo.png" alt="AuMeet" class="wordmark" /></a>
@@ -110,6 +111,9 @@ import { UserMenu } from '../../shared/user-menu';
         @case ('follow-through') {
         <section class="card"><app-follow-through-settings /></section>
         <section class="card"><app-integrations-card /></section>
+        }
+        @case ('data') {
+        <section class="card"><app-data-sources-card /></section>
         }
         @case ('security') {
 
@@ -253,6 +257,7 @@ export class AccountPage implements OnInit {
     { id: 'profile', label: 'Profile' },
     { id: 'ai', label: `${this.aiName()} (AI)` },
     { id: 'follow-through', label: 'Follow-through' },
+    { id: 'data', label: 'Data sources' },
     { id: 'security', label: 'Security' },
   ]);
   protected readonly tab = signal(tabFromHash(typeof location !== 'undefined' ? location.hash : ''));

@@ -1,4 +1,5 @@
-import { Schema, model, Types, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { Schema, Types, type HydratedDocument, type InferSchemaType } from 'mongoose';
+import { connectionFor } from '../db/stores.js';
 
 // idle  – created, nobody currently in the LiveKit room (can be joined)
 // live  – at least one participant connected (driven by LiveKit webhooks)
@@ -79,7 +80,7 @@ MeetingSchema.index({ 'participants.user': 1 });
 export type Meeting = InferSchemaType<typeof MeetingSchema>;
 export type MeetingDoc = HydratedDocument<Meeting>;
 
-export const MeetingModel = model('Meeting', MeetingSchema);
+export const MeetingModel = connectionFor('meetings').model('Meeting', MeetingSchema);
 
 export function toPublicMeeting(m: MeetingDoc) {
   return {

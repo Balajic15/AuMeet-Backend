@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import mongoose from 'mongoose';
+import { col } from '../db/stores.js';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { UserModel } from '../models/User.js';
@@ -50,7 +50,7 @@ router.put('/behaviour', async (req, res) => {
   res.json(await accountView(req.auth!.sub));
 });
 
-const reactions = () => mongoose.connection.collection('ai_reactions');
+const reactions = () => col('ai_reactions');
 
 // How people reacted to the AI speaking up in my meetings, by what it was trying to do.
 router.get('/learning', async (req, res) => {

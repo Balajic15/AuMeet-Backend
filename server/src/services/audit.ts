@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import mongoose from 'mongoose';
+import { col as storeCol } from '../db/stores.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 
@@ -26,7 +26,7 @@ export interface AuditEvent {
   meta?: Record<string, unknown>;
 }
 
-const col = () => mongoose.connection.collection<AuditEvent>('audit_events');
+const col = () => storeCol<AuditEvent>('audit_events');
 
 let ready: Promise<unknown> | null = null;
 function ensureIndexes() {
@@ -116,6 +116,10 @@ const ACTIONS: Record<string, string> = {
   'PUT /api/integrations/:provider/config': 'integration.configured',
   'PATCH /api/integrations/:provider': 'integration.switched',
   'DELETE /api/integrations/:provider': 'integration.disconnected',
+  'POST /api/data-sources/': 'data_source.added',
+  'PATCH /api/data-sources/:id': 'data_source.changed',
+  'POST /api/data-sources/:id/test': 'data_source.tested',
+  'DELETE /api/data-sources/:id': 'data_source.removed',
 };
 
 /** Body keys whose VALUES are safe and useful to keep (statuses, switches); other keys are listed by name only. */

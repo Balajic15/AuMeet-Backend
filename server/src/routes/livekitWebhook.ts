@@ -1,5 +1,5 @@
 import express, { Router } from 'express';
-import mongoose from 'mongoose';
+import { col as storeCol } from '../db/stores.js';
 import { audit } from '../services/audit.js';
 import { WebhookReceiver } from 'livekit-server-sdk';
 import { MeetingModel } from '../models/Meeting.js';
@@ -14,7 +14,7 @@ import { unauthorized } from '../utils/httpError.js';
 const router = Router();
 
 const seenEvents = () => {
-  const col = mongoose.connection.collection<{ _id: string; at: Date }>('webhook_events');
+  const col = storeCol<{ _id: string; at: Date }>('webhook_events');
   void col.createIndex({ at: 1 }, { expireAfterSeconds: 7 * 86_400 }).catch(() => {});
   return col;
 };

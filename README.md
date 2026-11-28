@@ -21,6 +21,30 @@ decisions and tasks, speaks up when a decision is left unresolved, and remembers
 | **Learning** | Every correction you make (owner, deadline, status, speaker, a missed or wrong item) becomes training data. Recurring mistakes become lessons the note-taker follows, but only with enough independent evidence. Lessons are versioned, expire, and can be rolled back. |
 | **Analytics** | Participation balance, speaking time, agenda completion, time to decide, unresolved items, and task completion over time, with AI recommendations. |
 
+## Databases
+
+- **AuMeet's own data is split across MongoDB clusters by purpose** (`server/src/db/stores.ts`, mirrored in
+  `agent/src/stores.ts`): **core** (accounts, meetings, settings, integrations, audit, follow-through, Jira drafts) in
+  `MONGODB_URI`; **conversation** (transcripts, live notes, recordings) in `MONGODB_URL_2`; **memory** (search index,
+  knowledge, documents, synced records) in `MONGODB_URL_3`; **files** (Jira attachments, AI usage) in `MONGODB_URL_4`.
+  Every model and raw collection goes through its store, so each read goes to the database that holds it. A store
+  without a URL stays in the core database. `/api/health` reports each store.
+- **Moving an existing install:** stop server, worker and agent, then `node dist/scripts/migrate-stores.js` (copies by
+  _id with indexes and verifies counts; safe to re-run). After checking, `--drop-source` removes the core copies.
+- **Connected databases (Settings → Data sources):** people connect other MongoDB databases (Atlas on AWS / Azure /
+  Google Cloud, self-hosted, compatible servers) for the AI to use. Connection strings are encrypted on the server and
+  never returned, logged or put in prompts; private-network targets and AuMeet's own clusters are refused; credentials
+  are checked for write access (read-only recommended). The owner chooses collections (description, text / title /
+  time fields), an organisation field + value for shared multi-tenant databases (only that organisation's records are
+  ever read), and who may use it (emails, domains).
+- **Federated answers:** Ask (and Maaya in a meeting, when everyone present may use the source and no guest is
+  present) picks relevant collections from their descriptions, queries them in parallel (read-only, time-limited, one
+  retry), and cites each record [D1] with source, database, collection, id and time. Duplicates across sources are
+  folded; records that disagree are marked and the answer names both. Failing sources are reported, rested after
+  repeated failures (exponential cool-down) and never fail the answer; the worker checks health every 5 minutes.
+- **Selective sync:** per collection, records can be copied (incrementally by the time field) into the memory store
+  for meaning-based search; turning it off deletes the copies. Nothing is copied unless chosen.
+
 ## Organisational memory
 
 After each meeting the worker links what it decided, committed to, reported, depends on and left open to what the

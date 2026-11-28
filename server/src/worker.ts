@@ -10,6 +10,7 @@ import { connectDb, disconnectDb } from './db.js';
 import { getAi } from './ai/gemini.js';
 import { findSessionsToProcess, processSession } from './memory/process.js';
 import { consolidateWithRetryCount, findSessionsForKnowledge } from './memory/knowledge.js';
+import { checkAllSources, syncAllSources } from './services/dataSources.js';
 import { sendFollowUps } from './memory/followup.js';
 import { purgeOldContent } from './memory/retention.js';
 import { planFollowThrough, planOverdueNudges, runDueActions } from './services/followThrough.js';
@@ -29,6 +30,8 @@ async function main() {
 
   await queue.upsertJobScheduler('sweep', { every: env.MEMORY_SWEEP_SECONDS * 1000 }, { name: 'sweep', opts: { removeOnComplete: true, removeOnFail: 50 } });
   await queue.upsertJobScheduler('follow-through', { every: env.FOLLOW_THROUGH_SWEEP_SECONDS * 1000 }, { name: 'follow-through', opts: { removeOnComplete: true, removeOnFail: 50 } });
+  // Connected databases: health check + selective sync.
+  await queue.upsertJobScheduler('data-sources', { every: 5 * 60_000 }, { name: 'data-sources', opts: { removeOnComplete: true, removeOnFail: 20 } });
   await queue.upsertJobScheduler('learn', { every: env.LEARN_SWEEP_SECONDS * 1000 }, { name: 'learn', opts: { removeOnComplete: true, removeOnFail: 50 } });
   if (env.DATA_RETENTION_DAYS > 0) {
     // Daily at 03:00 UTC.
@@ -54,6 +57,12 @@ async function main() {
         const nudged = await planOverdueNudges(ai);
         if (sent || nudged) logger.info({ sent, nudged }, 'follow-through sweep');
         return { sent, nudged };
+      }
+      if (job.name === 'data-sources') {
+        const health = await checkAllSources();
+        const sync = await syncAllSources(ai);
+        if (health.checked || sync.synced) logger.info({ ...health, ...sync }, 'data sources');
+        return { ...health, ...sync };
       }
       if (job.name === 'learn') {
         const hosts = await hostsToLearn();
