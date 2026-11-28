@@ -12,6 +12,10 @@ import { citedAnswer, liveScope, memorySettingsFor, relatedThreads } from '../me
 import { searchMemory } from '../memory/search.js';
 import { MeetingModel } from '../models/Meeting.js';
 import { setUsageHost } from '../ai/usageContext.js';
+import { UserModel } from '../models/User.js';
+import { MeetingInsightModel } from '../models/Insights.js';
+import { defaultBehaviour, resolve } from '../services/aiBehaviour.js';
+import { emailHtml, escapeHtml, sendMail } from '../services/mailer.js';
 import { federatedSearch, sourcesFor } from '../services/dataSources.js';
 
 /*
@@ -75,6 +79,46 @@ router.post('/issues/:id/recording/start', async (req, res) => {
 
 router.post('/issues/:id/recording/stop', async (req, res) => {
   res.json({ stopped: await stopScreenRecording(String(req.params.id)) });
+});
+
+// ---------- voice speed ----------
+const SlowSample = z.object({
+  totalMs: z.number(), decideMs: z.number(), speakMs: z.number(), llmMs: z.number().nullable(), ttsMs: z.number().nullable(), trigger: z.string().max(40), at: z.number(),
+});
+
+/** A spoken reply was slower than the host's threshold: email the host once per meeting, with where the time went. */
+router.post('/voice/slow', async (req, res) => {
+  const body = z.object({ meetingCode: z.string().min(3).max(40), sessionId: z.string().min(1).max(80), sample: SlowSample, summary: z.record(z.string(), z.unknown()).optional() }).parse(req.body);
+  const meeting = await MeetingModel.findOne({ code: body.meetingCode }).select({ host: 1, title: 1, aiBehaviour: 1 }).lean();
+  if (!meeting?.host) return res.json({ emailed: false });
+  const host = await UserModel.findById(meeting.host).select({ email: 1, aiBehaviour: 1 }).lean();
+  const b = resolve(await defaultBehaviour(), (host as { aiBehaviour?: unknown } | null)?.aiBehaviour, (meeting as { aiBehaviour?: unknown }).aiBehaviour);
+  if (!b.voice.alertSlow || !host?.email) return res.json({ emailed: false });
+  // Once per session.
+  const claimed = await MeetingInsightModel.updateOne({ sessionId: body.sessionId, voiceSlowAlertAt: { $exists: false } }, { $set: { voiceSlowAlertAt: new Date() } });
+  if (!claimed.modifiedCount) return res.json({ emailed: false });
+  const s = body.sample;
+  const sec = (ms: number | null) => (ms === null ? 'unknown' : `${(ms / 1000).toFixed(2)} s`);
+  const other = Math.max(0, s.speakMs - (s.llmMs ?? 0) - (s.ttsMs ?? 0));
+  const steps = [
+    ['Noticing you stopped + deciding to answer', s.decideMs],
+    ['Model – first words', s.llmMs],
+    ['Voice – first audio', s.ttsMs],
+    ['Network and audio', s.llmMs !== null || s.ttsMs !== null ? other : null],
+  ] as Array<[string, number | null]>;
+  const slowest = steps.filter((x) => x[1] !== null).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]?.[0] ?? '';
+  const link = `${meetingLinkFor(body.meetingCode)}/insights?at=${encodeURIComponent(body.sessionId)}`;
+  const emailed = await sendMail({
+    to: host.email,
+    subject: `AuMeet: a slow AI reply in "${meeting.title ?? 'your meeting'}" (${sec(s.totalMs)})`,
+    text: `A spoken reply took ${sec(s.totalMs)} (your limit: ${sec(b.voice.slowReplyMs)}).\n${steps.map(([k, v]) => `- ${k}: ${sec(v)}`).join('\n')}\nMost time: ${slowest}.\nAll replies of this meeting: ${link}`,
+    html: emailHtml(
+      `A slow AI reply (${sec(s.totalMs)})`,
+      `<p>In <b>${escapeHtml(meeting.title ?? 'your meeting')}</b> a spoken reply took <b>${sec(s.totalMs)}</b> (your limit: ${sec(b.voice.slowReplyMs)}).</p><ul>${steps.map(([k, v]) => `<li>${escapeHtml(k)}: ${sec(v)}</li>`).join('')}</ul><p>Most time: ${escapeHtml(slowest)}. You get this at most once per meeting; change the limit in Settings → AI → Voice speed.</p>`,
+      { label: 'See this meeting\'s replies', url: link },
+    ),
+  }).catch(() => false);
+  res.json({ emailed });
 });
 
 // ---------- organisational memory for the live AI ----------

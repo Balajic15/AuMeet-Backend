@@ -181,6 +181,24 @@ describe('AI budgets', () => {
   });
 });
 
+describe('slow voice replies', () => {
+  it('emails the host once per meeting with where the time went', async () => {
+    const { signInternal } = await import('../src/routes/internal.js');
+    const reg = await request(app).post('/api/auth/register').send({ email: 'v@test.dev', name: 'Vik', password: 'password123' });
+    const auth = { Authorization: `Bearer ${tokenFrom(reg)}` };
+    const code = (await request(app).post('/api/meetings').set(auth).send({ title: 'Standup' })).body.meeting.code as string;
+    await col('meeting_insights').insertOne({ sessionId: 'sv', meetingCode: code, startedAt: new Date() });
+    const raw = JSON.stringify({ meetingCode: code, sessionId: 'sv', sample: { totalMs: 3400, decideMs: 300, speakMs: 3100, llmMs: 2600, ttsMs: 200, trigger: 'answer', at: 1 } });
+    const post = () => request(app).post('/api/internal/voice/slow').set('content-type', 'application/json').set('x-aumeet-signature', signInternal(raw)).send(raw);
+    expect((await post()).body.emailed).toBe(true);
+    const mail = mails.filter((m) => m.to === 'v@test.dev' && m.subject.includes('slow AI reply'));
+    expect(mail).toHaveLength(1);
+    expect(mail[0]!.text).toContain('Model – first words: 2.60 s');
+    expect(mail[0]!.text).toContain('Most time: Model');
+    expect((await post()).body.emailed).toBe(false);
+  });
+});
+
 describe('voice feel across meetings', () => {
   it('summarises response times and interruptions', () => {
     const v = (p50: number, p90: number, extra = {}) => ({ voice: { replies: 4, p50Ms: p50, p90Ms: p90, maxMs: p90, decideP50Ms: 300, speakP50Ms: p50 - 300, interrupted: 1, interruptedAfterP50Ms: 900, talkedOver: 0, abandoned: 0, agentSpeakingMs: 9000, ...extra } });

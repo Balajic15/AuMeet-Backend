@@ -28,8 +28,10 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
               <div class="tile" title="From the moment the person stopped talking to the AI's voice starting (median)">
                 <span class="v">{{ secs(v.p50Ms) }}</span><span class="l">Typical response time</span></div>
               <div class="tile" title="9 in 10 replies started faster than this"><span class="v">{{ secs(v.p90Ms) }}</span><span class="l">Slowest 10%</span></div>
-              <div class="tile" title="Hearing and deciding to answer / thinking and producing speech">
-                <span class="v">{{ secs(v.decideP50Ms) }} + {{ secs(v.speakP50Ms) }}</span><span class="l">Deciding + speaking</span></div>
+              <div class="tile" title="Noticing they stopped and deciding to answer"><span class="v">{{ secs(v.decideP50Ms) }}</span><span class="l">Deciding</span></div>
+              <div class="tile" title="The model's time to its first words"><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span><span class="l">Model</span></div>
+              <div class="tile" title="The voice's time to its first audio"><span class="v">{{ secs(v.ttsP50Ms ?? null) }}</span><span class="l">Voice</span></div>
+              <div class="tile"><span class="v">{{ v.slow ?? 0 }}</span><span class="l">Slow replies</span></div>
               <div class="tile"><span class="v">{{ v.interrupted }}</span><span class="l">Times interrupted</span></div>
               <div class="tile"><span class="v">{{ v.talkedOver }}</span><span class="l">Talked over someone</span></div>
               <div class="tile"><span class="v">{{ v.replies }}</span><span class="l">Spoken replies</span></div>

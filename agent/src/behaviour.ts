@@ -48,6 +48,8 @@ export const Behaviour = z.object({
       maxSide: z.number().int().min(480).max(2048),
     })
     .optional(),
+  /** Voice speed: replies slower than slowReplyMs are counted and (alertSlow) reported to the host. */
+  voice: z.object({ slowReplyMs: z.number().int().min(300).max(60_000), alertSlow: z.boolean() }).optional(),
   /** Organisational memory (server/src/memory/knowledge.ts): how much related knowledge the live AI gets, how often. */
   memory: z
     .object({

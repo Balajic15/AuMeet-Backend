@@ -30,7 +30,10 @@ export interface AnalyticsOverview {
   sessions: SessionMetrics[];
   aiEnabled: boolean;
   /** The AI's voice across these meetings. */
-  voice?: { meetings: number; replies: number; p50Ms: number | null; p90Ms: number | null; decideP50Ms: number | null; speakP50Ms: number | null; interrupted: number; talkedOver: number; abandoned: number };
+  voice?: {
+    meetings: number; replies: number; p50Ms: number | null; p90Ms: number | null; decideP50Ms: number | null; speakP50Ms: number | null;
+    llmP50Ms?: number | null; ttsP50Ms?: number | null; slow?: number; interrupted: number; talkedOver: number; abandoned: number;
+  };
 }
 
 export interface AnalyticsInsight {

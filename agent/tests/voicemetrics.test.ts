@@ -80,3 +80,24 @@ describe('monthly AI budget', () => {
     expect(applyBudget(b, null).behaviour).toBe(b);
   });
 });
+
+describe('per-step timing and slow replies', () => {
+  it('splits the speaking time into model and voice, and reports replies over the limit', () => {
+    const c = clock();
+    const slow: number[] = [];
+    const m = new VoiceMeter({ now: c.now, slowMs: () => 2000, onSlow: (s) => slow.push(s.totalMs) });
+    c.at(0); m.humanSpeechEnd('a');
+    c.at(500); m.replyRequested('answer', 'a');
+    m.stage('llm', 700);
+    m.stage('llm', 9999); // only the first counts
+    m.stage('tts', 150);
+    c.at(1500); m.agentSpeaking();
+    m.agentStopped();
+    c.at(3000); m.humanSpeechEnd('a');
+    c.at(3100); m.replyRequested('answer', 'a');
+    c.at(6000); m.agentSpeaking();
+    expect(m.summary()).toMatchObject({ replies: 2, llmP50Ms: 700, ttsP50Ms: 150, slow: 1 });
+    expect(slow).toEqual([3000]);
+    expect(m.summary().samples[0]).toMatchObject({ llmMs: 700, ttsMs: 150 });
+  });
+});

@@ -23,6 +23,10 @@
     "changeThreshold": 0.08,
     "maxSide": 1280
   },
+  "voice": {
+    "slowReplyMs": 2500,
+    "alertSlow": true
+  },
   "copilot": {
     "enabled": true,
     "minRelevance": 0.6,

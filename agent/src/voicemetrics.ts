@@ -14,6 +14,9 @@ export interface VoiceSample {
   totalMs: number;
   decideMs: number;
   speakMs: number;
+  /** Within "speak": the model's time to its first words, and the voice's time to its first audio (when known). */
+  llmMs: number | null;
+  ttsMs: number | null;
   trigger: string;
   at: number;
 }
@@ -26,6 +29,10 @@ export interface VoiceMetrics {
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;
+  llmP50Ms: number | null;
+  ttsP50Ms: number | null;
+  /** Replies slower than the configured threshold. */
+  slow: number;
   /** The AI was interrupted by a person (count, and median ms into its speech). */
   interrupted: number;
   interruptedAfterP50Ms: number | null;
@@ -51,6 +58,16 @@ interface Pending {
   speechEndAt: number | null;
   /** The transcript can arrive before voice activity confirms the end: then this person's end is still to come. */
   awaiting: string | null;
+  llmMs: number | null;
+  ttsMs: number | null;
+}
+
+export interface VoiceMeterOptions {
+  now?: () => number;
+  maxSamples?: number;
+  /** Replies slower than this (ms) count as slow; null/0 = no threshold. */
+  slowMs?: () => number | null;
+  onSlow?: (sample: VoiceSample) => void;
 }
 
 export class VoiceMeter {
@@ -64,8 +81,26 @@ export class VoiceMeter {
   private abandoned = 0;
   private agentSpeakingMs = 0;
   private dirty = false;
+  private slowCount = 0;
+  private readonly now: () => number;
+  private readonly maxSamples: number;
 
-  constructor(private readonly now: () => number = Date.now, private readonly maxSamples = 200) {}
+  constructor(private readonly o: VoiceMeterOptions | (() => number) = {}) {
+    const opts = typeof o === 'function' ? { now: o } : o;
+    this.now = opts.now ?? Date.now;
+    this.maxSamples = opts.maxSamples ?? 200;
+    this.opts = opts;
+  }
+
+  private readonly opts: VoiceMeterOptions;
+
+  /** The model's time to first token / the voice's time to first audio for the reply being produced. */
+  stage(kind: 'llm' | 'tts', ms: number): void {
+    const p = this.pending;
+    if (!p || !Number.isFinite(ms) || ms < 0) return;
+    if (kind === 'llm' && p.llmMs === null) p.llmMs = Math.round(ms);
+    if (kind === 'tts' && p.ttsMs === null) p.ttsMs = Math.round(ms);
+  }
 
   humanSpeechStart(identity: string): void {
     this.speaking.add(identity);
@@ -95,12 +130,12 @@ export class VoiceMeter {
     }
     // Still talking by voice activity: the end of THIS utterance is what the reply answers (it comes next).
     if (to && this.speaking.has(to)) {
-      this.pending = { trigger, requestedAt: this.now(), speechEndAt: null, awaiting: to };
+      this.pending = { trigger, requestedAt: this.now(), speechEndAt: null, awaiting: to, llmMs: null, ttsMs: null };
       return;
     }
     const end = to ? this.lastSpeechEnd.get(to) ?? null : null;
     // A speech end long before the request is not what this reply answers.
-    this.pending = { trigger, requestedAt: this.now(), speechEndAt: end !== null && this.now() - end < 60_000 ? end : null, awaiting: null };
+    this.pending = { trigger, requestedAt: this.now(), speechEndAt: end !== null && this.now() - end < 60_000 ? end : null, awaiting: null, llmMs: null, ttsMs: null };
   }
 
   /** The AI's audio started. */
@@ -114,8 +149,18 @@ export class VoiceMeter {
     if (p && p.speechEndAt !== null) {
       // Decided before voice activity confirmed the end: deciding took no extra time.
       const decideMs = Math.max(0, p.requestedAt - p.speechEndAt);
-      this.samples.push({ totalMs: t - p.speechEndAt, decideMs, speakMs: t - Math.max(p.requestedAt, p.speechEndAt), trigger: p.trigger, at: t });
+      const sample: VoiceSample = { totalMs: t - p.speechEndAt, decideMs, speakMs: t - Math.max(p.requestedAt, p.speechEndAt), llmMs: p.llmMs, ttsMs: p.ttsMs, trigger: p.trigger, at: t };
+      this.samples.push(sample);
       if (this.samples.length > this.maxSamples) this.samples.shift();
+      const limit = this.opts.slowMs?.() ?? null;
+      if (limit && sample.totalMs > limit) {
+        this.slowCount++;
+        try {
+          this.opts.onSlow?.(sample);
+        } catch {
+          /* never break the voice on a report */
+        }
+      }
     }
     this.dirty = true;
   }
@@ -153,6 +198,9 @@ export class VoiceMeter {
       maxMs: total.length ? Math.max(...total) : null,
       decideP50Ms: pct(this.samples.map((s) => s.decideMs), 50),
       speakP50Ms: pct(this.samples.map((s) => s.speakMs), 50),
+      llmP50Ms: pct(this.samples.filter((s) => s.llmMs !== null).map((s) => s.llmMs!), 50),
+      ttsP50Ms: pct(this.samples.filter((s) => s.ttsMs !== null).map((s) => s.ttsMs!), 50),
+      slow: this.slowCount,
       interrupted: this.interruptedAfter.length,
       interruptedAfterP50Ms: pct(this.interruptedAfter, 50),
       talkedOver: this.talkedOver,

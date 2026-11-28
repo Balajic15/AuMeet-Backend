@@ -110,11 +110,14 @@ const TILES: Tile[] = [
                 <section class="tiles">
                   <div class="tile" title="End of the person's speech → the AI's voice starts (median across meetings)"><span class="l">Typical response time</span><span class="v">{{ secs(v.p50Ms) }}</span></div>
                   <div class="tile" title="The worst meeting's slowest 10% of replies"><span class="l">Slowest replies</span><span class="v">{{ secs(v.p90Ms) }}</span></div>
-                  <div class="tile" title="Hearing and deciding to answer + thinking and producing speech"><span class="l">Deciding + speaking</span><span class="v">{{ secs(v.decideP50Ms) }} + {{ secs(v.speakP50Ms) }}</span></div>
+                  <div class="tile" title="Noticing the person stopped and deciding to answer"><span class="l">Deciding</span><span class="v">{{ secs(v.decideP50Ms) }}</span></div>
+                  <div class="tile" title="The model's time to its first words"><span class="l">Model</span><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span></div>
+                  <div class="tile" title="The voice's time to its first audio"><span class="l">Voice</span><span class="v">{{ secs(v.ttsP50Ms ?? null) }}</span></div>
+                  <div class="tile"><span class="l">Slow replies</span><span class="v">{{ v.slow ?? 0 }}</span></div>
                   <div class="tile"><span class="l">Interrupted</span><span class="v">{{ v.interrupted }}</span><span class="d">of {{ v.replies }} replies</span></div>
                   <div class="tile"><span class="l">Talked over someone</span><span class="v">{{ v.talkedOver }}</span></div>
                 </section>
-                <p class="muted">"Deciding" is hearing the end of what was said and choosing to answer; "speaking" is the model and voice. Model speed per task is under Settings → AI → AI usage.</p>
+                <p class="muted">"Deciding" is noticing the person stopped and choosing to answer; "Model" is the time to its first words; "Voice" is the time to the first audio. The slow-reply limit is in Settings → AI → Voice speed.</p>
               </section>
             }
           }

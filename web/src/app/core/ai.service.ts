@@ -18,6 +18,8 @@ export interface Behaviour {
   screen: { enabled: boolean; minIntervalSeconds: number; maxPerTenMinutes: number; changeThreshold: number; maxSide: number };
   /** Organisational memory across meetings. */
   memory?: MemorySettings;
+  /** Voice speed: when a spoken reply counts as slow, and whether to email the host. */
+  voice?: { slowReplyMs: number; alertSlow: boolean };
   limits: {
     minGapSeconds: number;
     maxPerTenMinutes: number;
@@ -37,7 +39,8 @@ export interface MemorySettings {
 }
 export type WatchKey = 'decisions' | 'owners' | 'disputes' | 'goal' | 'time' | 'followUps' | 'contradictions' | 'risks';
 /** Any subset of the settings. */
-export type BehaviourOverride = Partial<Omit<Behaviour, 'watchFor' | 'limits' | 'engine' | 'copilot' | 'screen' | 'memory'>> & {
+export type BehaviourOverride = Partial<Omit<Behaviour, 'watchFor' | 'limits' | 'engine' | 'copilot' | 'screen' | 'memory' | 'voice'>> & {
+  voice?: Partial<NonNullable<Behaviour['voice']>>;
   screen?: Partial<Behaviour['screen']>;
   memory?: Partial<Omit<MemorySettings, 'reviewAfterDays'>> & { reviewAfterDays?: Partial<MemorySettings['reviewAfterDays']> };
   watchFor?: Partial<Behaviour['watchFor']>;

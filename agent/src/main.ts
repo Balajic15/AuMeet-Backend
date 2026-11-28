@@ -604,7 +604,17 @@ export default defineAgent<ProcData>({
     let lastAgentText = '';
 
     // ---------- voice feel (response time, interruptions), saved per session ----------
-    const voiceMeter = new VoiceMeter();
+    let slowReported = false;
+    const voiceMeter = new VoiceMeter({
+      slowMs: () => (behaviour as Behaviour | null)?.voice?.slowReplyMs ?? null,
+      onSlow: (sample) => {
+        logger.warn({ ...sample }, 'slow voice reply');
+        // One report per meeting (the server emails the host if they asked for it).
+        if (slowReported || (behaviour as Behaviour | null)?.voice?.alertSlow === false) return;
+        slowReported = true;
+        void internal('/voice/slow', { meetingCode: info.meetingCode, sessionId: ctx.job.id, sample, summary: voiceMeter.summary() }).catch(() => {});
+      },
+    });
     const saveVoiceMetrics = async () => {
       if (!mongo || !voiceMeter.takeDirty()) return;
       await mongo.db.collection('meeting_insights').updateOne({ sessionId: ctx.job.id }, { $set: { voiceMetrics: voiceMeter.summary() } }).catch(() => {});
@@ -616,6 +626,12 @@ export default defineAgent<ProcData>({
       await saveVoiceMetrics();
     });
 
+    // Per-step timing of each reply: the model's first words and the voice's first audio.
+    session.on(voice.AgentSessionEventTypes.MetricsCollected, (ev) => {
+      const m = ev.metrics as { type?: string; ttftMs?: number; ttfbMs?: number };
+      if (m.type === 'llm_metrics' && typeof m.ttftMs === 'number') voiceMeter.stage('llm', m.ttftMs);
+      if (m.type === 'tts_metrics' && typeof m.ttfbMs === 'number') voiceMeter.stage('tts', m.ttfbMs);
+    });
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       if (ev.newState === 'speaking') voiceMeter.agentSpeaking();
       if (ev.oldState === 'speaking' && ev.newState !== 'speaking') voiceMeter.agentStopped();

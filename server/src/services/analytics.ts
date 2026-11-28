@@ -182,6 +182,9 @@ export interface VoiceFeel {
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;
+  llmP50Ms?: number | null;
+  ttsP50Ms?: number | null;
+  slow?: number;
   interrupted: number;
   interruptedAfterP50Ms: number | null;
   talkedOver: number;
@@ -214,6 +217,9 @@ export function voiceSummary(sessions: Array<{ voice: VoiceFeel | null }>) {
     p90Ms: v.length ? Math.max(...v.map((x) => x.p90Ms ?? 0)) || null : null,
     decideP50Ms: median(v.filter((x) => x.decideP50Ms !== null).map((x) => x.decideP50Ms!)),
     speakP50Ms: median(v.filter((x) => x.speakP50Ms !== null).map((x) => x.speakP50Ms!)),
+    llmP50Ms: median(v.filter((x) => x.llmP50Ms !== null && x.llmP50Ms !== undefined).map((x) => x.llmP50Ms!)),
+    ttsP50Ms: median(v.filter((x) => x.ttsP50Ms !== null && x.ttsP50Ms !== undefined).map((x) => x.ttsP50Ms!)),
+    slow: v.reduce((a, x) => a + (x.slow ?? 0), 0),
     interrupted: v.reduce((a, x) => a + x.interrupted, 0),
     talkedOver: v.reduce((a, x) => a + x.talkedOver, 0),
     abandoned: v.reduce((a, x) => a + x.abandoned, 0),

@@ -49,6 +49,13 @@ const Screen = z.object({
   maxSide: z.number().int().min(480).max(2048),
 });
 
+const Voice = z.object({
+  /** A spoken reply slower than this (end of speech → AI voice) counts as slow. */
+  slowReplyMs: z.number().int().min(300).max(60_000),
+  /** Email the host (once per meeting) when a reply is slow, with where the time went. */
+  alertSlow: z.boolean(),
+});
+
 const Days = z.number().int().min(0).max(3650);
 const Memory = z.object({
   enabled: z.boolean(),
@@ -73,6 +80,7 @@ export const Behaviour = z.object({
   learnFromReactions: z.boolean(),
   copilot: Copilot,
   screen: Screen,
+  voice: Voice,
   memory: Memory,
   limits: Limits,
   engine: Engine,
@@ -92,6 +100,7 @@ export const BehaviourOverride = z
     learnFromReactions: Behaviour.shape.learnFromReactions,
     copilot: Copilot.partial(),
     screen: Screen.partial(),
+    voice: Voice.partial(),
     memory: Memory.partial().extend({ reviewAfterDays: Memory.shape.reviewAfterDays.partial() }).partial(),
     limits: Limits.partial(),
   })

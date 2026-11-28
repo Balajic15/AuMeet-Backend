@@ -104,6 +104,16 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
     </section>
 
     <section class="sec">
+      <h3>Voice speed</h3>
+      <p class="hint">Every spoken reply is timed from the moment someone stops talking to the AI's voice starting, step by step. See it in a meeting's analytics.</p>
+      <div class="grid">
+        <label>A reply is slow after <input class="input num" type="number" min="0.3" max="60" step="0.1" [value]="voiceSpeed().slowReplyMs / 1000"
+               (change)="setVoice({ slowReplyMs: Math.round(clampNum($event, 0.3, 60) * 1000) })" /> s</label>
+      </div>
+      <label class="check"><input type="checkbox" [checked]="voiceSpeed().alertSlow" (change)="setVoice({ alertSlow: $any($event.target).checked })" /> Email me (once per meeting) when a reply is slow, with where the time went</label>
+    </section>
+
+    <section class="sec">
       <h3>Organisational memory</h3>
       <p class="hint">Connects decisions, commitments, project updates and dependencies across meetings, tracks what changed, and flags conflicts and knowledge that may be outdated. In a meeting, the AI only uses meetings everyone present may see.</p>
       <label class="check"><input type="checkbox" [checked]="memory().enabled" (change)="setMemory({ enabled: $any($event.target).checked })" /> Build and use organisational memory</label>
@@ -188,6 +198,21 @@ export class BehaviourEditor {
     { key: 'dependency', label: 'Dependencies' },
     { key: 'issue', label: 'Issues' },
   ];
+
+  protected readonly Math = Math;
+
+  protected voiceSpeed(): { slowReplyMs: number; alertSlow: boolean } {
+    return this.value().voice ?? { slowReplyMs: 2500, alertSlow: true };
+  }
+
+  protected setVoice(patch: Partial<{ slowReplyMs: number; alertSlow: boolean }>): void {
+    this.set({ voice: { ...this.voiceSpeed(), ...patch } });
+  }
+
+  protected clampNum(e: Event, min: number, max: number): number {
+    const v = Number((e.target as HTMLInputElement).value);
+    return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
+  }
 
   /** Older profiles may not have memory settings yet. */
   protected memory(): MemorySettings {

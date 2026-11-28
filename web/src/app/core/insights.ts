@@ -312,6 +312,9 @@ export interface VoiceFeel {
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;
+  llmP50Ms?: number | null;
+  ttsP50Ms?: number | null;
+  slow?: number;
   interrupted: number;
   interruptedAfterP50Ms: number | null;
   talkedOver: number;
