@@ -53,8 +53,9 @@ async function speech(text: string): Promise<AudioFrame[]> {
 const vad = await silero.VAD.load();
 const stt = new deepgram.STT({ apiKey: cfg.DEEPGRAM_API_KEY, model: 'nova-3', language: 'multi', smartFormat: true, punctuate: true });
 
-const heard: Array<{ who: string; text: string; at: number }> = [];
+const heard: Array<{ who: string; text: string; at: number; spokenAt: number }> = [];
 let partials = 0;
+const partialLog: Array<{ who: string; t: number; text: string }> = [];
 let ttsFrames = 0;
 const issues: Array<ListenerIssue & { who: string }> = [];
 const listeners = new Map<string, ParticipantListener>();
@@ -63,9 +64,9 @@ ai.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub, p: RemoteParticipant)
   if (track.kind !== TrackKind.KIND_AUDIO || pub.source !== TrackSource.SOURCE_MICROPHONE) return;
   listeners.set(p.identity, new ParticipantListener(p, track, stt, vad, {
     onSpeechStart() {}, onSpeechEnd() {},
-    onUtterance: (text) => heard.push({ who: p.identity, text, at: Date.now() }),
-    onPartial: () => void partials++,
-    onIssue: (i) => issues.push({ ...i, who: p.identity }),
+    onUtterance: (text, _l, _s, _ms, spokenAt) => heard.push({ who: p.identity, text, at: Date.now(), spokenAt: spokenAt ?? Date.now() }),
+    onPartial: (t) => { partials++; partialLog.push({ who: p.identity, t: Date.now(), text: t.slice(-30) }); },
+    onIssue: (i) => issues.push({ ...i, who: p.identity, t: Date.now() } as never),
   }));
 });
 await ai.connect(cfg.LIVEKIT_URL, await token('eval-ai', 'AuMeet eval AI'), { autoSubscribe: true, dynacast: false });
@@ -83,10 +84,12 @@ for (const [id, name] of [['ravi', 'Ravi'], ['asha', 'Asha']] as const) {
 await new Promise((r) => setTimeout(r, 2500)); // subscriptions settle
 
 const spokenEnd: number[] = [];
+const spokenStart: number[] = [];
 for (const line of script) {
   const frames = await speech(line.text);
   ttsFrames += frames.length;
   const src = people[line.who]!.source;
+  spokenStart.push(Date.now());
   for (let i = 0; i < frames.length; i++) {
     // A network drop in the middle of this sentence: the speech-to-text connection is closed under the listener.
     if (line.cut && i === Math.floor(frames.length / 2)) {
@@ -105,6 +108,8 @@ for (const p of Object.values(people)) await p.room.disconnect();
 await ai.disconnect();
 await new RoomServiceClient(cfg.LIVEKIT_URL.replace(/^wss?:/, 'https:'), cfg.LIVEKIT_API_KEY, cfg.LIVEKIT_API_SECRET).deleteRoom(room).catch(() => {});
 
+const cutK = script.findIndex((l) => l.cut);
+console.log('timeline (ms from cut line start)', JSON.stringify([...issues.map((i) => ({ t: (i as unknown as { t: number }).t - spokenStart[cutK]!, ev: i.kind, d: i.detail })), ...partialLog.filter((x) => x.who === 'ravi').map((x) => ({ t: x.t - spokenStart[cutK]!, ev: 'partial', d: x.text }))].sort((a, b) => a.t - b.t).filter((x) => x.t > -500 && x.t < 15000)), 'lineEnd', spokenEnd[cutK]! - spokenStart[cutK]!);
 console.log('debug', { listeners: [...listeners.keys()], partials, ttsFrames, heard: heard.length, issues: issues.length });
 // ---------- scoring ----------
 const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
@@ -141,7 +146,10 @@ const perLine = script.map((line, k) => {
 const report = {
   at: new Date().toISOString(), kind: 'LIVE (LiveKit Cloud audio + Cartesia TTS + Deepgram STT + Silero VAD), synthetic voices – no human microphones',
   lines: perLine,
-  raw: best.map((h) => ({ who: h.who, text: h.text, line: h.line, match: h.matchScore })),
+  raw: best.map((h) => ({ who: h.who, text: h.text, line: h.line, match: h.matchScore, arrivedAfterSpeechEndMs: h.at - spokenEnd[h.line]!, spokenAtVsLineStartMs: h.spokenAt - spokenStart[h.line]! })),
+  // Sorted by spoken time (how notes/memory see the transcript), are the lines in the order they were said?
+  inSpokenOrder: [...best].sort((a, b) => a.spokenAt - b.spokenAt).every((h, i, arr) => i === 0 || arr[i - 1]!.line <= h.line),
+  inArrivalOrder: best.every((h, i, arr) => i === 0 || arr[i - 1]!.line <= h.line),
   avgWer: Number((perLine.reduce((x, l) => x + l.wer, 0) / perLine.length).toFixed(3)),
   linesLost: perLine.filter((l) => l.lost).length,
   speakerAttributionErrors: perLine.reduce((x, l) => x + l.misattributed, 0),

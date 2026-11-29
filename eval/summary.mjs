@@ -47,6 +47,21 @@ if (m) {
   for (const l of m.lines) out.push(`| ${l.who} | ${pct(l.wer)} | ${l.finalAfterSpeechMs ?? '–'} | ${l.cut ? 'yes' : ''} |`);
 } else out.push('', 'Not run (agent: `npx tsx eval/meeting-live.ts`).');
 
+const sd = read('shared-device-live.json');
+const sdBefore = read('shared-device-live-diarization.json');
+out.push('', '## Shared device: telling voices apart (LIVE: one LiveKit track, three voices, Deepgram + speaker embeddings)');
+if (sd) {
+  out.push('', `With speaker embeddings: ${pct(sd.accuracy)} of turns attributed correctly, voices distinct: ${sd.voicesDistinct}.${sdBefore ? ` Deepgram diarization alone: ${pct(sdBefore.accuracy)} (voices distinct: ${sdBefore.voicesDistinct}).` : ''}`, '', '| Voice | Label(s) | Correct |', '|---|---|---|');
+  for (const t of sd.turns) out.push(`| ${t.voice} | ${t.labels.join(' / ')} | ${t.correct ? 'yes' : 'NO'} |`);
+} else out.push('', 'Not run (agent: `npx tsx eval/shared-device-live.ts`).');
+
+const cr = read('cache-redis-live.json');
+out.push('', '## Shared memory cache over Redis (LIVE)');
+if (cr) {
+  out.push('');
+  for (const r of cr.rows) out.push(`- ${r.status} ${r.check}${r.detail ? ` – ${JSON.stringify(r.detail)}` : ''}`);
+} else out.push('', 'Not run (server: `npx tsx eval/cache-redis-live.ts`).');
+
 const j = read('jira-live.json');
 out.push('', '## Live Jira');
 if (j) {
@@ -57,7 +72,7 @@ if (j) {
 out.push('', '## BLOCKED (not runnable here)', '',
   '- OpenAI as a second provider: needs `OPENAI_API_KEY` + `OPENAI_MODELS` (the same client was verified live against Google\'s OpenAI-compatible endpoint).',
   '- Live Jira: needs `JIRA_TEST_SITE`, `JIRA_TEST_EMAIL`, `JIRA_TEST_TOKEN`, `JIRA_TEST_PROJECT` (+ optional assignee / version / sprint).',
-  '- A meeting with real people and microphones (accents, overlapping speech, a shared-device room): needs participants; the scripted live audio run above uses synthetic voices.',
+  '- A meeting with real people and microphones (accents, overlapping speech, a real conference room): needs participants; the live audio runs above use synthetic voices through the real pipeline.',
   '', 'MOCKED automated tests: `npm test` in server/ and agent/ (vitest) – they verify logic and protocols, not live services.');
 writeFileSync(new URL('SUMMARY.md', dir), out.join('\n') + '\n');
 console.log(out.join('\n'));

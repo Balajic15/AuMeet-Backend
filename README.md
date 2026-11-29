@@ -118,6 +118,15 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
   `JIRA_TEST_SPRINT`, `JIRA_TEST_CLEANUP=1` – use a test project, it creates real issues); agent
   `npx tsx eval/video-livekit.ts`, `eval/meeting-live.ts`, `eval/clarify-live.ts`, `eval/camera-check.ts`.
 
+- **Shared devices:** voices on one microphone are told apart by a speaker-embedding model (WeSpeaker ResNet34,
+  VoxCeleb, CC-BY-4.0 – `agent/scripts/download-speaker-model.mjs`, downloaded in the Docker build;
+  `SPEAKER_MODEL_PATH` to override) with Deepgram's diarization as a fallback. `agent/scripts/patch-deepgram-speakers.mjs`
+  restores Deepgram's speaker ids, which the plugin (1.10.1) drops.
+- **Costs:** `AI_FREE_KEY_SLOTS="gemini:2,3;openai:1"` (or `freeKeySlots` in the `ai_pricing` document) marks key
+  slots on a free tier – their calls count $0 in budgets; the list-price value is shown next to it.
+- **Shared memory cache:** with `REDIS_URL`, the memory cache has a second, shared level in Redis (hashed keys,
+  encrypted values, same version check); `MEMORY_CACHE_SHARED=off` disables it.
+
 ## Architecture
 
 ```

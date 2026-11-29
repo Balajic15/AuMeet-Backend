@@ -23,7 +23,7 @@ describe('agent database routing', () => {
     expect(await c.db('aumeet').collection('knowledge').countDocuments()).toBe(1);
     expect(db.databaseName).toBe('aumeet');
     await Promise.all([close(), c.close(), v.close()]);
-  });
+  }, 30_000); // starts two MongoDB servers: slow when the whole suite runs in parallel
 
   it('keeps everything in the main database without extra URLs', () => {
     expect(storeUrls({ MONGODB_URI: 'mongodb://x/a' })).toEqual({ core: null, conversation: null, memory: null, files: null });

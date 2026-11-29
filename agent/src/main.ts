@@ -55,6 +55,7 @@ import { ParticipantListener } from './listener.js';
 import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction, type MeetingInfo } from './prompts.js';
 import { getAssistantName, MeetingTranscript, setAssistantName, TranscriptSink } from './transcript.js';
 import { SharedDeviceVoices } from './voices.js';
+import { SpeakerEmbedder } from './speakerembed.js';
 import { emptyPrep, loadPrep, renderPrep, type MeetingPrep } from './prep.js';
 import { connectMongo } from './db.js';
 import { earlierSessionsBrief, historySearcher } from './memory.js';
@@ -173,6 +174,10 @@ export default defineAgent<ProcData>({
     let sttEngine = withSttFallback(makeStt([], false));
     let sttShared = withSttFallback(makeStt([], true));
     const voices = new SharedDeviceVoices();
+    // Speaker embeddings for shared devices (models/… from scripts/download-speaker-model.mjs); without the file,
+    // Deepgram's diarization alone is used.
+    const embedder = new SpeakerEmbedder(process.env['SPEAKER_MODEL_PATH'] || fileURLToPath(new URL('../models/wespeaker-resnet34.onnx', import.meta.url)));
+    if (!embedder.available) logger.warn('speaker model missing – shared devices use diarization only (run scripts/download-speaker-model.mjs)');
     // Voice replies: same fast models, with automatic fallback when one is overloaded or slow.
     const voiceLlm = (model: string, apiKey: string) =>
       new google.LLM({
@@ -858,8 +863,20 @@ export default defineAgent<ProcData>({
       }
     };
 
-    const onUtterance = async (p: RemoteParticipant, text: string, language: string, voice: string | null = null, speechMs = 0) => {
+    const onUtterance = async (p: RemoteParticipant, text: string, language: string, dgVoice: string | null = null, speechMs = 0, spokenAt?: number, audio?: { pcm: Int16Array; sampleRate: number }) => {
+      // Shared device: which voice this is – speaker embedding first, Deepgram's diarization as fallback.
+      let voice = dgVoice;
+      if (isSharedDevice(p)) {
+        const t = Date.now();
+        const emb = audio ? await embedder.embed(audio.pcm, audio.sampleRate).catch(() => null) : null;
+        voice = voices.resolve(p.identity, dgVoice, emb);
+        voiceMeter.note(emb ? 'voice_embedded' : 'voice_by_diarization');
+        if (Date.now() - t > 500) logger.debug({ ms: Date.now() - t }, 'speaker embedding slow');
+      }
       const now = Date.now();
+      // Words that arrive late (after a reconnect) keep the time they were spoken, so notes and memory see them in order.
+      const at = spokenAt && spokenAt <= now && now - spokenAt < 120_000 ? spokenAt : now;
+      if (now - at > 2500) voiceMeter.note('late_line');
       // On a shared device each voice is its own speaker ("Room laptop (voice 2)" or the name they gave).
       const who = voices.label(p.identity, nameOf(p), voice, text);
       const speakerKey = voice === null ? p.identity : `${p.identity}#voice${voice}`;
@@ -872,7 +889,7 @@ export default defineAgent<ProcData>({
         channel: 'voice',
         text,
         language,
-        at: now,
+        at,
         ...(speechMs > 0 ? { durationMs: speechMs } : {}),
       });
       await appendToContext('user', `${who}: ${text}`);
@@ -1175,11 +1192,11 @@ export default defineAgent<ProcData>({
             logger[lvl]({ who: p.identity, ...issue }, 'audio pipeline');
             if (issue.kind === 'stt_gave_up') notifyStatus('error', 'transcription_failed');
           },
-          onUtterance: (text, lang, voice, speechMs) => {
+          onUtterance: (text, lang, voice, speechMs, spokenAt, audio) => {
             sendCaption(p, text, true);
-            void onUtterance(p, text, lang, voice, speechMs);
+            void onUtterance(p, text, lang, voice, speechMs, spokenAt, audio);
           },
-        }),
+        }, undefined, isSharedDevice(p)),
       );
       logger.info({ who: p.identity }, 'listening to participant');
     };

@@ -1,6 +1,6 @@
 # AuMeet evaluation results
 
-Generated 2026-11-29T06:39:30.927Z from `eval-results/*.json`.
+Generated 2026-11-29T09:27:11.170Z from `eval-results/*.json`.
 
 ## AI providers (LIVE)
 
@@ -79,10 +79,30 @@ Avg WER 2% · lines lost 0 · speaker attribution errors 0 · STT cut mid-senten
 
 | Speaker | WER | Final after speech (ms) | Cut |
 |---|---|---|---|
-| ravi | 0% | 571 |  |
-| asha | 0% | 383 |  |
-| ravi | 0% | 8281 | yes |
-| asha | 7% | 639 |  |
+| ravi | 0% | 1911 |  |
+| asha | 0% | 784 |  |
+| ravi | 0% | 1521 | yes |
+| asha | 7% | 1611 |  |
+
+## Shared device: telling voices apart (LIVE: one LiveKit track, three voices, Deepgram + speaker embeddings)
+
+With speaker embeddings: 100% of turns attributed correctly, voices distinct: true. Deepgram diarization alone: 0% (voices distinct: false).
+
+| Voice | Label(s) | Correct |
+|---|---|---|
+| daniel | Room laptop (voice 1) | yes |
+| skylar | Room laptop (voice 2) | yes |
+| parker | Room laptop (voice 3) | yes |
+| skylar | Room laptop (voice 2) | yes |
+| daniel | Room laptop (voice 1) | yes |
+| parker | Room laptop (voice 3) | yes |
+
+## Shared memory cache over Redis (LIVE)
+
+- PASS process B reuses process A's entry (one build) – {"builds":1}
+- PASS value in Redis is encrypted (no plaintext) – {"keysUnderPrefix":1}
+- PASS an entry from an older data version is not used
+- PASS latency – {"buildMs":958,"sharedHitMs":89.4,"localHitMs":0.02}
 
 ## Live Jira
 
@@ -105,6 +125,6 @@ Avg WER 2% · lines lost 0 · speaker attribution errors 0 · STT cut mid-senten
 
 - OpenAI as a second provider: needs `OPENAI_API_KEY` + `OPENAI_MODELS` (the same client was verified live against Google's OpenAI-compatible endpoint).
 - Live Jira: needs `JIRA_TEST_SITE`, `JIRA_TEST_EMAIL`, `JIRA_TEST_TOKEN`, `JIRA_TEST_PROJECT` (+ optional assignee / version / sprint).
-- A meeting with real people and microphones (accents, overlapping speech, a shared-device room): needs participants; the scripted live audio run above uses synthetic voices.
+- A meeting with real people and microphones (accents, overlapping speech, a real conference room): needs participants; the live audio runs above use synthetic voices through the real pipeline.
 
 MOCKED automated tests: `npm test` in server/ and agent/ (vitest) – they verify logic and protocols, not live services.

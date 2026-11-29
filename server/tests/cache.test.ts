@@ -4,7 +4,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import type { z } from 'zod';
 import { normalizeVector, type AiClient } from '../src/ai/gemini.js';
 import { answerFromMeetings } from '../src/memory/answer.js';
-import { dataVersion, memoryCache, scopeKey } from '../src/memory/cache.js';
+import { dataVersion, memoryCache, newMemoryCache, scopeKey, type SharedStore } from '../src/memory/cache.js';
 import { MeetingInsightModel } from '../src/models/Insights.js';
 import { KnowledgeModel } from '../src/models/Knowledge.js';
 
@@ -108,5 +108,53 @@ describe('memory cache', () => {
     await answerFromMeetings(ai, orgA, 'Kickoff?', { now, external: ext });
     const again = await answerFromMeetings(ai, orgA, 'Kickoff?', { now, external: ext });
     expect(again.cached).toBeUndefined();
+  });
+});
+
+describe('shared (second-level) cache between processes', () => {
+  const store = () => {
+    const m = new Map<string, string>();
+    const s: SharedStore & { m: Map<string, string> } = { m, get: async (k) => m.get(k) ?? null, set: async (k, v) => void m.set(k, v) };
+    return s;
+  };
+
+  it('a second process reuses what the first built from the same data, encrypted and under hashed keys', async () => {
+    const shared = store();
+    const a = newMemoryCache();
+    const b = newMemoryCache();
+    a.setShared(shared);
+    b.setShared(shared);
+    let builds = 0;
+    const build = async () => (builds++, { answer: 'The kickoff chose Stripe [M1]', secret: 'payment-plan-42' });
+    await a.get('answer', 'scope|what did we decide', 'v1', build);
+    await new Promise((r) => setTimeout(r, 10));
+    const fromB = await b.get('answer', 'scope|what did we decide', 'v1', build);
+    expect(fromB.answer).toBe('The kickoff chose Stripe [M1]');
+    expect(builds).toBe(1);
+    expect(b.stats()).toMatchObject({ sharedHits: 1, misses: 0 });
+    const [key, value] = [...shared.m.entries()][0]!;
+    expect(key).toMatch(/^[0-9a-f]{64}$/); // no question text in the key
+    expect(value).not.toContain('payment-plan-42'); // encrypted
+    expect(value).not.toContain('Stripe');
+  });
+
+  it('a shared entry built from older data is ignored and rebuilt', async () => {
+    const shared = store();
+    const a = newMemoryCache();
+    const b = newMemoryCache();
+    a.setShared(shared);
+    b.setShared(shared);
+    await a.get('answer', 'k', 'v1', async () => 'old');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await b.get('answer', 'k', 'v2', async () => 'new')).toBe('new');
+    expect(b.stats().sharedHits).toBe(0);
+  });
+
+  it('a failing shared store never breaks answers', async () => {
+    const c = newMemoryCache();
+    c.setShared({ get: async () => { throw new Error('redis down'); }, set: async () => { throw new Error('redis down'); } });
+    expect(await c.get('answer', 'k', 'v1', async () => 'built')).toBe('built');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(c.stats().sharedErrors).toBe(2);
   });
 });

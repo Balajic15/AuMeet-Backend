@@ -68,7 +68,9 @@ export class MeetingTranscript {
 }
 
 export function formatUtterances(items: readonly Utterance[], timeZone?: string): string {
-  return items
+  // In the order things were said (a line that arrived late after a reconnect goes where it was spoken).
+  return [...items]
+    .sort((a, b) => a.at - b.at || a.id - b.id)
     .map((u) => {
       const t = new Date(u.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone });
       const via = u.channel === 'chat' ? ' (in chat)' : '';

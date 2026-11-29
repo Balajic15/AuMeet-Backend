@@ -583,3 +583,69 @@ describe('diagnostics', () => {
     expect((await request(app).get('/api/health/details')).status).toBe(401);
   });
 });
+
+describe('managing sprints themselves (create, dates, goal, start, complete)', () => {
+  const sprintList = { values: [
+    { id: 101, name: 'Sprint 12', state: 'active', originBoardId: 7, startDate: '2026-11-20T09:00:00.000Z', endDate: '2026-12-04T17:00:00.000Z' },
+    { id: 102, name: 'Sprint 13', state: 'future', originBoardId: 7 },
+  ] };
+  const routesFor = (o: { updateStatus?: number } = {}): Array<[RegExp, Handler]> => [
+    [/agile\/1\.0\/board\?projectKeyOrId=SHOP/, () => ({ body: { values: [{ id: 7, name: 'SHOP board', type: 'scrum' }] } })],
+    [/agile\/1\.0\/board\/7\/sprint/, () => ({ body: sprintList })],
+    [/agile\/1\.0\/issue\/SHOP-42/, () => ({ body: { fields: { sprint: { id: 101, name: 'Sprint 12', state: 'active' } } } })],
+    [/agile\/1\.0\/sprint\/\d+\/issue/, () => ({ status: 204 })],
+    [/agile\/1\.0\/sprint\/\d+$/, (_u, init) => (o.updateStatus ? { status: o.updateStatus, body: { errorMessages: ['Sprint cannot be started: you need the Manage sprints permission'] } } : { body: { id: 101, ...JSON.parse(String(init.body)) } })],
+    [/agile\/1\.0\/sprint$/, (_u, init) => ({ status: 201, body: { id: 201, state: 'future', ...JSON.parse(String(init.body)) } })],
+    ...jiraEdit(),
+  ];
+  const draftWith = async (routesNow: Array<[RegExp, Handler]>, changes: Record<string, unknown>) => {
+    const first = await db().collection('issue_drafts').findOne({ mode: 'edit' });
+    const id = first
+      ? String((await db().collection('issue_drafts').insertOne({ ...first, _id: new mongoose.Types.ObjectId(), changes: {}, status: 'drafting', progress: {}, problems: [], original: null })).insertedId)
+      : (await editDraft()).id;
+    routes = routesNow;
+    await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
+    await db().collection('issue_drafts').updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: Object.fromEntries(Object.entries(changes).map(([k, v]) => [`changes.${k}`, v])) });
+    return id;
+  };
+  const agileCalls = (re: RegExp) => calls.filter((c) => re.test(c.url) && c.method === 'POST');
+
+  it('creates a new sprint once and moves the issue into it', async () => {
+    const id = await draftWith(routesFor(), { createSprint: { name: 'Sprint 14', startDate: '2026-12-07', endDate: '2026-12-18', goal: 'Payments GA' }, sprint: 'Sprint 14' });
+    expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBe(200);
+    const created = agileCalls(/agile\/1\.0\/sprint$/);
+    expect(created).toHaveLength(1);
+    expect(JSON.parse(String(created[0]!.body))).toEqual({ originBoardId: 7, name: 'Sprint 14', startDate: '2026-12-07T09:00:00.000Z', endDate: '2026-12-18T17:00:00.000Z', goal: 'Payments GA' });
+    expect(agileCalls(/agile\/1\.0\/sprint\/201\/issue/)).toHaveLength(1);
+    expect(r.body.changes).toContain('create sprint "Sprint 14" 2026-12-07 → 2026-12-18 (goal: Payments GA)');
+    // Applying again creates nothing more.
+    await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(agileCalls(/agile\/1\.0\/sprint$/)).toHaveLength(1);
+  });
+
+  it('moves the dates and goal of the issue\'s sprint, and completes it', async () => {
+    const id = await draftWith(routesFor(), { sprintEdit: { endDate: '2026-12-06', goal: 'Ship checkout', state: 'closed' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBe(200);
+    const upd = agileCalls(/agile\/1\.0\/sprint\/101$/);
+    expect(JSON.parse(String(upd[0]!.body))).toEqual({ endDate: '2026-12-06T17:00:00.000Z', goal: 'Ship checkout', state: 'closed' });
+  });
+
+  it('refuses what Jira would refuse, with the reason: starting without dates, completing a future sprint, ends before start, duplicate name', async () => {
+    const probs = async (changes: Record<string, unknown>) => (await internal(`/issues/${await draftWith(routesFor(), changes)}/validate`, {})).body.problems.map((p: { message: string }) => p.message).join(' | ');
+    expect(await probs({ sprintEdit: { sprint: 'Sprint 13', state: 'active' } })).toContain('Jira needs a start and an end date');
+    expect(await probs({ sprintEdit: { sprint: 'Sprint 13', state: 'closed' } })).toContain('only an active sprint can be completed');
+    expect(await probs({ sprintEdit: { sprint: 'Sprint 12', endDate: '2026-11-01' } })).toContain('must end after it starts');
+    expect(await probs({ createSprint: { name: 'Sprint 13' } })).toContain('already exists');
+    expect(await probs({ sprintEdit: { sprint: 'Sprint 9', name: 'x' } })).toContain('There is no open sprint "Sprint 9"');
+  });
+
+  it('a permission failure from Jira is reported with Jira\'s own message', async () => {
+    const id = await draftWith(routesFor({ updateStatus: 403 }), { sprintEdit: { sprint: 'Sprint 13', startDate: '2026-12-07', endDate: '2026-12-18', state: 'active' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(r.body.message).toContain('Manage sprints permission');
+  });
+});

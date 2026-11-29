@@ -6,7 +6,8 @@ FROM node:24-bookworm-slim AS build
 WORKDIR /app
 ENV MONGOMS_DISABLE_POSTINSTALL=1
 COPY package.json package-lock.json ./
-RUN npm ci
+COPY scripts ./scripts
+RUN npm ci && node scripts/patch-deepgram-speakers.mjs
 COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
@@ -18,7 +19,11 @@ WORKDIR /app
 # CA certificates for TLS to LiveKit Cloud, Deepgram, Google and Cartesia.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+COPY scripts ./scripts
+# Speaker ids for shared devices (scripts/patch-deepgram-speakers.mjs); runs even if install scripts are skipped.
+RUN npm ci --omit=dev && node scripts/patch-deepgram-speakers.mjs && npm cache clean --force
+# Speaker-embedding model for shared devices (WeSpeaker ResNet34, CC-BY-4.0), checksum-verified.
+RUN node scripts/download-speaker-model.mjs
 COPY --from=build /app/dist ./dist
 
 USER node

@@ -1,0 +1,33 @@
+{
+  "at": "2026-11-29T08:03:41.955Z",
+  "kind": "LIVE Redis",
+  "rows": [
+    {
+      "check": "process B reuses process A's entry (one build)",
+      "status": "PASS",
+      "detail": {
+        "builds": 1
+      }
+    },
+    {
+      "check": "value in Redis is encrypted (no plaintext)",
+      "status": "PASS",
+      "detail": {
+        "keysUnderPrefix": 1
+      }
+    },
+    {
+      "check": "an entry from an older data version is not used",
+      "status": "PASS"
+    },
+    {
+      "check": "latency",
+      "status": "PASS",
+      "detail": {
+        "buildMs": 958,
+        "sharedHitMs": 89.4,
+        "localHitMs": 0.02
+      }
+    }
+  ]
+}

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { logger } from '../logger.js';
+import { decryptSecret, encryptSecret } from '../services/secrets.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { KnowledgeModel } from '../models/Knowledge.js';
 import type { AccessScope } from './access.js';
@@ -16,7 +18,16 @@ import type { AccessScope } from './access.js';
  *    is read again (one cheap aggregate); if anything changed, the entry is discarded. A cached answer can therefore
  *    never hide a newer meeting, correction or decision.
  *  - Bounded (LRU) with a TTL as a second line of defence.
+ *  - Two levels: this process (L1) and, with REDIS_URL, a shared Redis level (L2) so every server process and the
+ *    worker reuse each other's work. L2 keys are hashes (no question text), values are encrypted with the server's
+ *    secret key, and they carry the same data version – a stale shared entry is ignored like a local one.
  */
+
+/** Shared second level (Redis in production; tests pass their own). */
+export interface SharedStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, ttlMs: number): Promise<void>;
+}
 
 interface Entry<T> {
   value: T;
@@ -29,6 +40,10 @@ export interface CacheStats {
   misses: number;
   /** Entries found but discarded because the underlying data changed. */
   stale: number;
+  /** Hits served by the shared (Redis) level, failed shared reads/writes, and whether it is on. */
+  sharedHits: number;
+  sharedErrors: number;
+  shared: boolean;
   /** Version reads (the only DB work on a hit). */
   versionChecks: number;
   entries: number;
@@ -43,9 +58,39 @@ const TTL_MS = 15 * 60_000;
 
 class VersionedLru {
   private readonly map = new Map<string, Entry<unknown>>();
-  private readonly s = { hits: 0, misses: 0, stale: 0, versionChecks: 0, hitMs: 0, missMs: 0, byKind: {} as Record<string, { hits: number; misses: number; stale: number }> };
+  private readonly s = { hits: 0, misses: 0, stale: 0, versionChecks: 0, hitMs: 0, missMs: 0, sharedHits: 0, sharedErrors: 0, byKind: {} as Record<string, { hits: number; misses: number; stale: number }> };
+  private shared: SharedStore | null | undefined = undefined;
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  /** null = no shared level; undefined = decide from the environment on first use. */
+  setShared(store: SharedStore | null | undefined): void {
+    this.shared = store;
+  }
+
+  private sharedStore(): SharedStore | null {
+    if (this.shared !== undefined) return this.shared;
+    this.shared = null;
+    const url = process.env['REDIS_URL'];
+    if (!url || process.env['NODE_ENV'] === 'test' || process.env['MEMORY_CACHE_SHARED'] === 'off') return null;
+    void import('ioredis')
+      .then(({ Redis }) => {
+        const r = new Redis(url, { keyPrefix: 'aumeet:memcache:', maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: false });
+        r.on('error', () => {});
+        this.shared = {
+          get: (k) => r.get(k),
+          set: async (k, v, ttl) => {
+            await r.set(k, v, 'PX', ttl);
+          },
+        };
+      })
+      .catch((err) => logger.warn({ err }, 'shared memory cache unavailable'));
+    return null;
+  }
+
+  private sharedKey(full: string) {
+    return createHash('sha256').update(full).digest('hex');
+  }
 
   private kind(k: string) {
     return (this.s.byKind[k] ??= { hits: 0, misses: 0, stale: 0 });
@@ -71,10 +116,33 @@ class VersionedLru {
         this.kind(kind).stale++;
       }
     }
+    // Second level: another process may already have built it from the same data.
+    const shared = this.sharedStore();
+    if (shared) {
+      try {
+        const raw = await shared.get(this.sharedKey(full));
+        if (raw) {
+          const got = decryptSecret<{ version: string; value: T }>(raw);
+          if (got.version === version) {
+            this.map.set(full, { value: got.value, version, at: this.now() });
+            this.s.hits++;
+            this.s.sharedHits++;
+            this.kind(kind).hits++;
+            this.s.hitMs += this.now() - t;
+            return got.value;
+          }
+        }
+      } catch {
+        this.s.sharedErrors++;
+      }
+    }
     this.s.misses++;
     this.kind(kind).misses++;
     const value = await build();
     this.map.set(full, { value, version, at: this.now() });
+    if (shared) {
+      shared.set(this.sharedKey(full), encryptSecret({ version, value }), TTL_MS).catch(() => void this.s.sharedErrors++);
+    }
     while (this.map.size > MAX_ENTRIES) this.map.delete(this.map.keys().next().value!);
     this.s.missMs += this.now() - t;
     return value;
@@ -88,6 +156,7 @@ class VersionedLru {
     const total = this.s.hits + this.s.misses;
     return {
       hits: this.s.hits, misses: this.s.misses, stale: this.s.stale, versionChecks: this.s.versionChecks, entries: this.map.size,
+      sharedHits: this.s.sharedHits, sharedErrors: this.s.sharedErrors, shared: !!this.shared,
       hitRate: total ? Number((this.s.hits / total).toFixed(3)) : 0,
       avgHitMs: this.s.hits ? Number((this.s.hitMs / this.s.hits).toFixed(2)) : 0,
       avgMissMs: this.s.misses ? Number((this.s.missMs / this.s.misses).toFixed(1)) : 0,
@@ -97,11 +166,13 @@ class VersionedLru {
 
   clear(): void {
     this.map.clear();
-    Object.assign(this.s, { hits: 0, misses: 0, stale: 0, versionChecks: 0, hitMs: 0, missMs: 0, byKind: {} });
+    Object.assign(this.s, { hits: 0, misses: 0, stale: 0, versionChecks: 0, hitMs: 0, missMs: 0, sharedHits: 0, sharedErrors: 0, byKind: {} });
   }
 }
 
 export const memoryCache = new VersionedLru();
+/** Another process's view (tests: two "servers" sharing one store). */
+export const newMemoryCache = () => new VersionedLru();
 
 /** Stable key for exactly these sessions (order-independent). */
 export function scopeKey(scope: AccessScope): string {

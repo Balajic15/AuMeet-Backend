@@ -28,7 +28,7 @@ const blank = (): IssueFlowOutput => ({
   fields: { summary: '', description: '', priority: '', severity: '', component: '', environment: '', assignee: '', labels: [], acceptanceCriteria: [], stepsToReproduce: [], expected: '', actual: '', userRole: '', goal: '', benefit: '' },
   missing: [], evidenceDecision: '', say: '',
   existing: { key: '', searchText: '', createdWithinDays: 0 },
-  edit: { summary: '', priority: '', assignee: '', description: '', labels: [], sections: [], fixVersions: { op: '', names: [] }, affectedVersions: { op: '', names: [] }, components: { op: '', names: [] }, createVersions: [], status: '', comment: '', sprint: '', dueDate: '' },
+  edit: { summary: '', priority: '', assignee: '', description: '', labels: [], sections: [], fixVersions: { op: '', names: [] }, affectedVersions: { op: '', names: [] }, components: { op: '', names: [] }, createVersions: [], status: '', comment: '', sprint: '', dueDate: '', sprintEdit: { sprint: '', name: '', startDate: '', endDate: '', goal: '', state: '' }, createSprint: { name: '', startDate: '', endDate: '', goal: '', board: '' } },
   links: [], attachment: { intent: '', existingId: '' },
 });
 const step = (o: Partial<IssueFlowOutput> & { edit?: Partial<IssueFlowOutput['edit']>; fields?: Partial<IssueFlowOutput['fields']> }): IssueFlowOutput => {

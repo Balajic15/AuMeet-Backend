@@ -120,3 +120,43 @@ describe('participant listener – words that never get a final transcript', () 
     expect(heard).toEqual(['one more thing']);
   });
 });
+
+describe('participant listener – a connection that goes silent while someone talks', () => {
+  it('restarts within the stall limit (not when the socket finally times out) and keeps the spoken time', async () => {
+    const { VADEventType } = await import('@livekit/agents');
+    // First stream: accepts audio but never answers (a half-open socket). Second: the replayed words.
+    const streams: FakeStream[] = [new FakeStream([], true), new FakeStream([final('the payment API is ready', 0.4), eos], true)];
+    let i = 0;
+    const engine = { stream: () => streams[i++]! } as unknown as stt.STT;
+    const speaking = { stream: () => ({ pushFrame() {}, close() {}, async *[Symbol.asyncIterator]() { yield { type: VADEventType.START_OF_SPEECH }; await new Promise(() => {}); } }) } as unknown as VAD;
+    const heard: Array<{ text: string; spokenAt?: number; at: number }> = [];
+    const issues: ListenerIssue[] = [];
+    const started = Date.now();
+    const l = new ParticipantListener({ identity: 'ravi' } as never, {} as never, engine, speaking, {
+      onSpeechStart() {}, onSpeechEnd() {},
+      onUtterance: (text, _l, _s, _ms, spokenAt) => heard.push({ text, spokenAt, at: Date.now() }),
+      onIssue: (x) => issues.push(x),
+    }, audio(2000));
+    await new Promise((r) => setTimeout(r, 5200));
+    l.close();
+    const stalled = issues.findIndex((x) => x.kind === 'stt_stalled');
+    expect(stalled).toBeGreaterThanOrEqual(0);
+    expect(issues.slice(stalled).some((x) => x.kind === 'stt_restarted')).toBe(true);
+    expect(streams[0]!.closed).toBe(true);
+    expect(streams[1]!.frames.length).toBeGreaterThan(0); // the audio was replayed
+    expect(heard.map((h) => h.text)).toEqual(['the payment API is ready']);
+    // Placed at the time it was spoken (the replay's start + offset), i.e. before it arrived.
+    expect(heard[0]!.spokenAt!).toBeLessThan(heard[0]!.at - 1000);
+    expect(heard[0]!.spokenAt!).toBeGreaterThanOrEqual(started);
+  }, 10_000);
+});
+
+describe('afterOverlap', () => {
+  it('keeps only the words a replayed final adds after the kept interim', async () => {
+    const { afterOverlap } = await import('../src/listener.js');
+    expect(afterOverlap('I will test', 'I will test it myself on Thursday.')).toBe('it myself on Thursday.');
+    expect(afterOverlap('create a jira bug', 'Create a Jira bug.')).toBe('');
+    expect(afterOverlap('the payment', 'Payment API is ready')).toBe('API is ready');
+    expect(afterOverlap('hello', 'Something else entirely')).toBe('Something else entirely');
+  });
+});

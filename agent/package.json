@@ -9,6 +9,7 @@
     "download-files": "tsx src/main.ts download-files",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "postinstall": "node scripts/patch-deepgram-speakers.mjs",
     "test": "vitest run"
   },
   "type": "module",

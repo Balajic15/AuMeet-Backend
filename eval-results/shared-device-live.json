@@ -1,0 +1,302 @@
+{
+  "at": "2026-11-29T09:02:25.787Z",
+  "kind": "LIVE (one LiveKit track, three Cartesia voices; speaker embeddings + Deepgram diarization)",
+  "mode": "embeddings",
+  "turns": [
+    {
+      "voice": "daniel",
+      "heard": "Okay. Let us start. The checkout page is live on staging since this morning.",
+      "labels": [
+        "Room laptop (voice 1)"
+      ],
+      "correct": true
+    },
+    {
+      "voice": "skylar",
+      "heard": "Nice. I one bug. The pay button stays gray on Safari.",
+      "labels": [
+        "Room laptop (voice 2)"
+      ],
+      "correct": true
+    },
+    {
+      "voice": "parker",
+      "heard": "I can take that one. I already looked at the CSS for it yesterday.",
+      "labels": [
+        "Room laptop (voice 3)"
+      ],
+      "correct": true
+    },
+    {
+      "voice": "skylar",
+      "heard": "Great. Then I will retest it on Thursday afternoon.",
+      "labels": [
+        "Room laptop (voice 2)"
+      ],
+      "correct": true
+    },
+    {
+      "voice": "daniel",
+      "heard": "And the release notes. Who writes them this time?",
+      "labels": [
+        "Room laptop (voice 1)"
+      ],
+      "correct": true
+    },
+    {
+      "voice": "parker",
+      "heard": "Me again. I will have a draft ready by Wednesday.",
+      "labels": [
+        "Room laptop (voice 3)"
+      ],
+      "correct": true
+    }
+  ],
+  "accuracy": 1,
+  "voicesDistinct": true,
+  "mixedUtterances": 1,
+  "issues": [],
+  "framesIn": 4902,
+  "turnEndsRel": [
+    0,
+    6221,
+    13765,
+    19629,
+    24948,
+    30823
+  ],
+  "loudBySecond": [
+    [
+      "0",
+      1
+    ],
+    [
+      "2",
+      133
+    ],
+    [
+      "4",
+      174
+    ],
+    [
+      "6",
+      11
+    ],
+    [
+      "10",
+      136
+    ],
+    [
+      "12",
+      145
+    ],
+    [
+      "16",
+      90
+    ],
+    [
+      "18",
+      149
+    ],
+    [
+      "22",
+      103
+    ],
+    [
+      "24",
+      96
+    ],
+    [
+      "28",
+      154
+    ],
+    [
+      "30",
+      80
+    ],
+    [
+      "-6",
+      14
+    ],
+    [
+      "-4",
+      90
+    ],
+    [
+      "-2",
+      217
+    ]
+  ],
+  "partials": [
+    [
+      -2860,
+      "Okay. Let us start."
+    ],
+    [
+      -2392,
+      "Okay. Let us start."
+    ],
+    [
+      -911,
+      "The checkout page is"
+    ],
+    [
+      -436,
+      "The checkout page is live on stagings."
+    ],
+    [
+      487,
+      "e is live on staging since this morning."
+    ],
+    [
+      3564,
+      "Nice. I one"
+    ],
+    [
+      4548,
+      "Nice. I one bug. The page"
+    ],
+    [
+      5507,
+      "Nice. I one bug."
+    ],
+    [
+      5508,
+      "Nice. I one bug. The pay button stays"
+    ],
+    [
+      6572,
+      "ug. The pay button stays gray on Safari."
+    ],
+    [
+      6680,
+      "The pay button stays gray on Safari."
+    ],
+    [
+      10704,
+      "I"
+    ],
+    [
+      11711,
+      "I can take that one."
+    ],
+    [
+      12653,
+      "n take that one. I already looked at the"
+    ],
+    [
+      13650,
+      "eady looked at the CSS for it yesterday."
+    ],
+    [
+      14303,
+      "eady looked at the CSS for it yesterday."
+    ],
+    [
+      18340,
+      "Great. Then I will reach"
+    ],
+    [
+      19303,
+      "Great."
+    ],
+    [
+      19304,
+      "Great. Then I will retest it on Thursday"
+    ],
+    [
+      20198,
+      " I will retest it on Thursday afternoon."
+    ],
+    [
+      23262,
+      "And the"
+    ],
+    [
+      24272,
+      "And the release notes,"
+    ],
+    [
+      25164,
+      "And the release notes."
+    ],
+    [
+      25180,
+      "elease notes. Who writes them this time?"
+    ],
+    [
+      25703,
+      "elease notes. Who writes them this time?"
+    ],
+    [
+      28652,
+      "May I"
+    ],
+    [
+      29671,
+      "Me again. I will have"
+    ],
+    [
+      30572,
+      "Me again."
+    ],
+    [
+      30572,
+      "Me again. I will have a draft ready by"
+    ],
+    [
+      31463,
+      " I will have a draft ready by Wednesday."
+    ]
+  ],
+  "raw": [
+    {
+      "label": "Room laptop (voice 1)",
+      "speakerId": "0",
+      "voice": "daniel",
+      "text": "Okay. Let us start."
+    },
+    {
+      "label": "Room laptop (voice 1)",
+      "speakerId": "0",
+      "voice": "daniel",
+      "text": "The checkout page is live on staging since this morning."
+    },
+    {
+      "label": "Room laptop (voice 2)",
+      "speakerId": "1",
+      "voice": "skylar",
+      "text": "Nice. I one bug."
+    },
+    {
+      "label": "Room laptop (voice 2)",
+      "speakerId": "1",
+      "voice": "skylar",
+      "text": "The pay button stays gray on Safari."
+    },
+    {
+      "label": "Room laptop (voice 3)",
+      "speakerId": "2",
+      "voice": "parker",
+      "text": "I can take that one. I already looked at the CSS for it yesterday."
+    },
+    {
+      "label": "Room laptop (voice 2)",
+      "speakerId": "1",
+      "voice": "skylar",
+      "text": "Great. Then I will retest it on Thursday afternoon."
+    },
+    {
+      "label": "Room laptop (voice 1)",
+      "speakerId": "0",
+      "voice": "daniel",
+      "text": "And the release notes. Who writes them this time?"
+    },
+    {
+      "label": "Room laptop (voice 3)",
+      "speakerId": "2",
+      "voice": "parker",
+      "text": "Me again. I will have a draft ready by Wednesday."
+    }
+  ]
+}

@@ -17,7 +17,26 @@ export const Pricing = z.object({
   currency: z.string(),
   models: z.record(z.string(), z.object({ input: z.number().min(0), output: z.number().min(0) })),
   fallback: z.object({ input: z.number().min(0), output: z.number().min(0) }),
+  /**
+   * Key slots on a FREE tier, per provider ({ gemini: [2, 3] } = GEMINI_API_KEY_2 and _3): their calls cost
+   * nothing. Also from the environment: AI_FREE_KEY_SLOTS="gemini:2,3;openai:1" (merged).
+   */
+  freeKeySlots: z.record(z.string(), z.array(z.number().int().min(1))).optional(),
 });
+
+/** Free key slots from the stored table and AI_FREE_KEY_SLOTS. */
+export function freeSlots(p: Pricing, envValue = process.env['AI_FREE_KEY_SLOTS']): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>();
+  for (const [prov, ids] of Object.entries(p.freeKeySlots ?? {})) out.set(prov.toLowerCase(), new Set(ids));
+  for (const part of (envValue ?? '').split(';').map((x) => x.trim()).filter(Boolean)) {
+    const [prov, list] = part.split(':');
+    if (!prov || !list) continue;
+    const set = out.get(prov.trim().toLowerCase()) ?? new Set<number>();
+    for (const n of list.split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0)) set.add(n);
+    out.set(prov.trim().toLowerCase(), set);
+  }
+  return out;
+}
 export type Pricing = z.infer<typeof Pricing>;
 
 export const Budget = z.object({
@@ -50,7 +69,12 @@ export function priceOf(p: Pricing, model: string): { input: number; output: num
 
 export interface Spend {
   month: string;
+  /** Estimated bill: list prices, with calls on free-tier key slots at $0. */
   usd: number;
+  /** The same usage at list prices (what it would cost on paid keys). */
+  listUsd: number;
+  /** Calls that ran on free-tier key slots. */
+  freeCalls: number;
   inputTokens: number;
   outputTokens: number;
   calls: number;
@@ -65,8 +89,11 @@ export async function spendFor(hostId: string, month: string, p?: Pricing): Prom
   const prices = p ?? (await pricing());
   const rows = (await col('ai_usage')
     .find({ hostId, day: { $gte: `${month}-01`, $lte: `${month}-31` } })
-    .project({ day: 1, task: 1, model: 1, calls: 1, failures: 1, inputTokens: 1, outputTokens: 1, ms: 1 })
-    .toArray()) as Array<{ day: string; task: string; model: string; calls?: number; failures?: number; inputTokens?: number; outputTokens?: number; ms?: number }>;
+    .project({ day: 1, task: 1, model: 1, calls: 1, failures: 1, inputTokens: 1, outputTokens: 1, ms: 1, keyId: 1, provider: 1 })
+    .toArray()) as Array<{ day: string; task: string; model: string; calls?: number; failures?: number; inputTokens?: number; outputTokens?: number; ms?: number; keyId?: number; provider?: string }>;
+  const free = freeSlots(prices);
+  let listUsd = 0;
+  let freeCalls = 0;
   const task = new Map<string, { usd: number; calls: number; ms: number }>();
   const model = new Map<string, { usd: number; calls: number; ms: number; failures: number }>();
   const day = new Map<string, number>();
@@ -76,7 +103,11 @@ export async function spendFor(hostId: string, month: string, p?: Pricing): Prom
   let calls = 0;
   for (const row of rows) {
     const pr = priceOf(prices, row.model);
-    const cost = ((row.inputTokens ?? 0) * pr.input + (row.outputTokens ?? 0) * pr.output) / 1_000_000;
+    const list = ((row.inputTokens ?? 0) * pr.input + (row.outputTokens ?? 0) * pr.output) / 1_000_000;
+    const isFree = row.keyId !== undefined && !!free.get((row.provider ?? 'gemini').toLowerCase())?.has(row.keyId);
+    const cost = isFree ? 0 : list;
+    listUsd += list;
+    if (isFree) freeCalls += row.calls ?? 0;
     usd += cost;
     inputTokens += row.inputTokens ?? 0;
     outputTokens += row.outputTokens ?? 0;
@@ -95,7 +126,7 @@ export async function spendFor(hostId: string, month: string, p?: Pricing): Prom
     day.set(row.day, (day.get(row.day) ?? 0) + cost);
   }
   return {
-    month, usd: r4(usd), inputTokens, outputTokens, calls,
+    month, usd: r4(usd), listUsd: r4(listUsd), freeCalls, inputTokens, outputTokens, calls,
     byTask: [...task.entries()].map(([k, v]) => ({ task: k, usd: r4(v.usd), calls: v.calls, avgMs: v.calls ? Math.round(v.ms / v.calls) : null })).sort((a, b) => b.usd - a.usd),
     byModel: [...model.entries()].map(([k, v]) => ({ model: k, usd: r4(v.usd), calls: v.calls, avgMs: v.calls ? Math.round(v.ms / v.calls) : null, failures: v.failures })).sort((a, b) => b.usd - a.usd),
     byDay: [...day.entries()].map(([k, v]) => ({ day: k, usd: r4(v) })).sort((a, b) => a.day.localeCompare(b.day)),

@@ -681,3 +681,17 @@ export async function jiraHealth(hostId: string): Promise<Record<string, unknown
   out['sprints'] = { boards: sp.boards.map((b) => `${b.type}:${b.name}`), available: sp.sprints.map((s) => `${s.name} (${s.state})`), problem: sp.problem };
   return { ...out, ok: true, ms: Date.now() - t };
 }
+
+/** Change a sprint (partial update): name, dates, goal, or state – "active" starts it, "closed" completes it. */
+export async function updateSprint(hostId: string, sprintId: number, patch: { name?: string; startDate?: string; endDate?: string; goal?: string; state?: 'active' | 'closed' }): Promise<JiraSprint> {
+  const conn = await connected(hostId);
+  const r = await jiraRequest(conn.secret, `/rest/agile/1.0/sprint/${sprintId}`, { method: 'POST', body: JSON.stringify(patch) });
+  return { id: Number(r['id'] ?? sprintId), name: String(r['name'] ?? patch.name ?? ''), state: String(r['state'] ?? ''), boardId: Number(r['originBoardId'] ?? 0), startDate: (r['startDate'] as string) ?? null, endDate: (r['endDate'] as string) ?? null };
+}
+
+/** Create a (future) sprint on a Scrum board. */
+export async function createSprint(hostId: string, boardId: number, s: { name: string; startDate?: string; endDate?: string; goal?: string }): Promise<JiraSprint> {
+  const conn = await connected(hostId);
+  const r = await jiraRequest(conn.secret, '/rest/agile/1.0/sprint', { method: 'POST', body: JSON.stringify({ originBoardId: boardId, ...s }) });
+  return { id: Number(r['id']), name: String(r['name'] ?? s.name), state: String(r['state'] ?? 'future'), boardId, startDate: (r['startDate'] as string) ?? null, endDate: (r['endDate'] as string) ?? null };
+}

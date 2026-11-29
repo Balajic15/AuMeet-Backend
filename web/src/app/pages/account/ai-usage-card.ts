@@ -16,6 +16,9 @@ interface Usage {
   spend: {
     month: string;
     usd: number;
+    /** Same usage at list prices, and calls that ran on free-tier keys (counted at $0 above). */
+    listUsd?: number;
+    freeCalls?: number;
     inputTokens: number;
     outputTokens: number;
     calls: number;
@@ -47,6 +50,9 @@ const TASKS: Record<string, string> = {
         <div><span class="v">{{ u.spend.calls | number }}</span><span class="l">AI calls</span></div>
         <div><span class="v">{{ (u.spend.inputTokens + u.spend.outputTokens) / 1000 | number: '1.0-0' }}k</span><span class="l">tokens</span></div>
       </div>
+      @if (u.spend.freeCalls) {
+          <p class="hint">{{ u.spend.freeCalls | number }} calls ran on free-tier keys (counted at $0). At list prices this month would be \${{ u.spend.listUsd | number: '1.2-2' }}.</p>
+        }
       @if (u.budget.monthlyUsd) {
         <div class="meter" [class.over]="u.over"><span [style.width.%]="Math.min(100, (u.spend.usd / u.budget.monthlyUsd) * 100)"></span></div>
       }

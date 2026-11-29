@@ -159,6 +159,17 @@ describe('AI budgets', () => {
       { day, source: 'agent', task: 'voice', model: 'gemini-2.5-flash-lite', keyId: 0, hostId: 'someone-else', calls: 5, inputTokens: 9_000_000, outputTokens: 9_000_000, ms: 1000 },
     ]);
     expect((await spendFor(uid, month)).usd).toBeCloseTo(0.6, 5);
+    // Calls on a free-tier key slot cost nothing in the estimate; the list-price value is still shown.
+    await col('ai_usage').insertOne({ day, source: 'server', provider: 'gemini', task: 'memory', model: 'gemini-2.5-flash-lite', keyId: 3, hostId: uid, calls: 4, inputTokens: 1_000_000, outputTokens: 0, ms: 100 });
+    const { freeSlots } = await import('../src/services/aiBudget.js');
+    expect([...freeSlots({ ...p, freeKeySlots: { gemini: [2] } }, 'gemini:3;openai:1').get('gemini')!]).toEqual([2, 3]);
+    process.env['AI_FREE_KEY_SLOTS'] = 'gemini:3';
+    const s2 = await spendFor(uid, month);
+    expect(s2.usd).toBeCloseTo(0.6, 5);
+    expect(s2.listUsd).toBeCloseTo(0.7, 5);
+    expect(s2.freeCalls).toBe(4);
+    delete process.env['AI_FREE_KEY_SLOTS'];
+    await col('ai_usage').deleteOne({ keyId: 3 });
 
     expect((await request(app).put('/api/ai/budget').set(auth).send({ monthlyUsd: 0.7, alertAt: [0.8, 1], onExceed: 'essential_only' })).status).toBe(200);
     expect(mails.filter((m) => m.to === 'h@test.dev' && m.subject.includes('AI budget')).map((m) => m.subject)).toEqual(['AuMeet: 80% of your AI budget used this month']);

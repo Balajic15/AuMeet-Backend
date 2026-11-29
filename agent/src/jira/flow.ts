@@ -76,6 +76,16 @@ export const IssueFlowOutput = z.object({
       comment: S.describe('A comment they asked to add to the issue, in their words, else ""'),
       sprint: S.describe('Sprint to move the issue to, as said or as listed in issueNow.sprintsAvailable ("the next sprint" = the first future one); "backlog" to take it out of its sprint; "" = unchanged'),
       dueDate: S.describe('New due date as YYYY-MM-DD (resolve "next Friday" from the conversation date), else ""'),
+      sprintEdit: z
+        .object({
+          sprint: S.describe('Which sprint to change ("" = the sprint this issue is in)'),
+          name: S, startDate: S.describe('YYYY-MM-DD or ""'), endDate: S.describe('YYYY-MM-DD or ""'), goal: S,
+          state: z.enum(['', 'active', 'closed']).describe('"active" = start the sprint, "closed" = complete it, "" = unchanged'),
+        })
+        .describe('Only when they ask to change a SPRINT itself (rename it, move its dates, set its goal, start or complete it); all "" otherwise'),
+      createSprint: z
+        .object({ name: S, startDate: S, endDate: S, goal: S, board: S.describe('Board name if several, else ""') })
+        .describe('Only when they ask to create a NEW sprint; name "" otherwise. To also put the issue into it, set sprint to the same name'),
     })
     .describe('EDIT MODE ONLY: the fields to change on the existing issue, learned in this turn; "" / [] = leave as it is'),
   links: z
@@ -145,7 +155,8 @@ Existing issues (edit mode) - before creating anything, consider whether they me
 - Jira fields: assignee by name, e-mail or Jira account id; fixVersions (where it will be fixed) vs affectedVersions
   (where it happens) – keep them apart; "the next version" = the earliest unreleased one in issueNow.projectVersions;
   components; status (a workflow move); comment; sprint (from issueNow.sprintsAvailable, or "backlog"; when
-  issueNow.sprintsUnavailable says why there are none, tell them); priority; due date. Everything is checked against Jira afterwards: when the OPEN DRAFT
+  issueNow.sprintsUnavailable says why there are none, tell them); priority; due date; changing a sprint itself
+  (sprintEdit: rename, dates, goal, start = "active", complete = "closed") or creating a new sprint (createSprint). Everything is checked against Jira afterwards: when the OPEN DRAFT
   shows problems (unknown person, several matches, version that does not exist, unreachable status), ask about
   exactly that – offer the options – and record the answer. Only put a version in createVersions when they said
   to create it after hearing it does not exist.
@@ -526,6 +537,10 @@ export class IssueDesk {
     if (e.comment?.trim()) set['changes.comment'] = e.comment.trim();
     if (e.sprint?.trim()) set['changes.sprint'] = e.sprint.trim();
     if (e.dueDate?.trim()) set['changes.dueDate'] = e.dueDate.trim();
+    const se = e.sprintEdit;
+    if (se && (se.name.trim() || se.startDate.trim() || se.endDate.trim() || se.goal.trim() || se.state)) set['changes.sprintEdit'] = Object.fromEntries(Object.entries(se).filter(([, v]) => typeof v === 'string' && v.trim()));
+    const cs = e.createSprint;
+    if (cs?.name.trim()) set['changes.createSprint'] = Object.fromEntries(Object.entries(cs).filter(([, v]) => typeof v === 'string' && v.trim()));
     for (const sec of e.sections ?? []) {
       const list = sec.name === 'stepsToReproduce' || sec.name === 'acceptanceCriteria';
       const v = list ? sec.items.map((x) => x.trim()).filter(Boolean) : sec.text.trim();
@@ -558,7 +573,7 @@ export class IssueDesk {
     const update: Record<string, unknown> = { $set: set };
     if (Object.keys(push).length) update['$push'] = Object.fromEntries(Object.entries(push).map(([k, v]) => [k, { $each: v }]));
     await this.o.db.collection('issue_drafts').updateOne({ _id: new ObjectId(draft.id) }, update);
-    return ['changes.assignee', 'changes.fixVersions', 'changes.affectedVersions', 'changes.components', 'changes.createVersions', 'changes.status', 'changes.sprint', 'changes.priority', 'changes.dueDate'].some((k) => k in set);
+    return ['changes.assignee', 'changes.fixVersions', 'changes.affectedVersions', 'changes.components', 'changes.createVersions', 'changes.status', 'changes.sprint', 'changes.priority', 'changes.dueDate', 'changes.sprintEdit', 'changes.createSprint'].some((k) => k in set);
   }
 
   /** Check people / versions / components / workflow against Jira; a problem becomes the next question. */
@@ -633,6 +648,9 @@ export function describeChanges(d: DraftView): string[] {
   const y = d.changes as { sprint?: string; dueDate?: string };
   if (y.sprint) out.push(`sprint -> ${y.sprint}`);
   if (y.dueDate) out.push(`due date -> ${y.dueDate}`);
+  const z2 = d.changes as { sprintEdit?: Record<string, string>; createSprint?: Record<string, string> };
+  if (z2.createSprint) out.push(`create sprint ${z2.createSprint['name']}${z2.createSprint['startDate'] ? ` ${z2.createSprint['startDate']} -> ${z2.createSprint['endDate'] ?? '?'}` : ''}`);
+  if (z2.sprintEdit) out.push(`change sprint ${z2.sprintEdit['sprint'] || '(this issue\'s)'}: ${Object.entries(z2.sprintEdit).filter(([k]) => k !== 'sprint').map(([k, v]) => `${k} ${v}`).join(', ')}`);
   for (const l of d.linkOps.filter((x) => !x.done)) out.push(l.op === 'replace' ? `link ${l.oldUrl} -> ${l.url}` : `${l.op} link ${l.url}`);
   for (const a of d.attachmentOps.filter((x) => !x.done)) out.push(a.op === 'replace' ? `replace attachment ${a.jiraAttachmentId} with ${a.filename}` : `${a.op} attachment ${a.filename ?? a.jiraAttachmentId ?? ''}`.trim());
   return out;

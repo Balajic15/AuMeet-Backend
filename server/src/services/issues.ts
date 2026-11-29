@@ -5,7 +5,7 @@ import { logger } from '../logger.js';
 import { IntegrationError } from '../integrations/errors.js';
 import {
   adfAddLinks, adfRemoveUrl, adfReplaceUrl, adfSetIntro, adfSetSection, attachToJira, createJiraIssue, deleteJiraAttachment, DESCRIPTION_SECTIONS,
-  addJiraComment, assignableUsers, issueSprint, jiraPriorities, moveIssueToBacklog, moveIssueToSprint, projectSprints, createProjectVersion, issueTransitions, matchByName, projectComponents, projectVersions, transitionIssue,
+  addJiraComment, assignableUsers, createSprint, updateSprint, issueSprint, jiraPriorities, moveIssueToBacklog, moveIssueToSprint, projectSprints, createProjectVersion, issueTransitions, matchByName, projectComponents, projectVersions, transitionIssue,
   getJiraIssue, issueForRef, jiraFieldValues, safeUrl, searchJiraIssues, similarJiraIssues, updateJiraIssue, type ExistingIssue, type IssueFields, type IssueType,
 } from '../integrations/jiraIssues.js';
 import { MeetingInsightModel } from '../models/Insights.js';
@@ -366,6 +366,10 @@ type Changes = {
   sprint?: string;
   /** YYYY-MM-DD, or "" to clear. */
   dueDate?: string;
+  /** Change a sprint itself: which one ("" = the issue's sprint), and its new name / dates / goal / state. */
+  sprintEdit?: { sprint?: string; name?: string; startDate?: string; endDate?: string; goal?: string; state?: '' | 'active' | 'closed' };
+  /** A new sprint on the project's Scrum board (the issue can be moved into it with `sprint`: its name). */
+  createSprint?: { name: string; startDate?: string; endDate?: string; goal?: string; board?: string };
   /** Filled by resolveEditChanges: what the said names mean in Jira. */
   resolved?: Resolved;
 };
@@ -375,8 +379,10 @@ interface Resolved {
   affectedVersions?: Array<{ id: string | null; name: string }>;
   components?: Array<{ id: string; name: string }>;
   transition?: { id: string; to: string } | null;
-  sprint?: { id: number | null; name: string } | null;
+  sprint?: { id: number | null; name: string; create?: boolean } | null;
   priority?: { id: string; name: string };
+  sprintEdit?: { id: number; name: string; patch: { name?: string; startDate?: string; endDate?: string; goal?: string; state?: 'active' | 'closed' } };
+  createSprint?: { boardId: number; name: string; startDate?: string; endDate?: string; goal?: string };
 }
 export interface EditProblem {
   field: string;
@@ -445,16 +451,65 @@ export async function resolveEditChanges(draftId: string): Promise<{ problems: E
       if (/^(backlog|no sprint|none|remove)$/i.test(c.sprint.trim())) resolved.sprint = { id: null, name: 'Backlog' };
       else {
         const sp = await projectSprints(d.hostId, projectKey);
-        if (sp.problem && !sp.sprints.length) problems.push({ field: 'sprint', message: sp.problem, options: [] });
+        const intoNew = !!c.createSprint?.name && c.createSprint.name.trim().toLowerCase() === c.sprint.trim().toLowerCase();
+        if (intoNew) resolved.sprint = { id: null, name: c.createSprint!.name.trim(), create: true };
+        else if (sp.problem && !sp.sprints.length) problems.push({ field: 'sprint', message: sp.problem, options: [] });
         else {
           const hits = matchByName(sp.sprints, c.sprint);
           if (hits.length === 1) resolved.sprint = { id: hits[0]!.id, name: hits[0]!.name };
+          else if (c.createSprint?.name && c.createSprint.name.trim().toLowerCase() === c.sprint.trim().toLowerCase()) resolved.sprint = { id: null, name: c.createSprint.name.trim(), create: true };
           else problems.push({
             field: 'sprint',
             message: hits.length ? `"${c.sprint}" matches several sprints.` : `There is no active or future sprint "${c.sprint}" for ${projectKey} (closed sprints cannot take issues).`,
             options: (hits.length ? hits : sp.sprints).slice(0, 8).map((x) => `${x.name} (${x.state})`),
           });
         }
+      }
+    }
+    const isDate = (x?: string) => !x || /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(x.trim());
+    const iso = (x?: string, end = false) => (x?.trim() ? (x.trim().length === 10 ? `${x.trim()}T${end ? '17:00' : '09:00'}:00.000Z` : x.trim()) : undefined);
+    if (c.createSprint?.name?.trim()) {
+      const cs = c.createSprint;
+      const sp = await projectSprints(d.hostId, projectKey);
+      const scrum = sp.boards.filter((b) => b.type === 'scrum');
+      const board = cs.board ? matchByName(scrum, cs.board) : scrum;
+      if (!scrum.length) problems.push({ field: 'createSprint', message: sp.problem ?? `Project ${projectKey} has no Scrum board to create a sprint on.`, options: [] });
+      else if (board.length !== 1) problems.push({ field: 'createSprint', message: `Which board should the sprint "${cs.name}" be created on?`, options: scrum.map((b) => b.name) });
+      else if (!isDate(cs.startDate) || !isDate(cs.endDate)) problems.push({ field: 'createSprint', message: 'Sprint dates must be dates (YYYY-MM-DD).', options: [] });
+      else if (cs.startDate && cs.endDate && iso(cs.endDate, true)! <= iso(cs.startDate)!) problems.push({ field: 'createSprint', message: 'The sprint must end after it starts.', options: [] });
+      else if (sp.sprints.some((x) => x.name.toLowerCase() === cs.name.trim().toLowerCase())) problems.push({ field: 'createSprint', message: `A sprint called "${cs.name}" already exists.`, options: [] });
+      else resolved.createSprint = { boardId: board[0]!.id, name: cs.name.trim().slice(0, 30), startDate: iso(cs.startDate), endDate: iso(cs.endDate, true), goal: cs.goal?.trim() || undefined };
+      if (cs.name.trim().length > 30) problems.push({ field: 'createSprint', message: 'Jira sprint names can be at most 30 characters.', options: [] });
+    }
+    if (c.sprintEdit && Object.values(c.sprintEdit).some((v) => typeof v === 'string' && v.trim())) {
+      const se = c.sprintEdit;
+      const sp = await projectSprints(d.hostId, projectKey);
+      const current = await issueSprint(d.hostId, key);
+      const target = se.sprint?.trim() ? matchByName(sp.sprints, se.sprint) : current ? sp.sprints.filter((x) => x.id === current.id) : [];
+      if (target.length !== 1) {
+        problems.push({ field: 'sprintEdit', message: target.length ? `"${se.sprint}" matches several sprints.` : se.sprint?.trim() ? `There is no open sprint "${se.sprint}" (closed sprints cannot be changed).` : `${key} is not in a sprint – which sprint should change?`, options: (target.length ? target : sp.sprints).map((x) => `${x.name} (${x.state})`) });
+      } else if (!isDate(se.startDate) || !isDate(se.endDate)) {
+        problems.push({ field: 'sprintEdit', message: 'Sprint dates must be dates (YYYY-MM-DD).', options: [] });
+      } else {
+        const t = target[0]!;
+        const patch: { name?: string; startDate?: string; endDate?: string; goal?: string; state?: 'active' | 'closed' } = {};
+        if (se.name?.trim()) patch.name = se.name.trim().slice(0, 30);
+        if (se.startDate?.trim()) patch.startDate = iso(se.startDate);
+        if (se.endDate?.trim()) patch.endDate = iso(se.endDate, true);
+        if (se.goal?.trim()) patch.goal = se.goal.trim();
+        if (se.state === 'active') {
+          // Jira only starts a future sprint with both dates.
+          if (t.state !== 'future') problems.push({ field: 'sprintEdit', message: `"${t.name}" is ${t.state}; only a future sprint can be started.`, options: [] });
+          else if (!(patch.startDate ?? t.startDate) || !(patch.endDate ?? t.endDate)) problems.push({ field: 'sprintEdit', message: `To start "${t.name}" Jira needs a start and an end date.`, options: [] });
+          else patch.state = 'active';
+        } else if (se.state === 'closed') {
+          if (t.state !== 'active') problems.push({ field: 'sprintEdit', message: `"${t.name}" is ${t.state}; only an active sprint can be completed.`, options: [] });
+          else patch.state = 'closed';
+        }
+        const start = patch.startDate ?? t.startDate;
+        const end = patch.endDate ?? t.endDate;
+        if (start && end && end <= start) problems.push({ field: 'sprintEdit', message: 'The sprint must end after it starts.', options: [] });
+        if (Object.keys(patch).length) resolved.sprintEdit = { id: t.id, name: t.name, patch };
       }
     }
     if (c.priority !== undefined && c.priority.trim()) {
@@ -508,6 +563,9 @@ export function describeEdit(d: DraftDoc): string[] {
   for (const v of c.createVersions ?? []) lines.push(`create version "${v}" in the project`);
   if (c.status) lines.push(`status: "${o['status'] ?? ''}" → "${r.transition?.to ?? c.status}"`);
   if (c.comment) lines.push(`add comment: "${c.comment.slice(0, 200)}"`);
+  if (c.createSprint?.name) lines.push(`create sprint "${c.createSprint.name}"${c.createSprint.startDate ? ` ${c.createSprint.startDate} → ${c.createSprint.endDate ?? '?'}` : ''}${c.createSprint.goal ? ` (goal: ${c.createSprint.goal})` : ''}`);
+  if (c.sprintEdit && !r.sprintEdit && Object.values(c.sprintEdit).some((v) => typeof v === 'string' && v.trim())) lines.push(`change sprint ${c.sprintEdit.sprint || "(this issue's)"}: ${Object.entries(c.sprintEdit).filter(([k, v]) => k !== 'sprint' && v).map(([k, v]) => `${k} → ${v}`).join(', ')}`);
+  if (r.sprintEdit) lines.push(`sprint "${r.sprintEdit.name}": ${Object.entries(r.sprintEdit.patch).map(([k, v]) => (k === 'state' ? (v === 'active' ? 'start it' : 'complete it') : `${k} → ${String(v).slice(0, 10)}`)).join(', ')}`);
   if (c.sprint) lines.push(`sprint: "${(o['sprint'] as { name?: string } | null)?.name ?? 'backlog'}" → "${r.sprint?.name ?? c.sprint}"`);
   if (c.dueDate !== undefined) lines.push(`due date → ${c.dueDate || 'none'}`);
   for (const l of d.linkOps ?? []) lines.push(l.op === 'replace' ? `link ${l.oldUrl} → ${l.url}` : `${l.op} link ${l.url}`);
@@ -614,8 +672,23 @@ export async function applyEditDraft(draftId: string, approver: { userId?: strin
       await transitionIssue(d.hostId, key, r.transition.id);
       await IssueDraftModel.updateOne({ _id: d._id }, { $set: { 'progress.transitioned': true } });
     }
-    if (r.sprint && !(progress as { sprintMoved?: boolean }).sprintMoved) {
-      if (r.sprint.id === null) await moveIssueToBacklog(d.hostId, key);
+    // Sprint changes, each step once: create, change (dates / name / goal / start / complete), then move the issue.
+    const pg = progress as { sprintCreated?: number; sprintEdited?: boolean; sprintMoved?: boolean };
+    let createdSprintId = pg.sprintCreated ?? null;
+    if (r.createSprint && !createdSprintId) {
+      const made = await createSprint(d.hostId, r.createSprint.boardId, { name: r.createSprint.name, startDate: r.createSprint.startDate, endDate: r.createSprint.endDate, goal: r.createSprint.goal });
+      createdSprintId = made.id;
+      await IssueDraftModel.updateOne({ _id: d._id }, { $set: { 'progress.sprintCreated': made.id } });
+    }
+    if (r.sprintEdit && !pg.sprintEdited) {
+      await updateSprint(d.hostId, r.sprintEdit.id, r.sprintEdit.patch);
+      await IssueDraftModel.updateOne({ _id: d._id }, { $set: { 'progress.sprintEdited': true } });
+    }
+    if (r.sprint && !pg.sprintMoved) {
+      if (r.sprint.create) {
+        if (!createdSprintId) throw new IssueFlowError(`The sprint "${r.sprint.name}" was not created`, 422);
+        await moveIssueToSprint(d.hostId, createdSprintId, key);
+      } else if (r.sprint.id === null) await moveIssueToBacklog(d.hostId, key);
       else await moveIssueToSprint(d.hostId, r.sprint.id, key);
       await IssueDraftModel.updateOne({ _id: d._id }, { $set: { 'progress.sprintMoved': true } });
     }
