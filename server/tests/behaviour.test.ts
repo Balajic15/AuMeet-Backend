@@ -120,3 +120,18 @@ describe('AI behaviour profiles', () => {
     expect(await mongoose.connection.collection('ai_reactions').countDocuments()).toBe(0);
   });
 });
+
+describe('settings added in a newer version', () => {
+  it('are filled into an existing default profile without changing what was stored', async () => {
+    const { ensureDefaultProfile } = await import('../src/services/aiBehaviour.js');
+    const db = (await import('mongoose')).default.connection.db!;
+    await ensureDefaultProfile();
+    const doc = (await db.collection('ai_profiles').findOne({ _id: 'default' as never }))!;
+    // An older stored profile: a changed value, and no newer optional settings.
+    const { noWordsPauseMs: _a, interruptMinWords: _b, greet: _c, ...oldVoice } = doc['voice'];
+    await db.collection('ai_profiles').updateOne({ _id: 'default' as never }, { $set: { voice: { ...oldVoice, slowReplyMs: 4000 } } });
+    await ensureDefaultProfile();
+    const after = (await db.collection('ai_profiles').findOne({ _id: 'default' as never }))!;
+    expect(after['voice']).toMatchObject({ slowReplyMs: 4000, noWordsPauseMs: 1500, interruptMinWords: 2, greet: true });
+  });
+});

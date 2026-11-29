@@ -160,9 +160,12 @@ export async function ensureDefaultProfile(): Promise<void> {
   }
   const doc = await profiles().findOne({ _id: 'default' });
   const { _id: _ignored, ...stored } = (doc ?? {}) as Plain;
-  if (Behaviour.safeParse(stored).success) return;
-  const filled = Behaviour.safeParse(mergeLayers(valid, stored));
-  if (filled.success) {
+  // Stored values win; only settings the stored profile does not have yet are taken from the seed (also optional
+  // ones, so they show up in the settings and can be changed).
+  const merged = mergeLayers(valid, stored);
+  if (JSON.stringify(merged) === JSON.stringify(stored) && Behaviour.safeParse(stored).success) return;
+  const filled = Behaviour.safeParse(merged);
+  if (filled.success && JSON.stringify(filled.data) !== JSON.stringify(stored)) {
     await profiles().replaceOne({ _id: 'default' }, filled.data);
     logger.info('AI behaviour: new settings added to the stored default profile');
   }
