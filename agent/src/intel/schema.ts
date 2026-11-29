@@ -261,6 +261,8 @@ export interface Decision {
 export interface PastDecisionRef {
   /** Short id used in the prompt, e.g. "P2". */
   ref: string;
+  /** The sessions it comes from (who may see this link later: server/src/memory/provenance.ts). */
+  sessionIds?: string[];
   statement: string;
   /** YYYY-MM-DD */
   date: string;
@@ -269,6 +271,8 @@ export interface PastDecisionRef {
 
 /** Unfinished business from the previous meeting, shown at the start of this one. */
 export interface Carryover {
+  /** The session it comes from. */
+  sessionIds?: string[];
   fromTitle: string;
   /** YYYY-MM-DD */
   fromDate: string;
@@ -366,6 +370,8 @@ export interface Risk {
 export interface EarlierItemRef {
   /** Short id used in the prompt, e.g. "E3". */
   ref: string;
+  /** The sessions it comes from. */
+  sessionIds?: string[];
   kind: 'task' | 'risk';
   text: string;
   owner: string | null;

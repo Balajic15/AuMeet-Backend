@@ -13,10 +13,14 @@ import { IssueAttachmentModel, IssueDraftModel, MAX_ATTACHMENT_BYTES, type Issue
 import { RecordingModel } from '../models/Recording.js';
 import { recordingConfigured, refreshRecording } from './recording.js';
 import { audit } from './audit.js';
+import { draftHash } from './draftHash.js';
+import { roomPresence } from './livekit.js';
 
 /*
  * Turning an approved draft into a Jira issue – exactly once:
- *   1. who may approve: the person who asked for it, or the meeting's host
+ *   1. who may approve (authorizeApproval): the meeting's host, or the SIGNED-IN person who asked for it – never a
+ *      guest, never someone who is not in the meeting right now, never a spoken "yes" from a shared device – and only
+ *      the exact preview they saw (draftHash: any change after the preview needs a new preview and approval)
  *   2. the essentials must be there (summary; for a bug what actually happens)
  *   3. likely duplicates (same meeting, or open issues in the Jira project) are reported back instead of creating,
  *      until the participants confirm it is a new issue
@@ -33,6 +37,49 @@ export class IssueFlowError extends Error {
 
 export type DraftDoc = IssueDraft & { _id: { toString(): string }; createdAt?: Date };
 
+export interface Approver {
+  userId?: string | null;
+  identity?: string | null;
+  name?: string | null;
+}
+
+/** An approval: who, of which preview (draftHash), and how it was given. */
+export interface Approval {
+  approver: Approver;
+  previewHash?: string | null;
+  /** app = a click in AuMeet (signed-in session); chat / voice = a message or spoken line in the meeting (via the AI). */
+  via: 'app' | 'chat' | 'voice';
+}
+
+const ACCOUNT_IDENTITY = /^user:([a-f0-9]{24})$/;
+
+/**
+ * The approval rule, enforced here and nowhere else (the AI only reports who said what; anyone talking can sway the
+ * model, so the model never decides who may approve). Returns the approver's account id.
+ */
+export async function authorizeApproval(d: DraftDoc, a: Approval, what = 'this'): Promise<string> {
+  const fromIdentity = ACCOUNT_IDENTITY.exec(a.approver.identity ?? '')?.[1] ?? null;
+  const uid = a.via === 'app' ? (a.approver.userId ?? null) : fromIdentity;
+  if (a.via !== 'app' && a.approver.userId && a.approver.userId !== fromIdentity) throw new IssueFlowError('The approver could not be verified', 403, { reason: 'not_verified' });
+  if (!uid) throw new IssueFlowError(`Guests cannot approve Jira changes – the host or the signed-in person who asked for ${what} can`, 403, { reason: 'guest' });
+  const isHost = uid === d.hostId;
+  const isRequester = !!d.requestedBy?.userId && uid === d.requestedBy.userId;
+  if (!isHost && !isRequester) throw new IssueFlowError(`Only the signed-in person who asked for ${what} or the host can approve it`, 403, { reason: 'not_allowed' });
+  const current = draftHash(d as unknown as Record<string, unknown>);
+  if (!a.previewHash) throw new IssueFlowError('Show the preview before approving', 409, { reason: 'preview_required', previewHash: current });
+  if (a.previewHash !== current) throw new IssueFlowError('The draft changed after the preview – show the new version and approve again', 409, { reason: 'preview_changed', previewHash: current });
+  if (a.via !== 'app') {
+    // In the meeting: the approver must be in the room now (LiveKit's own list, not the AI's).
+    const people = await roomPresence(d.meetingCode);
+    if (people === null) throw new IssueFlowError('Could not confirm who is in the meeting – approve in the Jira panel', 503, { reason: 'presence_unknown' });
+    const me = people.find((p) => p.identity === `user:${uid}`);
+    if (!me) throw new IssueFlowError('The approver is not in the meeting', 403, { reason: 'not_present' });
+    // Several people share that device: a voice cannot tell who said "yes".
+    if (me.shared && a.via === 'voice') throw new IssueFlowError('Spoken approval from a shared device is not accepted – approve in the Jira panel or in chat', 403, { reason: 'shared_device' });
+  }
+  return uid;
+}
+
 export function publicDraft(d: DraftDoc) {
   return {
     id: String(d._id),
@@ -40,6 +87,8 @@ export function publicDraft(d: DraftDoc) {
     sessionId: d.sessionId,
     type: d.type,
     status: d.status,
+    /** Fingerprint of exactly what this shows; approving sends it back (authorizeApproval). */
+    previewHash: draftHash(d as unknown as Record<string, unknown>),
     fields: d.fields ?? {},
     missing: d.missing ?? [],
     evidence: {
@@ -73,18 +122,21 @@ export function essentialsMissing(type: IssueType, f: IssueFields): string[] {
 
 export async function createIssueFromDraft(
   draftId: string,
-  approver: { userId?: string | null; identity?: string | null; name?: string | null },
+  approval: Approval,
   opts: { allowDuplicate?: boolean; meetingLink?: string } = {},
 ): Promise<{ draft: ReturnType<typeof publicDraft>; duplicates?: Array<{ key: string; summary: string; url: string }> }> {
   const d = (await IssueDraftModel.findById(draftId).lean()) as DraftDoc | null;
   if (!d) throw new IssueFlowError('Draft not found', 404);
-  if (d.status === 'created') return { draft: publicDraft(d) }; // idempotent
+  if (d.status === 'created') {
+    // Idempotent. The notes link lives in another database (conversation store): written again if it was missed.
+    if (d.jira?.key) await linkIssueInNotes(d, { key: d.jira.key, url: d.jira.url ?? '' }).catch(() => {});
+    return { draft: publicDraft(d) };
+  }
   if (d.status === 'cancelled') throw new IssueFlowError('This draft was cancelled', 409);
   // An edit of an existing issue is applied, never created as a new one (that would be a duplicate).
   if (d.mode === 'edit') throw new IssueFlowError('This draft changes an existing issue – apply it instead of creating a new one', 409);
-  const isHost = !!approver.userId && approver.userId === d.hostId;
-  const isRequester = (!!approver.identity && approver.identity === d.requestedBy?.identity) || (!!approver.userId && approver.userId === d.requestedBy?.userId);
-  if (!isHost && !isRequester) throw new IssueFlowError('Only the person who asked for this ticket or the host can approve it', 403);
+  const approver = approval.approver;
+  const approverId = await authorizeApproval(d, approval, 'this ticket');
 
   const f = (d.fields ?? {}) as IssueFields;
   const missing = essentialsMissing(d.type as IssueType, f);
@@ -107,7 +159,7 @@ export async function createIssueFromDraft(
   // Claim: only one approval wins.
   const claimed = (await IssueDraftModel.findOneAndUpdate(
     { _id: d._id, status: { $in: ['drafting', 'ready', 'failed'] } },
-    { $set: { status: 'creating', approvedBy: approver.name ?? approver.identity ?? approver.userId ?? '' }, $unset: { error: 1 } },
+    { $set: { status: 'creating', approvedBy: approver.name ?? approver.identity ?? approver.userId ?? '', approval: { userId: approverId, via: approval.via, previewHash: approval.previewHash, at: new Date() } }, $unset: { error: 1 } },
     { returnDocument: 'after' },
   ).lean()) as DraftDoc | null;
   if (!claimed) {
@@ -138,13 +190,19 @@ export async function createIssueFromDraft(
   await IssueDraftModel.updateOne({ _id: d._id }, { $set: { status: 'created', jira: { key: issue.key, id: issue.id, url: issue.url } } });
   await uploadReadyAttachments(String(d._id)).catch((err) => logger.warn({ err }, 'attachment upload failed'));
   // Meeting memory (kept beside the notes, which the live agent rewrites; it shows created issues from the drafts).
-  await MeetingInsightModel.updateOne(
-    { sessionId: d.sessionId },
-    { $push: { jiraIssues: { key: issue.key, url: issue.url, summary: f.summary ?? '', type: d.type, draftId: String(d._id), createdAt: new Date().toISOString() } } },
-  );
-  await audit(null, 'jira.issue_created', { actorId: approver.userId ?? null, meetingCode: d.meetingCode, sessionId: d.sessionId, target: issue.key, meta: { type: d.type, dropped: issue.dropped } });
+  await linkIssueInNotes(d, issue).catch((err) => logger.warn({ err, key: issue.key }, 'Jira issue created, but the meeting notes link failed (retried on the next approval)'));
+  await audit(null, 'jira.issue_created', { actorId: approverId, meetingCode: d.meetingCode, sessionId: d.sessionId, target: issue.key, meta: { type: d.type, dropped: issue.dropped } });
   const fresh = (await IssueDraftModel.findById(d._id).lean()) as DraftDoc;
   return { draft: publicDraft(fresh) };
+}
+
+/** The created issue in the meeting's notes – once, however often this runs. */
+async function linkIssueInNotes(d: DraftDoc, issue: { key: string; url: string }): Promise<void> {
+  const f = (d.fields ?? {}) as IssueFields;
+  await MeetingInsightModel.updateOne(
+    { sessionId: d.sessionId, 'jiraIssues.key': { $ne: issue.key } },
+    { $push: { jiraIssues: { key: issue.key, url: issue.url, summary: f.summary ?? '', type: d.type, draftId: String(d._id), createdAt: new Date().toISOString() } } },
+  );
 }
 
 /** Upload every ready attachment of a created issue (recordings once processed). Safe to call repeatedly. */
@@ -578,16 +636,16 @@ export function describeEdit(d: DraftDoc): string[] {
  * named section or link), then attachment operations one by one – each recorded as done, so a retry continues
  * where it stopped and never uploads or deletes twice. A replaced file is added before the old one is removed.
  */
-export async function applyEditDraft(draftId: string, approver: { userId?: string | null; identity?: string | null; name?: string | null }): Promise<{ draft: ReturnType<typeof publicDraft>; changes: string[] }> {
+export async function applyEditDraft(draftId: string, approval: Approval): Promise<{ draft: ReturnType<typeof publicDraft>; changes: string[] }> {
   const d = (await IssueDraftModel.findById(draftId).lean()) as DraftDoc | null;
   if (!d) throw new IssueFlowError('Draft not found', 404);
   if (d.mode !== 'edit' || !d.target?.key) throw new IssueFlowError('Choose the issue to edit first', 409);
   if (d.status === 'applied') return { draft: publicDraft(d), changes: describeEdit(d) };
   if (d.status === 'cancelled') throw new IssueFlowError('This edit was cancelled', 409);
-  const isHost = !!approver.userId && approver.userId === d.hostId;
-  const isRequester = (!!approver.identity && approver.identity === d.requestedBy?.identity) || (!!approver.userId && approver.userId === d.requestedBy?.userId);
-  if (!isHost && !isRequester) throw new IssueFlowError('Only the person who asked for this change or the host can approve it', 403);
   if (!describeEdit(d).length) throw new IssueFlowError('Nothing to change yet', 422);
+  const approver = approval.approver;
+  // Every call is checked – also one that would continue an apply interrupted half-way.
+  const approverId = await authorizeApproval(d, approval, 'this change');
   // Everything said is checked against Jira again right before saving (names, versions, workflow).
   if (d.status !== 'applying') {
     const check = await resolveEditChanges(draftId);
@@ -598,7 +656,7 @@ export async function applyEditDraft(draftId: string, approver: { userId?: strin
 
   const claimed = (await IssueDraftModel.findOneAndUpdate(
     { _id: d._id, status: { $in: ['drafting', 'ready', 'failed'] } },
-    { $set: { status: 'applying', approvedBy: approver.name ?? approver.identity ?? approver.userId ?? '' }, $unset: { error: 1 } },
+    { $set: { status: 'applying', approvedBy: approver.name ?? approver.identity ?? approver.userId ?? '', approval: { userId: approverId, via: approval.via, previewHash: approval.previewHash, at: new Date() } }, $unset: { error: 1 } },
     { returnDocument: 'after' },
   ).lean()) as DraftDoc | null;
   if (!claimed) return { draft: publicDraft((await IssueDraftModel.findById(d._id).lean()) as DraftDoc), changes };
@@ -729,7 +787,7 @@ export async function applyEditDraft(draftId: string, approver: { userId?: strin
   const after = await getJiraIssue(d.hostId, key).catch(() => null);
   if (after) await IssueDraftModel.updateOne({ _id: d._id }, { $set: { result: snapshot(after) } });
   await MeetingInsightModel.updateOne({ sessionId: d.sessionId }, { $push: { jiraIssues: { key, url: d.target.url, summary: d.target.summary ?? '', type: 'edit', draftId: String(d._id), changes, createdAt: new Date().toISOString() } } });
-  await audit(null, 'jira.issue_updated', { actorId: approver.userId ?? null, meetingCode: d.meetingCode, sessionId: d.sessionId, target: key, meta: { changes } });
+  await audit(null, 'jira.issue_updated', { actorId: approverId || null, meetingCode: d.meetingCode, sessionId: d.sessionId, target: key, meta: { changes } });
   return { draft: publicDraft((await IssueDraftModel.findById(d._id).lean()) as DraftDoc), changes };
 }
 

@@ -35,7 +35,8 @@ import { badRequest, conflict, forbidden, gone, HttpError, notFound } from '../u
 import { env } from '../config/env.js';
 import { BehaviourOverride, Behaviour, defaultBehaviour, mergeLayers, resolve } from '../services/aiBehaviour.js';
 import { recordCorrections, type CorrectionKind } from '../services/feedback.js';
-import { canSeeSession, presentDuring } from '../memory/access.js';
+import { accessScope, canSeeSession, presentDuring } from '../memory/access.js';
+import { redactInsights, redactLines } from '../memory/provenance.js';
 import { checkEvidenceFile } from '../services/evidenceFiles.js';
 import { IssueAttachmentModel, IssueDraftModel, MAX_ATTACHMENT_BYTES } from '../models/IssueDraft.js';
 import { applyEditDraft, createIssueFromDraft, IssueFlowError, loadIssueForEdit, publicDraft, uploadReadyAttachments, type DraftDoc } from '../services/issues.js';
@@ -78,6 +79,7 @@ const SettingsInput = z.object({
   followUpEmail: z.boolean().optional(),
   locked: z.boolean().optional(),
   waitingRoom: z.boolean().optional(),
+  shareHistoryInRoom: z.boolean().optional(),
 });
 
 /** "Follow-up to": only one of the host's own other meetings (its notes then reach this meeting's AI). */
@@ -220,6 +222,7 @@ router.patch('/:code', requireAuth, async (req, res) => {
   if (body.settings?.aiProactive !== undefined) meeting.settings!.aiProactive = body.settings.aiProactive;
   if (body.settings?.locked !== undefined) meeting.settings!.locked = body.settings.locked;
   if (body.settings?.waitingRoom !== undefined) meeting.settings!.waitingRoom = body.settings.waitingRoom;
+  if (body.settings?.shareHistoryInRoom !== undefined) meeting.settings!.shareHistoryInRoom = body.settings.shareHistoryInRoom;
   if (body.settings?.aiReplyMode !== undefined) meeting.settings!.aiReplyMode = body.settings.aiReplyMode;
   if (body.settings?.aiFacilitator !== undefined) meeting.settings!.aiFacilitator = body.settings.aiFacilitator;
   if (body.settings?.followUpEmail !== undefined) meeting.settings!.followUpEmail = body.settings.followUpEmail;
@@ -444,6 +447,9 @@ router.get('/:code/insights', requireAuth, async (req, res) => {
   const sessions = all.filter((s) => canSeeSession(req.auth!.sub, meeting, s)).slice(0, 20);
   if (!sessions.length && all.length && meeting.host.toString() !== req.auth!.sub) throw forbiddenSession();
   await audit(req, 'notes.viewed', { meetingCode: meeting.code });
+  // Links to earlier meetings only for readers who may see those meetings (memory/provenance.ts).
+  const visible = new Set((await accessScope(req.auth!.sub)).sessionIds);
+  const isHost = meeting.host.toString() === req.auth!.sub;
 
   res.json({
     meeting: toPublicMeeting(meeting),
@@ -455,7 +461,7 @@ router.get('/:code/insights', requireAuth, async (req, res) => {
       participants: Array.isArray(s.participants)
         ? (s.participants as Array<{ name?: string }>).map((p) => p.name).filter(Boolean)
         : [],
-      insights: s.insights ?? null,
+      insights: redactInsights(s.insights ?? null, visible, isHost),
       recap: s.recap ?? null,
     })),
   });
@@ -467,11 +473,15 @@ router.get('/:code/insights/:sessionId/transcript', requireAuth, async (req, res
   await visibleSession(req, meeting, String(req.params.sessionId));
   await audit(req, req.query.format === 'txt' ? 'transcript.downloaded' : 'transcript.viewed', { meetingCode: meeting.code, sessionId: String(req.params.sessionId) });
 
-  const lines = await TranscriptLineModel.find({ meetingCode: meeting.code, sessionId: String(req.params.sessionId) })
-    .sort({ seq: 1 })
-    .limit(5000)
-    .select({ _id: 0, seq: 1, speakerName: 1, isAgent: 1, channel: 1, text: 1, at: 1 })
-    .lean();
+  // What the AI repeated from other meetings only for readers who may see those meetings (memory/provenance.ts).
+  const lines = redactLines(
+    await TranscriptLineModel.find({ meetingCode: meeting.code, sessionId: String(req.params.sessionId) })
+      .sort({ seq: 1 })
+      .limit(5000)
+      .select({ _id: 0, seq: 1, speakerName: 1, isAgent: 1, channel: 1, text: 1, at: 1, sources: 1 })
+      .lean(),
+    new Set((await accessScope(req.auth!.sub)).sessionIds),
+  );
 
   if (req.query.format === 'txt') {
     const body = lines
@@ -744,8 +754,9 @@ router.post('/:code/issues/:id/select', requireAuth, async (req, res) => {
 
 router.post('/:code/issues/:id/apply', requireAuth, async (req, res) => {
   const { meeting, d } = await draftFor(req);
+  const { previewHash } = z.object({ previewHash: z.string().max(64).optional() }).parse(req.body ?? {});
   try {
-    const out = await applyEditDraft(String(d._id), { userId: req.auth!.sub, identity: `user:${req.auth!.sub}` });
+    const out = await applyEditDraft(String(d._id), { approver: { userId: req.auth!.sub, identity: `user:${req.auth!.sub}` }, previewHash, via: 'app' });
     void notifyRoom(meeting.code, 'aumeet.issue', { draftId: String(d._id) });
     res.json(out);
   } catch (err) {
@@ -759,9 +770,9 @@ router.post('/:code/issues/:id/apply', requireAuth, async (req, res) => {
 
 router.post('/:code/issues/:id/create', requireAuth, async (req, res) => {
   const { meeting, d } = await draftFor(req);
-  const { allowDuplicate } = z.object({ allowDuplicate: z.boolean().optional() }).parse(req.body ?? {});
+  const { allowDuplicate, previewHash } = z.object({ allowDuplicate: z.boolean().optional(), previewHash: z.string().max(64).optional() }).parse(req.body ?? {});
   try {
-    const out = await createIssueFromDraft(String(d._id), { userId: req.auth!.sub, identity: `user:${req.auth!.sub}` }, { allowDuplicate, meetingLink: `${meetingLinkFor(meeting.code)}/insights` });
+    const out = await createIssueFromDraft(String(d._id), { approver: { userId: req.auth!.sub, identity: `user:${req.auth!.sub}` }, previewHash, via: 'app' }, { allowDuplicate, meetingLink: `${meetingLinkFor(meeting.code)}/insights` });
     void notifyRoom(meeting.code, 'aumeet.issue', { draftId: String(d._id) });
     res.json(out);
   } catch (err) {

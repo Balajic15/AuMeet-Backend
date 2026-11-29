@@ -5,6 +5,13 @@ const Env = z.object({
   LIVEKIT_URL: z.string().min(1, 'LIVEKIT_URL is required'),
   LIVEKIT_API_KEY: z.string().min(1, 'LIVEKIT_API_KEY is required'),
   LIVEKIT_API_SECRET: z.string().min(1, 'LIVEKIT_API_SECRET is required'),
+  /** Signs calls to the server's internal API (optional; falls back to LIVEKIT_API_SECRET). Same value as the server. */
+  INTERNAL_API_SECRET: z.union([z.literal(''), z.string().min(32)]).optional(),
+  /**
+   * On SIGTERM (deploy) running meetings may finish for this long before the worker exits. Must be at least your
+   * longest meeting; Docker's stop_grace_period (AGENT_STOP_GRACE in docker-compose.yml) must be a bit longer.
+   */
+  AGENT_DRAIN_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(180),
   AGENT_NAME: z.string().default('aumeet'),
   DEEPGRAM_API_KEY: z.string().min(1, 'DEEPGRAM_API_KEY is required'),
   // First Gemini key; more keys: GEMINI_API_KEY_2, GEMINI_API_KEY_3 … or GEMINI_API_KEYS=a,b,c (rotated, see ai/pool.ts).
@@ -37,7 +44,9 @@ let cached: Config | null = null;
 /** Validated lazily so unit tests can import modules without real keys. */
 export function config(): Config {
   if (cached) return cached;
-  const parsed = Env.safeParse(process.env);
+  const parsed = Env.superRefine((e, ctx) => {
+    if (process.env['NODE_ENV'] === 'production' && !e.INTERNAL_API_SECRET) ctx.addIssue({ code: 'custom', path: ['INTERNAL_API_SECRET'], message: 'required in production (same value as the server)' });
+  }).safeParse(process.env);
   if (!parsed.success) {
     const lines = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`);
     throw new Error(`Invalid agent environment:\n${lines.join('\n')}`);

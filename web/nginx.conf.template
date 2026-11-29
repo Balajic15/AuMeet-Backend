@@ -16,6 +16,14 @@ server {
   add_header X-Content-Type-Options "nosniff" always;
   add_header X-Frame-Options "DENY" always;
 
+  # The agent's server-to-server API is never served to the internet: the agent calls the server container directly
+  # (AUMEET_API_URL=http://server:4000). The routes are also HMAC-signed (server/src/routes/internal.ts).
+  # Case-insensitive and for any number of slashes: the API matches paths case-insensitively. (nginx decodes %xx
+  # before matching.) The server also refuses anything that came through this proxy (routes/internal.ts).
+  location ~* ^/+api/+internal(/|$) {
+    return 404;
+  }
+
   # API (incl. OAuth redirects and the LiveKit webhook) → the server container.
   location /api/ {
     # Look the API container up on every request (Docker DNS), so a redeployed API with a new

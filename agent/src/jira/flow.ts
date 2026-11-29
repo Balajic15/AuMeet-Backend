@@ -6,6 +6,7 @@ import { renderScreen, type ScreenState } from '../screen/vision.js';
 import { formatUtterances, type Utterance } from '../transcript.js';
 import { fence, UNTRUSTED_RULES } from '../untrusted.js';
 import type { InternalPost } from './server.js';
+import { draftHash } from './draftHash.js';
 
 /*
  * Conversational Jira issues. A participant asks ("create a Jira bug for this"); from then on every line goes through
@@ -193,6 +194,8 @@ export interface DraftView {
   pendingReplace: string | null;
   /** Edit mode: what Jira could not match (asked before saving). */
   problems: Array<{ field: string; message: string; options: string[] }>;
+  /** Fingerprint of the draft when its preview was last read out (approvals are only valid for exactly that). */
+  previewHash: string | null;
 }
 
 export interface Speaker {
@@ -260,6 +263,7 @@ export class IssueDesk {
       attachmentOps: d['attachmentOps'] ?? [],
       pendingReplace: d['pendingReplace'] ?? null,
       problems: d['problems'] ?? [],
+      previewHash: d['preview']?.hash ?? null,
     }));
     this.o.onChange(this.drafts);
     return this.drafts;
@@ -383,14 +387,23 @@ export class IssueDesk {
     }
     if (out.evidenceDecision && !('evidence.decision' in set)) set['evidence.decision'] = out.evidenceDecision;
     await col.updateOne({ _id }, { $set: set });
+    if (out.action === 'show_preview') await this.markPreview(draft.id);
 
     if (out.action === 'create' || out.action === 'create_anyway') {
-      const r = await this.o.internal(`/issues/${draft.id}/create`, { approver: speaker, allowDuplicate: out.action === 'create_anyway' });
+      // The approval covers the preview as it was read out BEFORE this line (draft.previewHash); if this line also
+      // changed the draft, the server refuses and the new version is read back first.
+      const r = await this.o.internal(`/issues/${draft.id}/create`, { approver: speaker, via: line.channel, previewHash: draft.previewHash, allowDuplicate: out.action === 'create_anyway' });
+      const reason = (r.body['details'] as { reason?: string } | null | undefined)?.reason;
       const dupes = r.body['duplicates'] as Array<{ key: string; summary: string }> | undefined;
       const created = (r.body['draft'] as { jira?: { key: string; url: string } } | undefined)?.jira;
       if (r.status === 200 && created) say = await this.phrase(line, `The Jira issue was created: ${created.key} (${created.url}). Confirm briefly with the key.`);
       else if (r.status === 200 && dupes?.length) say = await this.phrase(line, `Before creating: this looks like an existing issue – ${dupes.map((d) => `${d.key} "${d.summary}"`).join('; ')}. Ask whether to create a new one anyway or use the existing one.`);
-      else say = await this.phrase(line, `The issue was not created: ${String(r.body['message'] ?? `server answered ${r.status}`)}.`);
+      else if (reason === 'preview_changed' || reason === 'preview_required') {
+        await col.updateOne({ _id }, { $set: { status: 'ready' } });
+        await this.markPreview(draft.id);
+        const now = (await this.reload()).find((d) => d.id === draft!.id);
+        say = await this.phrase(line, `Nothing was created: the ticket ${reason === 'preview_changed' ? 'changed after it was read back' : 'was not read back yet'}. Read back this version briefly and ask for approval again: ${JSON.stringify({ type: now?.type, fields: now?.fields, attachments: now?.evidence.attachments.map((a) => a.name) })}`);
+      } else say = await this.phrase(line, `The issue was not created: ${String(r.body['message'] ?? `server answered ${r.status}`)}.`);
     }
     await this.reload();
     return { acted: true, say };
@@ -470,6 +483,7 @@ export class IssueDesk {
         return this.phrase(line, 'Recording a video for an existing issue is not available here; offer a screenshot or uploading the file in the meeting panel instead.');
       case 'show_preview':
         await col.updateOne({ _id }, { $set: { status: 'ready' } });
+        await this.markPreview(draft.id);
         break;
       case 'cancel':
         await col.updateOne({ _id }, { $set: { status: 'cancelled' } });
@@ -478,17 +492,24 @@ export class IssueDesk {
       case 'create_anyway':
       case 'apply_changes': {
         // Nothing is saved before the changes were read back (preview) and then approved.
-        if (draft.status !== 'ready') {
+        if (draft.status !== 'ready' || !draft.previewHash) {
           await col.updateOne({ _id }, { $set: { status: 'ready' } });
+          await this.markPreview(draft.id);
           const fresh = (await this.reload()).find((d) => d.id === draft!.id);
           const pending = fresh ? describeChanges(fresh) : [];
           return this.phrase(line, pending.length ? `Before saving, read back the changes to ${draft.target.key} (${pending.join('; ')}) and ask them to confirm.` : `No changes to ${draft.target.key} were recorded yet. Ask what to change.`);
         }
-        const r = await this.o.internal(`/issues/${draft.id}/apply`, { approver: speaker });
+        const r = await this.o.internal(`/issues/${draft.id}/apply`, { approver: speaker, via: line.channel, previewHash: draft.previewHash });
         const applied = r.body['draft'] as { status?: string; target?: { key: string; url: string } } | undefined;
         const changes = (r.body['changes'] as string[] | undefined) ?? [];
         if (r.status === 200 && applied?.status === 'applied' && applied.target) {
           return this.phrase(line, `Jira confirmed the update of ${applied.target.key} (${applied.target.url}): ${changes.join('; ')}. Confirm briefly with the key.`);
+        }
+        const reason = (r.body['details'] as { reason?: string } | null | undefined)?.reason;
+        if (reason === 'preview_changed' || reason === 'preview_required') {
+          await this.markPreview(draft.id);
+          const fresh = (await this.reload()).find((d) => d.id === draft!.id);
+          return this.phrase(line, `Nothing was saved: the changes to ${draft.target.key} changed after they were read back. Read back the current changes (${fresh ? describeChanges(fresh).join('; ') : ''}) and ask for approval again.`);
         }
         const problems = ((r.body['details'] as { problems?: Array<{ message: string; options: string[] }> } | null)?.problems) ?? [];
         if (problems.length) return this.phrase(line, `Nothing was saved yet – first: ${problems.map((p) => `${p.message}${p.options.length ? ` Options: ${p.options.join('; ')}.` : ''}`).join(' ')} Ask about that.`);
@@ -512,12 +533,20 @@ export class IssueDesk {
     const fresh = draft ? (await this.reload()).find((d) => d.id === draftId) : null;
     const pending = fresh ? describeChanges(fresh) : [];
     const summary = (r.body['draft'] as { target?: { summary?: string } } | undefined)?.target?.summary ?? '';
+    if (pending.length) await this.markPreview(draftId);
     return this.phrase(
       line,
       pending.length
         ? `Opened ${key} "${summary}". Changes noted: ${pending.join('; ')}. Read them back as before -> after and ask for approval before saving.`
         : `Opened ${key} "${summary}". Ask what they want to change.`,
     );
+  }
+
+  /** The draft's preview is being read out now: an approval is valid for exactly this version (server re-checks). */
+  private async markPreview(draftId: string): Promise<void> {
+    const col = this.o.db.collection('issue_drafts');
+    const doc = await col.findOne({ _id: new ObjectId(draftId) });
+    if (doc) await col.updateOne({ _id: doc['_id'] }, { $set: { preview: { hash: draftHash(doc as Record<string, unknown>), at: new Date() } } });
   }
 
   /** Requested changes of an edit draft (only what was asked; the rest of the issue stays). */

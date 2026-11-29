@@ -78,6 +78,7 @@ export interface SessionDoc {
   insights?: StoredInsights | null;
   participants?: Array<{ name?: string; userId?: string | null }>;
   participantUserIds?: string[];
+  transcriptCompleteAt?: Date;
   recap?: Recap;
 }
 

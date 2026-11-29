@@ -87,6 +87,14 @@ interface Row {
       }
 
       <section>
+        <label class="share"><input type="checkbox" [checked]="shareHistory()" (change)="shareHistory.set($any($event.target).checked)" />
+          Let the AI talk about earlier sessions of this meeting in front of everyone present</label>
+        <p class="hint">Off: the AI only mentions earlier meetings every person in the room was part of, and nothing from them while a guest
+          or a shared device is in the room. On: earlier sessions of this meeting{{ followUpOf() ? ' and the one it follows up on' : '' }} may be
+          discussed with everyone, guests included.</p>
+      </section>
+
+      <section>
         <span class="lbl">Documents for the AI</span>
         <p class="hint">PDF, Word, PowerPoint, text or Markdown, up to {{ maxMb }} MB each. The AI reads the text; files aren't stored.</p>
         @if (docs().length) {
@@ -136,6 +144,8 @@ interface Row {
     .num { width: 18px; flex: none; color: var(--text-muted); font-size: 13px; text-align: right; }
     .link-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; background: none; border: none; color: var(--link); font-size: 14px; cursor: pointer; }
     .hint { margin: -2px 0 10px; color: var(--text-muted); font-size: 13px; }
+    .share { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; margin-bottom: 6px; cursor: pointer; }
+    .share input { margin-top: 3px; }
     .docs { list-style: none; margin: 0 0 10px; padding: 0; }
     .docs li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #262626; margin-bottom: 6px; font-size: 14px; }
     .doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -172,6 +182,7 @@ export class PrepareDialog implements OnInit {
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly followUpOf = signal<string | null>(null);
+  protected readonly shareHistory = signal(false);
   protected readonly carry = signal<Carryover | null>(null);
   protected readonly loadingCarry = signal(false);
 
@@ -212,6 +223,7 @@ export class PrepareDialog implements OnInit {
     this.rows.set(agenda.length ? agenda.map((a) => ({ id: a.id, title: a.title, minutes: a.minutes ? String(a.minutes) : '' })) : [{ title: '', minutes: '' }]);
     void this.meetings.documents(m.code).then((d) => this.docs.set(d), () => this.docs.set([]));
     this.followUpOf.set(m.prep?.followUpOf ?? null);
+    this.shareHistory.set(!!m.settings?.shareHistoryInRoom);
     void this.loadCarry();
   }
 
@@ -272,7 +284,7 @@ export class PrepareDialog implements OnInit {
     this.saving.set(true);
     this.error.set(null);
     try {
-      const updated = await this.meetings.update(this.meeting().code, { prep: { goal: this.goal().trim(), agenda, followUpOf: this.followUpOf() } });
+      const updated = await this.meetings.update(this.meeting().code, { prep: { goal: this.goal().trim(), agenda, followUpOf: this.followUpOf() }, settings: { shareHistoryInRoom: this.shareHistory() } });
       this.toast.show('Meeting prepared');
       this.saved.emit(updated);
     } catch (err) {

@@ -173,6 +173,8 @@ export interface ScreenObservation {
 /** A Jira ticket the AI prepares in the meeting (agent/src/jira/flow.ts DraftView). */
 export interface IssueDraftView {
   id: string;
+  /** Fingerprint of what this draft shows; approving sends it back so only this exact version is approved. */
+  previewHash?: string;
   type: 'bug' | 'story' | 'task';
   status: 'drafting' | 'ready' | 'creating' | 'created' | 'applying' | 'applied' | 'cancelled' | 'failed';
   fields: Record<string, string | string[] | undefined> & { summary?: string; links?: Array<{ url: string; label?: string }> };
@@ -320,6 +322,7 @@ export interface VoiceFeel {
   replies: number;
   p50Ms: number | null;
   p90Ms: number | null;
+  p95Ms?: number | null;
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;

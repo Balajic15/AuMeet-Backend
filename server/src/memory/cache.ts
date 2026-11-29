@@ -55,6 +55,8 @@ export interface CacheStats {
 
 const MAX_ENTRIES = 2000;
 const TTL_MS = 15 * 60_000;
+/** Largest value written to the shared level when it shares the queue's Redis. */
+const MAX_SHARED_VALUE = 64 * 1024;
 
 class VersionedLru {
   private readonly map = new Map<string, Entry<unknown>>();
@@ -68,11 +70,18 @@ class VersionedLru {
     this.shared = store;
   }
 
+  /**
+   * The shared level lives in its own Redis (MEMORY_CACHE_REDIS_URL, evicting old keys: allkeys-lru), never competing
+   * with the job queue, which must not lose keys (noeviction). Only if that is not configured is the queue's Redis
+   * used – with every entry expiring (TTL) and large values kept out, so cache growth cannot fill the queue's memory.
+   */
   private sharedStore(): SharedStore | null {
     if (this.shared !== undefined) return this.shared;
     this.shared = null;
-    const url = process.env['REDIS_URL'];
+    const own = process.env['MEMORY_CACHE_REDIS_URL'];
+    const url = own || process.env['REDIS_URL'];
     if (!url || process.env['NODE_ENV'] === 'test' || process.env['MEMORY_CACHE_SHARED'] === 'off') return null;
+    if (!own) logger.warn('shared memory cache uses the job queue Redis (set MEMORY_CACHE_REDIS_URL to a separate instance)');
     void import('ioredis')
       .then(({ Redis }) => {
         const r = new Redis(url, { keyPrefix: 'aumeet:memcache:', maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: false });
@@ -80,6 +89,7 @@ class VersionedLru {
         this.shared = {
           get: (k) => r.get(k),
           set: async (k, v, ttl) => {
+            if (!own && v.length > MAX_SHARED_VALUE) return;
             await r.set(k, v, 'PX', ttl);
           },
         };

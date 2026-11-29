@@ -143,6 +143,42 @@ export async function listParticipants(roomName: string) {
   }
 }
 
+/** Participant attribute the room sets for a device several people share (agent/src/main.ts SHARED_ATTR). */
+export const SHARED_DEVICE_ATTR = 'aumeet.shared';
+
+export interface Presence {
+  identity: string;
+  /** LiveKit participant kind (0 standard, 1 ingress, 2 egress, 3 SIP, 4 agent). */
+  kind: number;
+  shared: boolean;
+}
+
+/**
+ * Who LiveKit says is in the room right now (the server's own view, not the agent's). null = LiveKit could not be
+ * asked (callers that decide about access treat that as "cannot confirm"). A room that is not running = [].
+ */
+export async function roomPresence(roomName: string): Promise<Presence[] | null> {
+  try {
+    const list = await rooms().listParticipants(roomName);
+    return list.map((p) => ({ identity: p.identity, kind: Number(p.kind ?? 0), shared: p.attributes?.[SHARED_DEVICE_ATTR] === '1' }));
+  } catch (err) {
+    const code = (err as { code?: string; status?: number }).code ?? '';
+    if (code === 'not_found' || (err as { status?: number }).status === 404) return [];
+    logger.warn({ err, roomName }, 'LiveKit: could not list participants');
+    return null;
+  }
+}
+
+/** Is a LiveKit room running (null = could not be asked)? */
+export async function roomIsLive(roomName: string): Promise<boolean | null> {
+  try {
+    return (await rooms().listRooms([roomName])).length > 0;
+  } catch (err) {
+    logger.warn({ err, roomName }, 'LiveKit: could not list rooms');
+    return null;
+  }
+}
+
 /** Bring the AI into a running meeting (if it isn't there already). */
 /** Rooms we dispatched the AI to recently – it needs a few seconds to connect. */
 const recentDispatch = new Map<string, number>();

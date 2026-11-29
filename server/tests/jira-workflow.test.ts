@@ -8,12 +8,19 @@ import { signInternal } from '../src/routes/internal.js';
 import { encryptSecret } from '../src/services/secrets.js';
 import { adfAddLinks, adfRemoveUrl, adfReplaceUrl, adfSetSection, adfToText, descriptionAdf } from "../src/integrations/jiraIssues.js";
 import { checkEvidenceFile } from '../src/services/evidenceFiles.js';
+import { draftHash } from '../src/services/draftHash.js';
+import { ObjectId } from 'mongodb';
+
+/** Ravi: a signed-in participant who asks for tickets (requester); in the room unless a test says otherwise. */
+const RAVI = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+let present: Array<{ identity: string; kind: number; shared: boolean }> | null = [];
 
 vi.mock('../src/services/livekit.js', async (orig) => ({
   ...(await orig<typeof import('../src/services/livekit.js')>()),
   setRoomSettings: vi.fn(async () => {}),
   ensureAgent: vi.fn(async () => {}),
   notifyRoom: vi.fn(async () => {}),
+  roomPresence: vi.fn(async () => present),
 }));
 
 const app = createApp();
@@ -36,6 +43,7 @@ beforeEach(async () => {
   await mongoose.connection.syncIndexes();
   calls.length = 0;
   routes = [];
+  present = [{ identity: `user:${RAVI}`, kind: 0, shared: false }];
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
     if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
@@ -60,7 +68,7 @@ async function setup() {
   });
   await db().collection('meeting_insights').insertOne({ sessionId: 's1', meetingCode: code, startedAt: new Date(), participantUserIds: [host.id], insights: {} });
   const ins = await db().collection('issue_drafts').insertOne({
-    meetingCode: code, sessionId: 's1', hostId: host.id, requestedBy: { identity: 'guest:ravi', name: 'Ravi', userId: null }, type: 'bug', status: 'ready',
+    meetingCode: code, sessionId: 's1', hostId: host.id, requestedBy: { identity: `user:${RAVI}`, name: 'Ravi', userId: RAVI }, type: 'bug', status: 'ready',
     fields: {
       summary: 'Login button does nothing on staging', actual: 'Nothing happens; TypeError in login.js:42', expected: 'Go to the dashboard',
       stepsToReproduce: ['Open /login', 'Enter email and password', 'Click Log in'], environment: 'staging.acme-shop.com, Chrome', severity: 'major', priority: 'high', assignee: 'Ravi',
@@ -81,7 +89,13 @@ const jiraOk = (): Array<[RegExp, Handler]> => [
   [/issue\/SHOP-42\/attachments/, () => ({ body: [{ id: 'a1' }] })],
 ];
 
-const internal = (path: string, body: unknown) => {
+/** The fingerprint of the draft as it is now (what a preview read out now would carry). */
+const hashOf = async (id: string) => draftHash((await db().collection('issue_drafts').findOne({ _id: new ObjectId(id) }))! as Record<string, unknown>);
+
+/** Approvals in these tests approve the current preview unless they pass their own previewHash. */
+const internal = async (path: string, body: unknown) => {
+  const m = /^\/issues\/([a-f0-9]{24})\/(create|apply)$/.exec(path);
+  if (m && body && typeof body === 'object' && !('previewHash' in body)) body = { ...(body as object), previewHash: await hashOf(m[1]!) };
   const raw = JSON.stringify(body);
   return request(app).post(`/api/internal${path}`).set('content-type', 'application/json').set('x-aumeet-signature', signInternal(raw)).send(raw);
 };
@@ -90,7 +104,7 @@ describe('creating Jira issues from meeting drafts', () => {
   it('creates once with full fields and attachments, links it to the meeting, and is idempotent', async () => {
     const { draftId } = await setup();
     routes = jiraOk();
-    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi', name: 'Ravi' } });
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}`, name: 'Ravi' } });
     expect(r.status).toBe(200);
     expect(r.body.draft).toMatchObject({ status: 'created', jira: { key: 'SHOP-42', url: 'https://acme.atlassian.net/browse/SHOP-42' } });
     const create = calls.find((c) => /\/rest\/api\/3\/issue$/.test(c.url))!;
@@ -102,7 +116,7 @@ describe('creating Jira issues from meeting drafts', () => {
     expect(attach.body).toBeInstanceOf(FormData);
     expect((await db().collection('meeting_insights').findOne({ sessionId: 's1' }))!['jiraIssues'][0]).toMatchObject({ key: 'SHOP-42' });
     // Approving again does not create a second issue.
-    const again = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    const again = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
     expect(again.body.draft.jira.key).toBe('SHOP-42');
     expect(calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url))).toHaveLength(1);
   });
@@ -112,22 +126,22 @@ describe('creating Jira issues from meeting drafts', () => {
     routes = jiraOk();
     expect((await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:someone-else' } })).status).toBe(403);
     await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.summary': '' } });
-    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(422);
     expect(r.body.details.missing).toEqual(['summary']);
     // The host can approve from the panel.
     await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.summary': 'Login button does nothing' } });
-    const ok = await request(app).post(`/api/meetings/${code}/issues/${draftId}/create`).set(host.auth).send({});
+    const ok = await request(app).post(`/api/meetings/${code}/issues/${draftId}/create`).set(host.auth).send({ previewHash: await hashOf(draftId) });
     expect(ok.body.draft.jira.key).toBe('SHOP-42');
   });
 
   it('reports a likely duplicate instead of creating, until told to create anyway', async () => {
     const { draftId } = await setup();
     routes = [[/search\/jql/, () => ({ body: { issues: [{ key: 'SHOP-7', fields: { summary: 'Login button does nothing on staging environment' } }] } })], ...jiraOk()];
-    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
     expect(r.body.duplicates[0]).toMatchObject({ key: 'SHOP-7' });
     expect(r.body.draft.status).toBe('ready');
-    const anyway = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' }, allowDuplicate: true });
+    const anyway = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` }, allowDuplicate: true });
     expect(anyway.body.draft.jira.key).toBe('SHOP-42');
   });
 
@@ -135,7 +149,7 @@ describe('creating Jira issues from meeting drafts', () => {
     const { draftId } = await setup();
     let first = true;
     routes = [[/\/rest\/api\/3\/issue$/, () => (first ? ((first = false), { status: 400, body: { errors: { priority: 'Field cannot be set' } } }) : { status: 201, body: { id: '1', key: 'SHOP-43' } })], ...jiraOk()];
-    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
     expect(r.body.draft.jira.key).toBe('SHOP-43');
     const second = JSON.parse(String(calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url))[1]!.body)).fields;
     expect(second.priority).toBeUndefined();
@@ -143,7 +157,7 @@ describe('creating Jira issues from meeting drafts', () => {
 
   it('rejects unsigned or stale internal calls', async () => {
     const { draftId } = await setup();
-    const raw = JSON.stringify({ approver: { identity: 'guest:ravi' } });
+    const raw = JSON.stringify({ approver: { identity: `user:${RAVI}` } });
     expect((await request(app).post(`/api/internal/issues/${draftId}/create`).set('content-type', 'application/json').send(raw)).status).toBe(401);
     const stale = signInternal(raw, Math.floor(Date.now() / 1000) - 3600);
     expect((await request(app).post(`/api/internal/issues/${draftId}/create`).set('content-type', 'application/json').set('x-aumeet-signature', stale).send(raw)).status).toBe(401);
@@ -194,7 +208,7 @@ const ISSUE_42 = {
 async function editDraft() {
   const { host, code, draftId } = await setup();
   const ins = await db().collection('issue_drafts').insertOne({
-    meetingCode: code, sessionId: 's1', hostId: host.id, requestedBy: { identity: 'guest:ravi', name: 'Ravi', userId: null }, type: 'bug', status: 'drafting', mode: 'edit',
+    meetingCode: code, sessionId: 's1', hostId: host.id, requestedBy: { identity: `user:${RAVI}`, name: 'Ravi', userId: RAVI }, type: 'bug', status: 'drafting', mode: 'edit',
     fields: {}, missing: [], evidence: { decision: 'undecided', attachments: [] }, createdAt: new Date(), updatedAt: new Date(),
   });
   return { host, code, createDraftId: draftId, id: String(ins.insertedId) };
@@ -234,8 +248,8 @@ describe('editing existing Jira issues', () => {
     await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
     await db().collection('issue_drafts').updateOne({ mode: 'edit' }, { $set: { 'changes.priority': 'high', 'changes.sections.expected': 'Order is placed and a receipt is emailed' } });
     // An edit draft is never turned into a new issue.
-    expect((await internal(`/issues/${id}/create`, { approver: { identity: 'guest:ravi' } })).status).toBe(409);
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi', name: 'Ravi' } });
+    expect((await internal(`/issues/${id}/create`, { approver: { identity: `user:${RAVI}` } })).status).toBe(409);
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}`, name: 'Ravi' } });
     expect(r.status).toBe(200);
     expect(r.body.draft.status).toBe('applied');
     const put = calls.find((c) => c.method === 'PUT')!;
@@ -250,7 +264,7 @@ describe('editing existing Jira issues', () => {
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
     // Applying again changes nothing more.
     const n = calls.length;
-    expect((await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } })).body.draft.status).toBe('applied');
+    expect((await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } })).body.draft.status).toBe('applied');
     expect(calls.length).toBe(n);
   });
 
@@ -275,10 +289,10 @@ describe('editing existing Jira issues', () => {
     // Removing the old file fails the first time: the retry must not upload the new one again.
     let failDelete = true;
     routes = [[/\/rest\/api\/3\/attachment\/900$/, () => (failDelete ? ((failDelete = false), { status: 400, body: { errorMessages: ['busy'] } }) : { status: 204 })], ...jiraEdit()];
-    const first = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const first = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(first.status).toBeGreaterThanOrEqual(400);
     expect((await editRow())['status']).toBe('failed');
-    const second = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const second = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(second.status).toBe(200);
     expect(second.body.draft.status).toBe('applied');
     expect(calls.filter((c) => /issue\/SHOP-42\/attachments/.test(c.url))).toHaveLength(1); // uploaded once
@@ -296,7 +310,7 @@ describe('editing existing Jira issues', () => {
     routes = jiraEdit();
     await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
     await db().collection('issue_drafts').updateOne({ mode: 'edit' }, { $set: { linkOps: [{ op: 'replace', oldUrl: 'https://nowhere.dev', url: 'https://new.acme.dev', done: false }] } });
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(422);
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
@@ -336,10 +350,10 @@ describe('attachments and retries', () => {
       [/search\/jql/, (_u, init) => (String(init.body).includes('aumeet-ref-') && created ? { body: { issues: [{ key: 'SHOP-50', id: '10050', fields: { summary: 'x' } }] } } : { body: { issues: [] } })],
       ...jiraOk(),
     ];
-    const first = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    const first = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
     expect(first.status).toBeGreaterThanOrEqual(400);
     const creates = calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url)).length;
-    const retry = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    const retry = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
     expect(retry.body.draft.jira.key).toBe('SHOP-50');
     expect(calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url)).length).toBe(creates); // no second create
   });
@@ -415,12 +429,12 @@ describe('natural-language Jira operations, validated against Jira', () => {
     const v = await internal(`/issues/${id}/validate`, {});
     expect(v.body.problems).toEqual([expect.objectContaining({ field: 'assignee', options: ['Ravi Kumar <ravi@acme.dev>', 'Ravi Shankar <ravi.s@acme.dev>'] })]);
     // Saving is refused while it is unclear.
-    const blocked = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const blocked = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(blocked.status).toBe(422);
     expect(blocked.body.details.problems).toHaveLength(1);
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
     await setChange(id, 'assignee', 'ravi@acme.dev');
-    const ok = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const ok = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(ok.status).toBe(200);
     expect(putFields()).toEqual({ assignee: { accountId: '5b10a2844c20165700ede21g' } }); // nothing else touched
     expect(ok.body.changes).toContain('assignee: "unassigned" → "Ravi Kumar"');
@@ -429,7 +443,7 @@ describe('natural-language Jira operations, validated against Jira', () => {
   it('assigns by Jira account id after checking it is assignable, and reports an unknown one', async () => {
     const id = await loaded({ assignee: '12345' });
     expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
-    await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(putFields()).toEqual({ assignee: { accountId: '12345' } });
     const assignCheck = calls.find((c) => /assignable\/search/.test(c.url))!.url;
     expect(assignCheck).toContain('issueKey=SHOP-42');
@@ -441,7 +455,7 @@ describe('natural-language Jira operations, validated against Jira', () => {
   it('keeps Fix Version and Affects Version apart and only uses versions that exist', async () => {
     const id = await loaded({ fixVersions: { op: 'set', names: ['release 2.0'] }, affectedVersions: { op: 'add', names: ['1.4'] } });
     expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(200);
     expect(putFields()).toEqual({ fixVersions: [{ id: '2' }], versions: [{ id: '1' }] });
   });
@@ -454,7 +468,7 @@ describe('natural-language Jira operations, validated against Jira', () => {
     expect(missing.message).toContain('There is no version "Release 3.0" in project SHOP');
     expect(calls.some((c) => /\/rest\/api\/3\/version$/.test(c.url))).toBe(false); // never created without being asked
     await setChange(id, 'createVersions', ['Release 3.0']);
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(200);
     expect(calls.filter((c) => /\/rest\/api\/3\/version$/.test(c.url))).toHaveLength(1);
     expect(JSON.parse(String(calls.find((c) => /\/rest\/api\/3\/version$/.test(c.url))!.body))).toEqual({ name: 'Release 3.0', projectId: 10000 });
@@ -463,7 +477,7 @@ describe('natural-language Jira operations, validated against Jira', () => {
 
   it('moves the issue through the workflow and comments once, and returns the issue as Jira has it now', async () => {
     const id = await loaded({ status: 'in review', comment: 'Fixed in build 512, please verify.', components: { op: 'add', names: ['payments'] } });
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(200);
     expect(putFields()).toEqual({ components: [{ id: '11' }] });
     const move = calls.find((c) => /transitions/.test(c.url) && c.method === 'POST')!;
@@ -513,7 +527,7 @@ describe('sprints, priorities and due dates (Jira Software Agile API)', () => {
   it('moves the issue to an existing sprint once, through the Agile API', async () => {
     const id = await draftWith(agile(), { sprint: 'sprint 13' });
     expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(200);
     const move = calls.filter((c) => /agile\/1\.0\/sprint\/102\/issue/.test(c.url));
     expect(move).toHaveLength(1);
@@ -524,7 +538,7 @@ describe('sprints, priorities and due dates (Jira Software Agile API)', () => {
 
   it('"backlog" takes it out of its sprint', async () => {
     const id = await draftWith(agile(), { sprint: 'backlog' });
-    expect((await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } })).status).toBe(200);
+    expect((await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } })).status).toBe(200);
     expect(calls.filter((c) => /agile\/1\.0\/backlog\/issue/.test(c.url))).toHaveLength(1);
   });
 
@@ -541,7 +555,7 @@ describe('sprints, priorities and due dates (Jira Software Agile API)', () => {
 
   it('a permission failure is reported exactly, nothing is claimed, and a retry does not repeat finished steps', async () => {
     const id = await draftWith(agile({ moveStatus: 403 }), { sprint: 'Sprint 13', priority: 'critical' });
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBeGreaterThanOrEqual(400);
     expect(r.body.message).toMatch(/403.*permission to edit sprints/);
     const row = (await db().collection('issue_drafts').findOne({ _id: new mongoose.Types.ObjectId(id) }))!;
@@ -550,7 +564,7 @@ describe('sprints, priorities and due dates (Jira Software Agile API)', () => {
     // Priority "critical" → Jira's "Highest", by id.
     expect(JSON.parse(String(calls.find((c) => c.method === 'PUT')!.body)).fields).toEqual({ priority: { id: '1' } });
     routes = agile();
-    const again = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const again = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(again.status).toBe(200);
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1); // fields were not saved twice
   });
@@ -560,7 +574,7 @@ describe('sprints, priorities and due dates (Jira Software Agile API)', () => {
     const problems = (await internal(`/issues/${id}/validate`, {})).body.problems;
     expect(problems.map((p: { field: string }) => p.field).sort()).toEqual(['dueDate', 'priority']);
     const ok = await draftWith(agile(), { dueDate: '2026-12-12' });
-    await internal(`/issues/${ok}/apply`, { approver: { identity: 'guest:ravi' } });
+    await internal(`/issues/${ok}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(JSON.parse(String(calls.filter((c) => c.method === 'PUT').at(-1)!.body)).fields).toEqual({ duedate: '2026-12-12' });
   });
 });
@@ -613,7 +627,7 @@ describe('managing sprints themselves (create, dates, goal, start, complete)', (
   it('creates a new sprint once and moves the issue into it', async () => {
     const id = await draftWith(routesFor(), { createSprint: { name: 'Sprint 14', startDate: '2026-12-07', endDate: '2026-12-18', goal: 'Payments GA' }, sprint: 'Sprint 14' });
     expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(200);
     const created = agileCalls(/agile\/1\.0\/sprint$/);
     expect(created).toHaveLength(1);
@@ -621,13 +635,13 @@ describe('managing sprints themselves (create, dates, goal, start, complete)', (
     expect(agileCalls(/agile\/1\.0\/sprint\/201\/issue/)).toHaveLength(1);
     expect(r.body.changes).toContain('create sprint "Sprint 14" 2026-12-07 → 2026-12-18 (goal: Payments GA)');
     // Applying again creates nothing more.
-    await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(agileCalls(/agile\/1\.0\/sprint$/)).toHaveLength(1);
   });
 
   it('moves the dates and goal of the issue\'s sprint, and completes it', async () => {
     const id = await draftWith(routesFor(), { sprintEdit: { endDate: '2026-12-06', goal: 'Ship checkout', state: 'closed' } });
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBe(200);
     const upd = agileCalls(/agile\/1\.0\/sprint\/101$/);
     expect(JSON.parse(String(upd[0]!.body))).toEqual({ endDate: '2026-12-06T17:00:00.000Z', goal: 'Ship checkout', state: 'closed' });
@@ -644,8 +658,118 @@ describe('managing sprints themselves (create, dates, goal, start, complete)', (
 
   it('a permission failure from Jira is reported with Jira\'s own message', async () => {
     const id = await draftWith(routesFor({ updateStatus: 403 }), { sprintEdit: { sprint: 'Sprint 13', startDate: '2026-12-07', endDate: '2026-12-18', state: 'active' } });
-    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` } });
     expect(r.status).toBeGreaterThanOrEqual(400);
     expect(r.body.message).toContain('Manage sprints permission');
+  });
+});
+
+describe('who may approve, and approving exactly the previewed version (enforced by the server)', () => {
+  const created = () => calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url)).length;
+
+  it('a guest, someone else, or a participant who is not in the room cannot approve', async () => {
+    const { draftId } = await setup();
+    routes = jiraOk();
+    const guest = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi', name: 'Ravi' } });
+    expect(guest.status).toBe(403);
+    expect(guest.body.details.reason).toBe('guest');
+    const other = await internal(`/issues/${draftId}/create`, { approver: { identity: 'user:bbbbbbbbbbbbbbbbbbbbbbbb' } });
+    expect(other.body.details.reason).toBe('not_allowed');
+    // The AI may claim the approver's account id – it must match the identity LiveKit gave them.
+    const forged = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:x', userId: RAVI } });
+    expect(forged.body.details.reason).toBe('not_verified');
+    present = [];
+    const absent = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
+    expect(absent.body.details.reason).toBe('not_present');
+    present = null; // LiveKit cannot be asked: fail closed
+    expect((await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } })).status).toBe(503);
+    expect(created()).toBe(0);
+  });
+
+  it('a spoken "yes" from a shared device does not count; typing it in chat or clicking in the panel does', async () => {
+    const { draftId } = await setup();
+    routes = jiraOk();
+    present = [{ identity: `user:${RAVI}`, kind: 0, shared: true }];
+    const spoken = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` }, via: 'voice' });
+    expect(spoken.status).toBe(403);
+    expect(spoken.body.details.reason).toBe('shared_device');
+    const typed = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` }, via: 'chat' });
+    expect(typed.body.draft.jira.key).toBe('SHOP-42');
+    expect((await db().collection('issue_drafts').findOne({}))!['approval']).toMatchObject({ userId: RAVI, via: 'chat' });
+  });
+
+  it('an approval is only valid for the preview it was given for', async () => {
+    const { draftId, host, code } = await setup();
+    routes = jiraOk();
+    const shown = await hashOf(draftId);
+    // Someone changes the draft after it was read out ...
+    await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.summary': 'Login button deletes the account' } });
+    const stale = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` }, previewHash: shown });
+    expect(stale.status).toBe(409);
+    expect(stale.body.details.reason).toBe('preview_changed');
+    const none = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` }, previewHash: null });
+    expect(none.body.details.reason).toBe('preview_required');
+    // The panel too: it approves the version it shows (previewHash in every draft it lists).
+    const panel = await request(app).get(`/api/meetings/${code}/issues`).set(host.auth);
+    expect(panel.body.drafts[0].previewHash).toBe(await hashOf(draftId));
+    expect((await request(app).post(`/api/meetings/${code}/issues/${draftId}/create`).set(host.auth).send({ previewHash: shown })).status).toBe(409);
+    expect(created()).toBe(0);
+    const ok = await request(app).post(`/api/meetings/${code}/issues/${draftId}/create`).set(host.auth).send({ previewHash: panel.body.drafts[0].previewHash });
+    expect(ok.body.draft.jira.key).toBe('SHOP-42');
+    expect(created()).toBe(1);
+  });
+
+  it('edits too: a change after the preview needs a new approval', async () => {
+    const { host, code } = await setup();
+    const ins = await db().collection('issue_drafts').insertOne({
+      meetingCode: code, sessionId: 's1', hostId: host.id, requestedBy: { identity: `user:${RAVI}`, name: 'Ravi', userId: RAVI }, type: 'bug', status: 'ready', mode: 'edit',
+      target: { key: 'SHOP-7', id: '7', url: 'https://acme.atlassian.net/browse/SHOP-7', summary: 'Old' }, original: { summary: 'Old' }, changes: { summary: 'New title' },
+      linkOps: [], attachmentOps: [], fields: {}, evidence: { decision: 'none', attachments: [] }, createdAt: new Date(), updatedAt: new Date(),
+    });
+    const id = String(ins.insertedId);
+    const shown = await hashOf(id);
+    await db().collection('issue_drafts').updateOne({ _id: ins.insertedId }, { $set: { 'changes.priority': 'Highest' } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` }, previewHash: shown });
+    expect(r.status).toBe(409);
+    expect(r.body.details.reason).toBe('preview_changed');
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+  });
+});
+
+describe('two approvals at the same moment', () => {
+  it('create: only one starts – one Jira issue', async () => {
+    const { draftId, host, code } = await setup();
+    routes = jiraOk();
+    const hash = await hashOf(draftId);
+    const [a, b, c] = await Promise.all([
+      internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` }, previewHash: hash }),
+      internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` }, via: 'chat', previewHash: hash }),
+      request(app).post(`/api/meetings/${code}/issues/${draftId}/create`).set(host.auth).send({ previewHash: hash }),
+    ]);
+    expect(calls.filter((x) => /\/rest\/api\/3\/issue$/.test(x.url))).toHaveLength(1);
+    for (const r of [a, b, c]) expect(r.status).toBe(200);
+    expect((await db().collection('issue_drafts').findOne({}))!['jira']).toMatchObject({ key: 'SHOP-42' });
+  });
+
+  it('edit: only one applies – one update in Jira', async () => {
+    const { host, code } = await setup();
+    const ins = await db().collection('issue_drafts').insertOne({
+      meetingCode: code, sessionId: 's1', hostId: host.id, requestedBy: { identity: `user:${RAVI}`, name: 'Ravi', userId: RAVI }, type: 'bug', status: 'ready', mode: 'edit',
+      target: { key: 'SHOP-7', id: '7', url: 'https://acme.atlassian.net/browse/SHOP-7', summary: 'Old' }, original: { summary: 'Old' }, changes: { summary: 'New title' },
+      linkOps: [], attachmentOps: [], fields: {}, evidence: { decision: 'none', attachments: [] }, createdAt: new Date(), updatedAt: new Date(),
+    });
+    const id = String(ins.insertedId);
+    routes = [
+      [/issue\/SHOP-7\?/, () => ({ body: { id: '7', key: 'SHOP-7', fields: { summary: 'New title', labels: [], attachment: [], status: { name: 'To Do' } } } })],
+      [/issue\/SHOP-7$/, (_u, init) => (init.method === 'PUT' ? { status: 204 } : { body: { id: '7', key: 'SHOP-7', fields: { summary: 'Old', labels: [], attachment: [], status: { name: 'To Do' } } } })],
+      ...jiraOk(),
+    ];
+    const hash = await hashOf(id);
+    await Promise.all([
+      internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` }, previewHash: hash }),
+      internal(`/issues/${id}/apply`, { approver: { identity: `user:${RAVI}` }, previewHash: hash }),
+      request(app).post(`/api/meetings/${code}/issues/${id}/apply`).set(host.auth).send({ previewHash: hash }),
+    ]);
+    expect(calls.filter((x) => x.method === 'PUT' && /issue\/SHOP-7$/.test(x.url))).toHaveLength(1);
   });
 });

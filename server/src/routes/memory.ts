@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { aiConfigured, getAi } from '../ai/gemini.js';
 import { requireAuth } from '../middleware/auth.js';
 import { MeetingModel } from '../models/Meeting.js';
+import { UserModel } from '../models/User.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { accessScope } from '../memory/access.js';
 import { answerFromMeetings } from '../memory/answer.js';
@@ -165,7 +166,8 @@ router.post('/ask', async (req, res) => {
   // Connected databases are queried first (in parallel with nothing heavy); a failing one never fails the answer.
   const external = sources.length ? await federatedSearch(ai, sources, question).catch(() => noExternal) : noExternal;
   // Meeting catalog + the meeting(s) the question is about + knowledge + task ledger + search (memory/answer.ts).
-  const out = await answerFromMeetings(ai, scope, question, { external: external.records });
+  const me = await UserModel.findById(req.auth!.sub).select({ name: 1 }).lean();
+  const out = await answerFromMeetings(ai, scope, question, { external: external.records, asker: me?.name ?? undefined });
   res.json({
     ...out,
     answer: out.answer || (out.found ? '' : "I couldn't find anything about that in your meetings."),

@@ -13,6 +13,7 @@ import { dot } from './search.js';
 import type { LedgerEntry } from './ledger.js';
 import { renderRecords, type ExternalRecord } from '../services/dataSources.js';
 import type { SessionDoc, TranscriptRow } from './types.js';
+import { ownInsights, ownLines } from './provenance.js';
 
 /*
  * Organisational memory: after a session is processed, a model step links what it decided, committed to, reported,
@@ -327,8 +328,10 @@ function itemLines(s: SessionDoc): { text: string; items: Map<string, { kind: Kn
  * versions). Existing knowledge offered for linking is only what the meeting's host may see.
  */
 export async function consolidateSession(sessionId: string, ai: AiClient, now = new Date()): Promise<{ versions: number; skipped?: string }> {
-  const session = (await MeetingInsightModel.findOne({ sessionId }).lean()) as SessionDoc | null;
-  if (!session) return { versions: 0, skipped: 'session not found' };
+  const stored = (await MeetingInsightModel.findOne({ sessionId }).lean()) as SessionDoc | null;
+  if (!stored) return { versions: 0, skipped: 'session not found' };
+  // Knowledge of this session reaches everyone who may see it: only its own content (memory/provenance.ts).
+  const session = { ...stored, insights: ownInsights(stored.insights) } as SessionDoc;
   const meeting = await MeetingModel.findOne({ code: session.meetingCode }).select({ host: 1, title: 1 }).lean();
   const hostId = meeting?.host ? String(meeting.host) : null;
   const settings = await memorySettingsFor(hostId);
@@ -341,10 +344,10 @@ export async function consolidateSession(sessionId: string, ai: AiClient, now = 
   const { text: itemsText, items } = itemLines(session);
   if (!itemsText) return done(0, 'no notes');
 
-  const lines = (await TranscriptLineModel.find({ sessionId, meetingCode: session.meetingCode })
+  const lines = ownLines((await TranscriptLineModel.find({ sessionId, meetingCode: session.meetingCode })
     .sort({ seq: 1 })
-    .select({ _id: 0, seq: 1, speakerName: 1, isAgent: 1, text: 1, at: 1 })
-    .lean()) as TranscriptRow[];
+    .select({ _id: 0, seq: 1, speakerName: 1, isAgent: 1, text: 1, at: 1, sources: 1 })
+    .lean()) as Array<TranscriptRow & { sources?: string[] }>);
   const bySeq = new Map(lines.map((l) => [l.seq, l]));
 
   // Existing knowledge the host may see (not this session's own versions), most related first.
@@ -590,12 +593,13 @@ export async function citedAnswer(
   excerpts: ExcerptHit[],
   ledger: LedgerEntry[] = [],
   external: ExternalRecord[] = [],
-  opts: { meetings?: MeetingEvidence[]; catalog?: string; today?: Date; labelOf?: (sessionId: string) => string } = {},
+  opts: { meetings?: MeetingEvidence[]; catalog?: string; today?: Date; labelOf?: (sessionId: string) => string; asker?: string } = {},
 ): Promise<{ answer: string; found: boolean; sources: CitedSource[] }> {
   const meetings = opts.meetings ?? [];
   const labelOf = opts.labelOf ?? (() => '');
   const prompt = [
     opts.today ? `TODAY: ${day(opts.today)}` : '',
+    opts.asker ? `ASKED BY: ${opts.asker} ("I", "my", "me" in the question mean this person)` : '',
     `QUESTION: ${question}`,
     opts.catalog ? fence('MEETING CATALOG (for orientation – numbered oldest first; not evidence)', opts.catalog) : '',
     meetings.length ? fence('MEETINGS THE QUESTION IS ABOUT', renderMeetings(meetings)) : '',
@@ -677,33 +681,4 @@ export async function citedAnswer(
 // Live meetings (the agent, through the signed internal API)
 // ---------------------------------------------------------------------------------------------------------------
 
-/**
- * What the AI may draw on while speaking in a live room, where everyone present hears it:
- *  - earlier sessions of this meeting link and of the meeting it follows up on (the host's choice; as before), plus
- *  - sessions that EVERY signed-in person present may see – only when no guest is present (guests have no access
- *    rights to check, so nothing beyond the meeting's own history is said in front of them).
- */
-export async function liveScope(meetingCode: string, currentSessionId: string, userIds: string[], guests: boolean): Promise<AccessScope> {
-  const meeting = await MeetingModel.findOne({ code: meetingCode }).select({ host: 1, 'prep.followUpOf': 1 }).lean();
-  if (!meeting) return { meetingCodes: [], sessionIds: [] };
-  const codes = [meetingCode];
-  const followUpOf = (meeting as { prep?: { followUpOf?: string } }).prep?.followUpOf;
-  if (followUpOf) {
-    // Only a meeting the same host runs (that is what Prepare offers).
-    const prev = await MeetingModel.findOne({ code: followUpOf }).select({ host: 1 }).lean();
-    if (prev && String(prev.host) === String(meeting.host)) codes.push(followUpOf);
-  }
-  const own = await MeetingInsightModel.find({ meetingCode: { $in: codes }, sessionId: { $ne: currentSessionId } }).select({ sessionId: 1 }).lean();
-  const sessionIds = new Set(own.map((s) => s.sessionId));
-
-  const people = [...new Set(userIds.filter(Boolean))];
-  if (!guests && people.length) {
-    const scopes = await Promise.all(people.map((u) => accessScope(u)));
-    let common = new Set(scopes[0]!.sessionIds);
-    for (const sc of scopes.slice(1)) common = new Set(sc.sessionIds.filter((id) => common.has(id)));
-    for (const id of common) if (id !== currentSessionId) sessionIds.add(id);
-  }
-  const ids = [...sessionIds];
-  const meetingCodes = ids.length ? [...new Set((await MeetingInsightModel.find({ sessionId: { $in: ids } }).select({ meetingCode: 1 }).lean()).map((s) => s.meetingCode))] : [];
-  return { meetingCodes, sessionIds: ids };
-}
+// What the AI may draw on while speaking in a live room: memory/roomScope.ts.

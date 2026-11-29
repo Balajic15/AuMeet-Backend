@@ -179,6 +179,8 @@ export interface VoiceFeel {
   replies: number;
   p50Ms: number | null;
   p90Ms: number | null;
+  /** Older meetings were measured before p95 existed. */
+  p95Ms?: number | null;
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;
@@ -215,6 +217,8 @@ export function voiceSummary(sessions: Array<{ voice: VoiceFeel | null }>) {
     replies,
     p50Ms: median(v.filter((x) => x.p50Ms !== null).map((x) => x.p50Ms!)),
     p90Ms: v.length ? Math.max(...v.map((x) => x.p90Ms ?? 0)) || null : null,
+    // Per-meeting p95s, worst meeting (the raw samples are not kept across meetings).
+    p95Ms: v.length ? Math.max(...v.map((x) => x.p95Ms ?? 0)) || null : null,
     decideP50Ms: median(v.filter((x) => x.decideP50Ms !== null).map((x) => x.decideP50Ms!)),
     speakP50Ms: median(v.filter((x) => x.speakP50Ms !== null).map((x) => x.speakP50Ms!)),
     llmP50Ms: median(v.filter((x) => x.llmP50Ms !== null && x.llmP50Ms !== undefined).map((x) => x.llmP50Ms!)),

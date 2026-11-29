@@ -57,6 +57,9 @@ const MeetingSchema = new Schema(
       locked: { type: Boolean, default: false },
       // People wait in the lobby until the host admits them.
       waitingRoom: { type: Boolean, default: false },
+      // The host's explicit choice: the AI may talk about this meeting's earlier sessions (and the meeting it follows
+      // up on) in front of everyone present, guests included. Off = only what every person present may see.
+      shareHistoryInRoom: { type: Boolean, default: false },
     },
     // Optional preparation the AI uses to keep the meeting on track.
     prep: {
@@ -98,6 +101,7 @@ export function toPublicMeeting(m: MeetingDoc) {
       followUpEmail: m.settings?.followUpEmail ?? true,
       locked: m.settings?.locked ?? false,
       waitingRoom: m.settings?.waitingRoom ?? false,
+      shareHistoryInRoom: m.settings?.shareHistoryInRoom ?? false,
     },
     prep: {
       goal: m.prep?.goal ?? '',

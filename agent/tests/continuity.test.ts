@@ -93,3 +93,30 @@ describe('continuity between meetings', () => {
   });
 });
 
+
+describe('someone joins: links to earlier meetings leave the live notes', () => {
+  it('keeps only links whose source sessions everyone present may see (untagged ones go too)', async () => {
+    const { MeetingAnalyzer } = await import('../src/intel/analyzer.js');
+    const { emptyInsights } = await import('../src/intel/schema.js');
+    const a = new MeetingAnalyzer({ title: 't', transcript: new MeetingTranscript('abc', 's'), analyze: async () => ({}) as never, people: () => [], onUpdate: () => {} });
+    const base = emptyInsights();
+    (a as unknown as { state: unknown }).state = {
+      ...base,
+      decisions: [
+        { id: 'd1', statement: 'Ship in May', contradicts: { ref: 'P1', sessionIds: ['private'], statement: 'June', date: '', title: '' } },
+        { id: 'd2', statement: 'Use Postgres', contradicts: { ref: 'P2', sessionIds: ['shared'], statement: 'MySQL', date: '', title: '' } },
+        { id: 'd3', statement: 'Old', contradicts: { ref: 'P3', statement: 'untagged', date: '', title: '' } },
+      ],
+      risks: [{ id: 'r1', description: 'Late', earlier: { ref: 'E1', sessionIds: ['private'], text: 'x' } }],
+      carryover: { sessionIds: ['private'], fromTitle: 'Private', fromDate: '', decisions: [], tasks: [] },
+      copilot: { currentFocus: 'x', suggestions: [] },
+    };
+    expect(a.forgetBorrowed(new Set(['shared']))).toBe(true);
+    const i = a.insights as unknown as { decisions: Array<{ contradicts: unknown }>; risks: Array<{ earlier: unknown }>; carryover: unknown; copilot: unknown };
+    expect(i.decisions.map((d) => !!d.contradicts)).toEqual([false, true, false]);
+    expect(i.risks[0]!.earlier).toBeNull();
+    expect(i.carryover).toBeNull();
+    expect(i.copilot).toBeNull();
+    expect(a.forgetBorrowed(new Set(['shared']))).toBe(false);
+  });
+});

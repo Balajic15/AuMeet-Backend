@@ -4,7 +4,8 @@
 #   server  → REST API (internal :4000)
 #   worker  → background jobs: meeting recaps + memory (BullMQ)
 #   agent   → AI meeting participant (connects out to LiveKit Cloud)
-#   redis   → job queue
+#   redis   → job queue (noeviction: a queued job is never dropped)
+#   redis-cache → shared memory cache (evicts old keys; separate so cache growth can never block jobs)
 #   caddy   → HTTPS with automatic Let's Encrypt certificates (opt-in):
 #             DOMAIN=meet.example.com PUBLIC_URL=https://meet.example.com docker compose --profile https up -d
 #
@@ -14,7 +15,9 @@
 
 x-server-env: &server-env
   NODE_ENV: production
+  TRANSCRIPT_SPOOL_DIR: /spool
   REDIS_URL: redis://redis:6379
+  MEMORY_CACHE_REDIS_URL: redis://redis-cache:6379
   # The browser reaches everything through the web container.
   WEB_URL: ${PUBLIC_URL:-http://localhost:8080}
   PUBLIC_API_URL: ${PUBLIC_URL:-http://localhost:8080}
@@ -42,10 +45,20 @@ services:
     build: ./server
     env_file: ./server/.env
     environment: *server-env
+    # The agent's transcript spool: account deletion purges it.
+    volumes:
+      - agent-spool:/spool
     depends_on:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    # One host runs everything: limits keep any one service from starving the live agent. Tune per instance size.
+    cpu_shares: 1024
+    deploy:
+      resources:
+        limits:
+          cpus: "${SERVER_CPUS:-1.0}"
+          memory: ${SERVER_MEMORY:-1g}
 
   worker:
     build: ./server
@@ -55,6 +68,10 @@ services:
       <<: *server-env
       # Watchdog target (alerts when the API stops answering).
       HEALTH_URL: http://server:4000/api/health
+      # Uploads transcript lines that a stopped agent left in its spool (every sweep).
+      TRANSCRIPT_SPOOL_DIR: /spool
+    volumes:
+      - agent-spool:/spool
     # The image's healthcheck probes the HTTP API, which the worker doesn't serve.
     healthcheck:
       disable: true
@@ -62,6 +79,13 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    # Background work yields to live meetings: lowest CPU weight, and a hard cap.
+    cpu_shares: 256
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_CPUS:-0.75}"
+          memory: ${WORKER_MEMORY:-768m}
 
   agent:
     build: ./agent
@@ -71,16 +95,28 @@ services:
       AGENT_NAME: ${PROD_AGENT_NAME:-aumeet}
       # Jira issues and screen recordings go through the server's internal API.
       AUMEET_API_URL: http://server:4000
+      # Transcript lines the database did not take survive a crash here (agent/src/transcript.ts).
+      TRANSCRIPT_SPOOL_DIR: /app/spool
+      AGENT_DRAIN_MINUTES: ${AGENT_DRAIN_MINUTES:-180}
+    volumes:
+      - agent-spool:/app/spool
     restart: unless-stopped
-    # Each meeting runs in its own process; give the agent room to breathe.
+    # Live meetings come first: highest CPU weight (speech, voice models), and its own memory cap.
+    cpu_shares: 4096
     deploy:
       resources:
         limits:
-          memory: 2g
+          cpus: "${AGENT_CPUS:-2.0}"
+          memory: ${AGENT_MEMORY:-2g}
+    # On SIGTERM the agent stops taking new meetings and lets running ones finish (AGENT_DRAIN_MINUTES, default 180).
+    # Docker would kill it after 10 s: its grace period is a little longer than the drain. Both must cover the longest
+    # meeting. deploy/deploy.sh starts the new agent first, then drains the old one.
+    stop_grace_period: ${AGENT_STOP_GRACE:-185m}
 
   redis:
     image: redis:7.4-alpine
-    command: ["redis-server", "--appendonly", "yes"]
+    # The job queue: jobs must never be evicted (BullMQ requires noeviction). A memory alert comes from the worker.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "${QUEUE_REDIS_MAXMEMORY:-256mb}", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
     healthcheck:
@@ -89,6 +125,21 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+
+  redis-cache:
+    image: redis:7.4-alpine
+    # The shared memory cache: bounded, least-recently-used keys evicted, nothing written to disk (it is a cache).
+    command: ["redis-server", "--maxmemory", "${CACHE_REDIS_MAXMEMORY:-128mb}", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 192m
 
   caddy:
     image: caddy:2.8-alpine
@@ -110,5 +161,6 @@ services:
 
 volumes:
   redis-data:
+  agent-spool:
   caddy-data:
   caddy-config:

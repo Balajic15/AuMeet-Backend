@@ -53,7 +53,7 @@ import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
 import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction, type MeetingInfo } from './prompts.js';
-import { getAssistantName, MeetingTranscript, setAssistantName, TranscriptSink } from './transcript.js';
+import { getAssistantName, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink } from './transcript.js';
 import { SharedDeviceVoices } from './voices.js';
 import { SpeakerEmbedder } from './speakerembed.js';
 import { emptyPrep, loadPrep, renderPrep, type MeetingPrep } from './prep.js';
@@ -263,7 +263,17 @@ export default defineAgent<ProcData>({
     };
     await reloadBehaviour();
 
-    const transcriptSink = mongo ? new TranscriptSink(mongo.db) : null;
+    // Lines the database did not take are spooled to disk (TRANSCRIPT_SPOOL_DIR, a volume in Docker) so they survive a
+    // crash; lines an earlier process left there are uploaded now.
+    const spoolDir = process.env['TRANSCRIPT_SPOOL_DIR'] || fileURLToPath(new URL('../spool', import.meta.url));
+    const transcriptSink = mongo ? new TranscriptSink(mongo.db, { spoolDir }) : null;
+    if (mongo) {
+      void recoverSpool(mongo.db, spoolDir)
+        .then((r) => r.files && logger.warn(r, 'recovered transcript lines an earlier agent process could not store'))
+        .catch((err) => logger.warn({ err }, 'transcript spool recovery failed'));
+    }
+    // Utterances still on their way into the transcript (shared devices wait for the voice embedding first).
+    const inFlight = new Set<Promise<unknown>>();
     const transcript = new MeetingTranscript(info.meetingCode, ctx.job.id, transcriptSink);
     const store = mongo ? new InsightsStore(mongo.db, info.meetingCode, ctx.job.id, info.title) : null;
 
@@ -282,19 +292,26 @@ export default defineAgent<ProcData>({
     let continuity: Continuity = { carryover: null, pastDecisions: [], earlierItems: [] };
     /** This meeting link plus the meeting it follows up on (host's choice in Prepare). */
     const memoryCodes = () => [info.meetingCode, ...(prep.followUpOf ? [prep.followUpOf] : [])];
+    // Earlier sessions the people present may hear – decided by the server (OrgMemory.sessions); none until it said so.
+    let allowedSessions: string[] = [];
+    let withheldSessions = 0;
+    /** Sessions behind the summaries of earlier sessions now in the instructions. */
+    let earlierUsed = new Set<string>();
     const loadMemory = async () => {
       if (!mongo) return;
       try {
+        const used = new Set<string>();
         [earlier, continuity] = await Promise.all([
-          earlierSessionsBrief(mongo.db, memoryCodes(), ctx.job.id),
-          loadContinuity(mongo.db, memoryCodes(), ctx.job.id),
+          earlierSessionsBrief(mongo.db, memoryCodes(), ctx.job.id, 3, allowedSessions, used),
+          loadContinuity(mongo.db, memoryCodes(), ctx.job.id, new Date(), allowedSessions),
         ]);
+        earlierUsed = used;
       } catch (err) {
         logger.warn({ err }, 'could not load earlier sessions');
       }
     };
     const tools: Record<string, ReturnType<typeof llm.tool>> = {};
-    const internal = internalClient(cfg.AUMEET_API_URL, cfg.LIVEKIT_API_SECRET);
+    const internal = internalClient(cfg.AUMEET_API_URL, cfg.INTERNAL_API_SECRET || cfg.LIVEKIT_API_SECRET);
     // ---------- organisational memory (what this room may hear is decided by the server) ----------
     const humans = () => [...ctx.room.remoteParticipants.values()].filter(isHuman);
     const org = new OrgMemory({
@@ -303,7 +320,7 @@ export default defineAgent<ProcData>({
       sessionId: ctx.job.id,
       people: () => {
         const ids = humans().map((p) => userIdOf(p));
-        return { userIds: ids.filter((x): x is string => !!x), guests: ids.some((x) => !x) };
+        return { userIds: ids.filter((x): x is string => !!x), guests: ids.some((x) => !x), sharedDevice: humans().some(isSharedDevice) };
       },
       topic: () =>
         [
@@ -324,6 +341,47 @@ export default defineAgent<ProcData>({
       log: (msg, extra) => logger.warn(extra ?? {}, msg),
     });
     const memoryOn = () => (behaviour as Behaviour | null)?.memory?.enabled !== false;
+    // ---------- provenance: what the AI says may come from earlier sessions ----------
+    /** Bumped whenever someone joins: anything prepared for the room before is not used. */
+    let roomGeneration = 0;
+    let preparedFor = 0;
+    /** Sessions behind answers the past-meetings tool gave in this room. */
+    const toolSessions = new Set<string>();
+    /** Every session whose content is in the AI's context now (instructions, background, tool answers). */
+    const contextSessions = () => {
+      const s = new Set<string>([...earlierUsed, ...toolSessions, ...org.sessionsInUse()]);
+      for (const x of [continuity.carryover, ...continuity.pastDecisions, ...continuity.earlierItems]) for (const id of x?.sessionIds ?? []) s.add(id);
+      return s;
+    };
+    /** AI lines (as they are in the chat context) that may repeat other sessions. */
+    const borrowedTexts = new Set<string>();
+    let replySources = new Set<string>();
+    let replyGeneration = 0;
+    const borrowed = (text: string): { sources?: string[] } => {
+      const s = [...new Set([...contextSessions(), ...replySources])];
+      if (!s.length) return {};
+      borrowedTexts.add(text);
+      // A reply begun before someone joined (and interrupted for them): out of the context too.
+      if (replyGeneration !== roomGeneration) pruneBorrowed();
+      return { sources: s };
+    };
+    /** Removes the past-meetings answers and borrowed AI lines from the chat context. */
+    const pruneBorrowed = () => {
+      ctxQueue = ctxQueue
+        .then(async () => {
+          const chat = assistant.chatCtx.copy();
+          const before = chat.items.length;
+          chat.items = chat.items.filter((it) => {
+            if ((it.type === 'function_call' || it.type === 'function_call_output') && it.name === 'answer_from_past_meetings') return false;
+            if (it.type === 'message' && it.role === 'assistant' && borrowedTexts.has(it.textContent ?? '')) return false;
+            return true;
+          });
+          borrowedTexts.clear();
+          if (chat.items.length !== before) await assistant.updateChatCtx(chat);
+          if (chat.items.length !== before) logger.info({ removed: before - chat.items.length }, 'earlier-meeting content removed from the AI context (someone joined)');
+        })
+        .catch((err) => logger.warn({ err }, 'could not prune the chat context'));
+    };
     tools['answer_from_past_meetings'] = llm.tool({
       description:
         'Answer ANY question about earlier meetings: what was discussed in a particular meeting ("our first meeting", ' +
@@ -333,11 +391,19 @@ export default defineAgent<ProcData>({
       parameters: z.object({ question: z.string().describe('The question in full, as asked (keep words like "first", "last week")') }),
       execute: async ({ question }) => {
         const t = Date.now();
-        const r = await org.ask(question);
-        logger.info({ found: r.found, error: r.error ?? null, sources: r.sources.length, ms: Date.now() - t }, 'past meetings question');
+        const asker = [...transcript.all].reverse().find((u) => !u.isAgent)?.speakerName;
+        const gen = roomGeneration;
+        const r = await org.ask(question, asker);
+        // Someone joined while the answer was being looked up: it was for the room before – never say it.
+        if (gen !== roomGeneration) return 'The people in the meeting changed while looking this up. Say you will check again if they ask once more; give no details.';
+        for (const id of r.sessionIds ?? []) toolSessions.add(id);
+        logger.info({ found: r.found, error: r.error ?? null, sources: r.sources.length, withheld: r.withheld ?? 0, ms: Date.now() - t }, 'past meetings question');
         if (r.error) return "Meeting memory can't be reached right now – say so briefly and offer to try again; don't guess.";
-        if (!r.found) return 'Not found in the meetings everyone here may see. Say you could not find it – do not guess or invent.';
-        return `${r.answer}\nSources: ${r.sources.map((x) => `${x.ref} "${x.meetingTitle}" ${x.date ?? ''}${x.speaker ? ` (${x.speaker})` : ''}`).join('; ')}\n(Say which meeting and date; don't read out the [M1]/[K1]-style refs.)`;
+        const privateNote = r.withheld
+          ? ' Some earlier sessions of this meeting are not shared with everyone present, so they were not used; if it matters, say the host can share them (Prepare → "talk about earlier sessions in front of everyone") or ask in the app – never hint at their content.'
+          : '';
+        if (!r.found) return `Not found in the meetings everyone here may see. Say you could not find it – do not guess or invent.${privateNote}`;
+        return `${r.answer}\nSources: ${r.sources.map((x) => `${x.ref} "${x.meetingTitle}" ${x.date ?? ''}${x.speaker ? ` (${x.speaker})` : ''}`).join('; ')}\n(Say which meeting and date; don't read out the [M1]/[K1]-style refs.)${privateNote}`;
       },
     });
     if (mongo) {
@@ -522,10 +588,78 @@ export default defineAgent<ProcData>({
       orgTimer = setTimeout(() => void org.refresh().catch((err) => logger.warn({ err }, 'organisational memory refresh failed')), delayMs);
     };
     refreshOrg(0);
-    const orgInterval = setInterval(() => refreshOrg(0), Math.max(1, (behaviour as Behaviour | null)?.memory?.liveRefreshMinutes ?? 5) * 60_000);
+
+    // What the room may hear changes with who is in it: ask the server, then reload the background from only those
+    // sessions. A join narrows at once (nothing from earlier meetings until the server answered for the new room).
+    let scopeKey: string | null = null;
+    let scopeTimer: NodeJS.Timeout | null = null;
+    /** Bumped on every join: an answer the server gave for the room before it changed is never used. */
+    let scopeGen = 0;
+    const applyScope = async () => {
+      const gen = scopeGen;
+      const s = await org.sessions().catch(() => null);
+      if (gen !== scopeGen) return; // the room changed meanwhile; a newer check is scheduled
+      const next = s?.sessionIds ?? [];
+      withheldSessions = s?.withheld ?? 0;
+      const key = next.join(',');
+      if (key === scopeKey) return;
+      scopeKey = key;
+      allowedSessions = next;
+      await loadMemory();
+      if (gen !== scopeGen) {
+        allowedSessions = [];
+        earlier = '';
+        continuity = { carryover: null, pastDecisions: [], earlierItems: [] };
+        return;
+      }
+      seedNotes();
+      void sendInsights(analyzer.insights);
+      baseInstructions = composeBase();
+      void refreshInstructions();
+      logger.info({ sessions: next.length, withheld: withheldSessions, unavailable: !s }, 'room memory scope');
+    };
+    const refreshScope = (delayMs = 0) => {
+      if (scopeTimer) clearTimeout(scopeTimer);
+      scopeTimer = setTimeout(() => void applyScope().catch((err) => logger.warn({ err }, 'room memory scope failed')), delayMs);
+    };
+    const narrowRoom = () => {
+      const hadBorrowed = contextSessions().size > 0 || borrowedTexts.size > 0;
+      roomGeneration++;
+      scopeGen++;
+      scopeKey = null;
+      toolSessions.clear();
+      if (hadBorrowed) {
+        // Stop what it is saying or about to say (it may come from earlier meetings) …
+        if (session.agentState === 'speaking' || session.agentState === 'thinking') {
+          try {
+            session.interrupt().await.catch(() => {});
+          } catch {
+            /* nothing to interrupt */
+          }
+        }
+        // … and forget it: answers from the past-meetings tool, and AI lines said while earlier meetings were in context.
+        pruneBorrowed();
+      }
+      if (analyzer.forgetBorrowed(new Set())) void sendInsights(analyzer.insights);
+      allowedSessions = [];
+      earlier = '';
+      continuity = { carryover: null, pastDecisions: [], earlierItems: [] };
+      org.narrow();
+      seedNotes();
+      baseInstructions = composeBase();
+      void refreshInstructions();
+      refreshScope(0);
+      refreshOrg(0);
+    };
+    refreshScope(0);
+    const orgInterval = setInterval(() => {
+      refreshOrg(0);
+      refreshScope(0);
+    }, Math.max(1, (behaviour as Behaviour | null)?.memory?.liveRefreshMinutes ?? 5) * 60_000);
     ctx.addShutdownCallback(async () => {
       clearInterval(orgInterval);
       if (orgTimer) clearTimeout(orgTimer);
+      if (scopeTimer) clearTimeout(scopeTimer);
     });
 
     // ---------- adaptive intervention ----------
@@ -684,13 +818,21 @@ export default defineAgent<ProcData>({
       behaviour: () => behaviour,
       facilitator: () => prep.facilitator,
       // The brain sees the same organisational knowledge as the voice (earlier decisions, owners, deadlines, explanations).
-      prep: () => [renderPrep(prep), memoryOn() ? org.render() : ''].filter(Boolean).join('\n\n'),
+      prep: () => {
+        preparedFor = roomGeneration;
+        return [renderPrep(prep), memoryOn() ? org.render() : ''].filter(Boolean).join('\n\n');
+      },
       learning: () => learning,
       insights: () => analyzer.insights,
       transcript: () => transcript.all,
       present: presentNames,
       agentIdle,
       speak: (message, d) => {
+        // Composed before someone joined (from what the room could hear then): not said.
+        if (preparedFor !== roomGeneration) {
+          logger.info({ intent: d.intent }, 'remark dropped: the people in the room changed while it was prepared');
+          return;
+        }
         logger.info({ intent: d.intent, key: d.topicKey, reason: d.reason }, 'speaking up');
         voiceOut.updateOptions({ language: voiceLanguage(lastLanguage) });
         voiceMeter.replyRequested('proactive');
@@ -766,6 +908,11 @@ export default defineAgent<ProcData>({
     ctx.addShutdownCallback(async () => replyStarted());
 
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+      // What the reply being prepared could draw on (it may be added to the context only after someone joined).
+      if (ev.newState === 'thinking' || (ev.newState === 'speaking' && ev.oldState !== 'thinking')) {
+        replySources = contextSessions();
+        replyGeneration = roomGeneration;
+      }
       if (ev.newState === 'speaking') {
         voiceMeter.agentSpeaking();
         voiceMeter.note('answered');
@@ -792,6 +939,7 @@ export default defineAgent<ProcData>({
           text: item.textContent,
           language: '',
           at: Date.now(),
+          ...borrowed(item.textContent),
         });
       }
     });
@@ -1100,7 +1248,7 @@ export default defineAgent<ProcData>({
       await appendToContext('assistant', `(in chat) ${out}`);
       transcript.add({
         speakerId: ctx.room.localParticipant?.identity ?? 'agent', speakerName: getAssistantName(), userId: null, isAgent: true,
-        channel: 'chat', text: out, language: '', at: Date.now(),
+        channel: 'chat', text: out, language: '', at: Date.now(), ...borrowed(`(in chat) ${out}`),
       });
     };
 
@@ -1124,6 +1272,7 @@ export default defineAgent<ProcData>({
           text: out,
           language: '',
           at: Date.now(),
+          ...borrowed(`(in chat) ${out}`),
         });
       } catch (err) {
         logger.error({ err }, 'chat reply failed');
@@ -1194,7 +1343,9 @@ export default defineAgent<ProcData>({
           },
           onUtterance: (text, lang, voice, speechMs, spokenAt, audio) => {
             sendCaption(p, text, true);
-            void onUtterance(p, text, lang, voice, speechMs, spokenAt, audio);
+            const job = onUtterance(p, text, lang, voice, speechMs, spokenAt, audio).catch(() => {});
+            inFlight.add(job);
+            void job.finally(() => inFlight.delete(job));
           },
         }, undefined, isSharedDevice(p)),
       );
@@ -1232,6 +1383,7 @@ export default defineAgent<ProcData>({
               const followUpChanged = p.followUpOf !== prep.followUpOf;
               prep = { ...p, replyMode: prep.replyMode };
               if (followUpChanged) await loadMemory();
+              refreshScope(0); // the host may have changed what the room may hear
               await reloadBehaviour();
               seedNotes();
               void sendInsights(analyzer.insights);
@@ -1296,7 +1448,7 @@ export default defineAgent<ProcData>({
         if (emptyTimer) clearTimeout(emptyTimer);
         emptyTimer = null;
         remember(p);
-        if (isHuman(p)) refreshOrg();
+        if (isHuman(p)) narrowRoom();
         // Late joiners get the notes so far right away.
         if (isHuman(p) && (analyzer.insights.analyzedThrough > 0 || analyzer.insights.carryover)) {
           void sendInsights(analyzer.insights, [p.identity]);
@@ -1310,6 +1462,7 @@ export default defineAgent<ProcData>({
         turnGate.forget(p.identity);
         languageBy.delete(p.identity);
         refreshOrg();
+        refreshScope(3000);
         if (!humansPresent() && !emptyTimer) {
           emptyTimer = setTimeout(() => {
             if (!humansPresent()) ctx.shutdown('everyone left');
@@ -1322,7 +1475,11 @@ export default defineAgent<ProcData>({
       clearInterval(tickTimer);
       if (emptyTimer) clearTimeout(emptyTimer);
       moderator.stop();
-      for (const l of listeners.values()) l.close();
+      // Transcript complete, in this order: every listener lets speech-to-text finish what it already heard, those
+      // last lines reach the transcript, the transcript is flushed, and only then the session is marked complete
+      // (the server's worker waits for that marker, or a grace period if this process dies first).
+      await Promise.all([...listeners.values()].map((l) => l.finish(3000).catch(() => l.close())));
+      await Promise.race([Promise.all([...inFlight]), new Promise((r) => setTimeout(r, 3000))]);
       for (const id of [...screenWatchers.keys()]) stopWatching(id);
       for (const id of [...cameraWatchers.keys()]) stopCamera(id);
       listeners.clear();
@@ -1333,7 +1490,12 @@ export default defineAgent<ProcData>({
       } catch (err) {
         logger.warn({ err }, 'final analysis failed');
       }
-      await transcriptSink?.drain();
+      const waiting = (await transcriptSink?.drain()) ?? 0;
+      try {
+        await store?.complete({ lines: transcript.all.length, waiting, lost: transcriptSink?.stats.failed ?? 0 });
+      } catch (err) {
+        logger.warn({ err }, 'could not mark the transcript complete (the server processes the session after a grace period)');
+      }
       if (transcriptSink) {
         for (let i = 0; i < transcriptSink.stats.retried; i++) voiceMeter.note('transcript_save_retried');
         for (let i = 0; i < transcriptSink.stats.failed; i++) voiceMeter.note('transcript_save_failed');
@@ -1407,6 +1569,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       wsURL: cfg.LIVEKIT_URL,
       apiKey: cfg.LIVEKIT_API_KEY,
       apiSecret: cfg.LIVEKIT_API_SECRET,
+      drainTimeout: cfg.AGENT_DRAIN_MINUTES * 60_000,
     }),
   );
 }

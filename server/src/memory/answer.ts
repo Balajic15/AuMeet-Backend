@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { AiClient } from '../ai/gemini.js';
 import { fence, UNTRUSTED_RULES } from '../ai/untrusted.js';
 import { MeetingInsightModel, TranscriptLineModel } from '../models/Insights.js';
 import type { ExternalRecord } from '../services/dataSources.js';
 import type { AccessScope } from './access.js';
-import { citedAnswer, relatedThreads, type CitedSource, type MeetingEvidence } from './knowledge.js';
+import { CITED_SYSTEM, citedAnswer, relatedThreads, type CitedSource, type MeetingEvidence } from './knowledge.js';
 import { buildLedger, ledgerEntries } from './ledger.js';
 import { searchMemory } from './search.js';
 import { dataVersion, memoryCache, scopeKey } from './cache.js';
@@ -152,12 +153,28 @@ async function cachedEvidence(ai: AiClient, targets: CatalogEntry[], question: s
   return out;
 }
 
-/** The full pipeline. `currentCode` = the live meeting's link (its series is "our"). */
+/**
+ * The answering logic a cached answer was built with: the prompts and the model routing. A new prompt or model never
+ * reuses answers the old logic produced.
+ */
+let logicVersion: string | null = null;
+export function answerLogicVersion(): string {
+  logicVersion ??= createHash('sha256')
+    .update([CITED_SYSTEM, RESOLVE_SYSTEM, ...['GEMINI_MODEL', 'GEMINI_FALLBACK_MODELS', 'AI_PROVIDERS', 'AI_ROUTE_MEMORY', 'OPENAI_MODELS'].map((k) => process.env[k] ?? '')].join('\u0000'))
+    .digest('hex')
+    .slice(0, 16);
+  return logicVersion;
+}
+
+/**
+ * The full pipeline. `currentCode` = the live meeting's link (its series is "our"). `asker` = who asked (for "my
+ * tasks", "what did I promise"); it only changes the wording of the answer, never what may be used.
+ */
 export async function answerFromMeetings(
   ai: AiClient,
   scope: AccessScope,
   question: string,
-  opts: { now?: Date; currentCode?: string; ledger?: boolean; external?: ExternalRecord[] } = {},
+  opts: { now?: Date; currentCode?: string; ledger?: boolean; external?: ExternalRecord[]; asker?: string } = {},
 ): Promise<MeetingAnswer> {
   const now = opts.now ?? new Date();
   // One cheap version read; every cached piece below is only used if it was built from exactly this data.
@@ -168,7 +185,10 @@ export async function answerFromMeetings(
   // Answers that include connected databases are not cached (that data changes outside AuMeet).
   if (external.length) return compute();
   let built = false;
-  const key = `${skey}|${day(now)}|${opts.currentCode ?? ''}|${opts.ledger === false ? 'nl' : 'l'}|${question.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+  // Cache key: exactly these sessions + the day ("last week" moves) + the live meeting + who asked + the answering
+  // logic + the question. The data version is checked separately (memoryCache.get), so edits are never served stale.
+  const asker = (opts.asker ?? '').trim().toLowerCase();
+  const key = `${skey}|${day(now)}|${opts.currentCode ?? ''}|${opts.ledger === false ? 'nl' : 'l'}|${asker}|${answerLogicVersion()}|${question.trim().toLowerCase().replace(/\s+/g, ' ')}`;
   const out = await memoryCache.get('answer', key, version, async () => {
     built = true;
     return compute();
@@ -181,7 +201,7 @@ async function answerUncached(
   scope: AccessScope,
   question: string,
   now: Date,
-  opts: { currentCode?: string; ledger?: boolean; external?: ExternalRecord[] },
+  opts: { currentCode?: string; ledger?: boolean; external?: ExternalRecord[]; asker?: string },
   version: string,
   skey: string,
 ): Promise<MeetingAnswer> {
@@ -204,6 +224,7 @@ async function answerUncached(
     catalog: renderCatalog(catalog.slice(-60), opts.currentCode),
     today: now,
     labelOf: (sid) => label.get(sid) ?? '',
+    asker: opts.asker,
   });
   return { ...out, meetings: targets.map((t) => ({ sessionId: t.sessionId, meetingCode: t.meetingCode, title: t.title, date: day(t.startedAt), n: t.n })) };
 }

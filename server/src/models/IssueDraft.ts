@@ -47,6 +47,10 @@ const IssueDraftSchema = new Schema(
     jira: { key: String, id: String, url: String },
     error: String,
     approvedBy: String,
+    /** The approval that created / applied it: account, how (app / chat / voice), and the preview it covered. */
+    approval: { userId: String, via: String, previewHash: String, at: Date },
+    /** The preview last read out in the meeting (draftHash of the draft at that moment). */
+    preview: { hash: String, at: Date },
     // ---------- editing an existing Jira issue ----------
     /** create = a new issue; edit = change an existing one (only the requested fields). */
     mode: { type: String, enum: ['create', 'edit'], default: 'create' },

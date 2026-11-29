@@ -45,7 +45,7 @@ export function buildContinuity(rows: Row[], today: Date): Continuity {
       const key = d.statement.trim().toLowerCase();
       if (d.status !== 'agreed' || !key || seen.has(key)) continue;
       seen.add(key);
-      pastDecisions.push({ ref: `P${pastDecisions.length + 1}`, statement: d.statement.trim(), date: day(r.startedAt), title: r.title ?? 'Earlier meeting' });
+      pastDecisions.push({ ref: `P${pastDecisions.length + 1}`, sessionIds: [r.sessionId], statement: d.statement.trim(), date: day(r.startedAt), title: r.title ?? 'Earlier meeting' });
       if (pastDecisions.length >= MAX_PAST_DECISIONS) break;
     }
     if (pastDecisions.length >= MAX_PAST_DECISIONS) break;
@@ -60,7 +60,7 @@ export function buildContinuity(rows: Row[], today: Date): Continuity {
     earlierItems.push({ ref: `E${earlierItems.length + 1}`, ...item, text: item.text.trim() });
   };
   for (const r of sorted) {
-    const meta = { date: day(r.startedAt), title: r.title ?? 'Earlier meeting' };
+    const meta = { date: day(r.startedAt), title: r.title ?? 'Earlier meeting', sessionIds: [r.sessionId] };
     for (const x of r.insights?.risks ?? []) {
       if (x.status === 'open') addEarlier({ kind: 'risk', text: x.description, owner: x.involves?.join(', ') || null, dueDate: null, ...meta });
     }
@@ -82,17 +82,18 @@ export function buildContinuity(rows: Row[], today: Date): Continuity {
       .slice(0, MAX_ITEMS)
       .map((a) => ({ task: a.task, owner: a.owner ?? null, dueDate: a.dueDate ?? null, overdue: !!a.dueDate && a.dueDate < todayStr }));
     if (decisions.length || tasks.length) {
-      carryover = { fromTitle: last.title ?? 'Previous meeting', fromDate: day(last.startedAt), decisions, tasks };
+      carryover = { sessionIds: [last.sessionId], fromTitle: last.title ?? 'Previous meeting', fromDate: day(last.startedAt), decisions, tasks };
     }
   }
   return { carryover, pastDecisions, earlierItems };
 }
 
-export async function loadContinuity(db: Db, meetingCodes: string[], currentSessionId: string, today = new Date()): Promise<Continuity> {
-  if (meetingCodes.length === 0) return { carryover: null, pastDecisions: [], earlierItems: [] };
+/** `allowed` = the earlier sessions the people present may hear (from the server); omitted only in tests. */
+export async function loadContinuity(db: Db, meetingCodes: string[], currentSessionId: string, today = new Date(), allowed?: readonly string[]): Promise<Continuity> {
+  if (meetingCodes.length === 0 || (allowed && !allowed.length)) return { carryover: null, pastDecisions: [], earlierItems: [] };
   const rows = (await db
     .collection('meeting_insights')
-    .find({ meetingCode: { $in: meetingCodes }, sessionId: { $ne: currentSessionId } })
+    .find({ meetingCode: { $in: meetingCodes }, sessionId: allowed ? { $ne: currentSessionId, $in: [...allowed] } : { $ne: currentSessionId } })
     .sort({ startedAt: -1 })
     .limit(MAX_SESSIONS)
     .project({ meetingCode: 1, sessionId: 1, title: 1, startedAt: 1, 'insights.decisions': 1, 'insights.actionItems': 1, 'insights.risks': 1 })

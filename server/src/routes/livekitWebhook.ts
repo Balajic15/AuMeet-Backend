@@ -3,6 +3,7 @@ import { col as storeCol } from '../db/stores.js';
 import { audit } from '../services/audit.js';
 import { WebhookReceiver } from 'livekit-server-sdk';
 import { MeetingModel } from '../models/Meeting.js';
+import { MeetingInsightModel } from '../models/Insights.js';
 import { applyEgressInfo } from '../services/recording.js';
 import { env } from '../config/env.js';
 import { unauthorized } from '../utils/httpError.js';
@@ -57,6 +58,12 @@ router.post('/', express.raw({ type: '*/*' }), async (req, res) => {
     } else if (event.event === 'room_finished') {
       // Room emptied out; the link stays joinable unless the host explicitly ended it.
       await MeetingModel.updateOne({ code: roomName, status: 'live' }, { $set: { status: 'idle' } });
+      // Sessions of this room still open: processed after the grace period even if the agent never finishes them.
+      // (The worker's sweep finds such sessions without this webhook too – process.ts closeAbandonedSessions.)
+      await MeetingInsightModel.updateMany(
+        { meetingCode: roomName, endedAt: { $exists: false }, roomClosedAt: { $exists: false }, memoryIndexedAt: { $exists: false } },
+        { $set: { roomClosedAt: new Date(), closedBy: 'room finished' } },
+      );
     }
   }
 

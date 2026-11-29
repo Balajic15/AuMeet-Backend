@@ -45,4 +45,34 @@ export class InsightsStore {
       { upsert: true },
     );
   }
+
+  /**
+   * "Transcript complete": the meeting ended, every listener finished and the transcript was flushed. The server's
+   * worker processes a session only after this (or after a grace period, in case the agent died first).
+   * `waiting` = lines still not in the database (kept on disk for recovery): then the session is marked ended but
+   * not complete, and the grace period / recovery decide.
+   */
+  async complete(stats: { lines: number; waiting: number; lost: number }): Promise<void> {
+    await this.ready;
+    const now = new Date();
+    // A session nobody spoke in and that has no notes does not get a record just for this marker.
+    if (!stats.lines && !(await this.col.countDocuments({ sessionId: this.sessionId }, { limit: 1 }))) return;
+    await this.col.updateOne(
+      { sessionId: this.sessionId },
+      {
+        $set: {
+          meetingCode: this.meetingCode,
+          title: this.title,
+          updatedAt: now,
+          transcriptLines: stats.lines,
+          transcriptWaiting: stats.waiting,
+          transcriptLost: stats.lost,
+          ...(stats.waiting ? {} : { transcriptCompleteAt: now }),
+        },
+        $min: { endedAt: now },
+        $setOnInsert: { startedAt: now },
+      },
+      { upsert: true },
+    );
+  }
 }

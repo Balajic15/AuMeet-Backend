@@ -31,7 +31,7 @@ export interface AnalyticsOverview {
   aiEnabled: boolean;
   /** The AI's voice across these meetings. */
   voice?: {
-    meetings: number; replies: number; p50Ms: number | null; p90Ms: number | null; decideP50Ms: number | null; speakP50Ms: number | null;
+    meetings: number; replies: number; p50Ms: number | null; p90Ms: number | null; p95Ms?: number | null; decideP50Ms: number | null; speakP50Ms: number | null;
     llmP50Ms?: number | null; ttsP50Ms?: number | null; slow?: number; interrupted: number; talkedOver: number; abandoned: number;
   };
 }

@@ -78,6 +78,9 @@ export class ParticipantListener {
   private sttStream: stt.SpeechStream;
   private readonly vadStream: ReturnType<VAD['stream']>;
   private closed = false;
+  /** Meeting end: no new audio, the service is finishing what it already heard (finish()). */
+  private finishing = false;
+  private readerEnded: (() => void) | null = null;
 
   private buffer: string[] = [];
   private bufferLang = '';
@@ -131,6 +134,27 @@ export class ParticipantListener {
     void this.readVad();
   }
 
+  /**
+   * Meeting end: stop taking audio and let the speech-to-text service finish the words it already heard (up to
+   * `timeoutMs`), then close. Unlike close(), the last sentence before the meeting ended is not cut off.
+   */
+  async finish(timeoutMs = 3000): Promise<void> {
+    if (this.closed || this.finishing) return;
+    this.finishing = true;
+    const stream = this.sttStream;
+    const ended = new Promise<void>((resolve) => (this.readerEnded = resolve));
+    void this.audio.cancel().catch(() => {});
+    try {
+      stream.endInput();
+    } catch {
+      /* already ended */
+    }
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([ended, new Promise<void>((r) => (timer = setTimeout(r, timeoutMs)))]);
+    clearTimeout(timer);
+    this.close();
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -182,7 +206,7 @@ export class ParticipantListener {
     const reader = this.audio.getReader();
     let ended = false;
     try {
-      while (!this.closed) {
+      while (!this.closed && !this.finishing) {
         const { value, done } = await reader.read();
         if (done) {
           ended = true;
@@ -211,7 +235,7 @@ export class ParticipantListener {
       reader.releaseLock();
     }
     // The track is still subscribed but its stream ended: reopen it (bounded), never stop listening silently.
-    if (ended && !this.closed) {
+    if (ended && !this.closed && !this.finishing) {
       this.issue({ kind: 'audio_ended', attempt: this.audioAttempts });
       if (this.audioAttempts >= MAX_ATTEMPTS) return;
       await new Promise((r) => setTimeout(r, BACKOFF[Math.min(this.audioAttempts, BACKOFF.length - 1)]));
@@ -288,6 +312,10 @@ export class ParticipantListener {
     } catch (err) {
       failure = err;
     }
+    if (this.finishing) {
+      this.readerEnded?.();
+      return;
+    }
     await this.restart(stream, failure, 'failed');
   }
 
@@ -297,7 +325,7 @@ export class ParticipantListener {
    * once (the first time) because someone is talking right now.
    */
   private async restart(stream: stt.SpeechStream, failure: unknown, why: 'failed' | 'stalled'): Promise<void> {
-    if (this.closed || stream !== this.sttStream || this.restarting) return;
+    if (this.closed || this.finishing || stream !== this.sttStream || this.restarting) return;
     this.restarting = true;
     try {
       if (why === 'failed') {

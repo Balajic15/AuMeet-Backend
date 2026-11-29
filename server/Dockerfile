@@ -18,6 +18,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+# Mount point of the agent's transcript spool (shared volume; same uid as the agent's node user, owner-only files).
+RUN mkdir -p /spool && chown node:node /spool && chmod 700 /spool
 
 USER node
 EXPOSE 4000

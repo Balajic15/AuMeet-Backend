@@ -22,12 +22,16 @@ interface SessionRow {
 
 const day = (d?: Date) => (d ? new Date(d).toISOString().slice(0, 10) : 'an earlier date');
 
-/** Text block for the assistant's instructions; '' when this is the first session. */
-export async function earlierSessionsBrief(db: Db, meetingCode: string | string[], currentSessionId: string, max = 3): Promise<string> {
+/**
+ * Text block for the assistant's instructions; '' when this is the first session. `allowed` = the earlier sessions the
+ * people present may hear (from the server, OrgMemory.sessions); omitted only in tests.
+ */
+export async function earlierSessionsBrief(db: Db, meetingCode: string | string[], currentSessionId: string, max = 3, allowed?: readonly string[], used?: Set<string>): Promise<string> {
   const codes = Array.isArray(meetingCode) ? meetingCode : [meetingCode];
+  if (allowed && !allowed.length) return '';
   const rows = (await db
     .collection('meeting_insights')
-    .find({ meetingCode: { $in: codes }, sessionId: { $ne: currentSessionId } })
+    .find({ meetingCode: { $in: codes }, sessionId: allowed ? { $ne: currentSessionId, $in: [...allowed] } : { $ne: currentSessionId } })
     .sort({ startedAt: -1 })
     .limit(max)
     .project({ sessionId: 1, title: 1, startedAt: 1, recap: 1, insights: 1 })
@@ -47,7 +51,10 @@ export async function earlierSessionsBrief(db: Db, meetingCode: string | string[
     if (tasks.length) {
       lines.push(`  Open tasks: ${tasks.map((a) => `${a.task} (${a.owner ?? 'no owner'}${a.deadline ? `, ${a.deadline}` : ''})`).join('; ')}`);
     }
-    if (lines.length > 1) parts.push(lines.join('\n'));
+    if (lines.length > 1) {
+      parts.push(lines.join('\n'));
+      used?.add(s.sessionId);
+    }
   }
   if (parts.length === 0) return '';
 

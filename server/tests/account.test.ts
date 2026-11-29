@@ -175,6 +175,34 @@ describe('account deletion', () => {
 
     expect((await request(app).get('/api/auth/me').set('Cookie', cookiePair(asha))).status).toBe(401);
   });
+
+  it('a database failing half-way does not leave data behind: the deletion is finished later by the worker', async () => {
+    const { KnowledgeModel } = await import('../src/models/Knowledge.js');
+    const { resumeAccountDeletions } = await import('../src/services/account.js');
+    const asha = await register('asha@test.dev');
+    const mine = (await request(app).post('/api/meetings').set('Cookie', cookiePair(asha)).set(CSRF).send({ title: 'Mine' })).body.meeting;
+    const db = mongoose.connection.db!;
+    await db.collection('meeting_insights').insertOne({ sessionId: 's-mine', meetingCode: mine.code, insights: {} });
+    await db.collection('knowledge').insertOne({ threadId: 'k1', source: { meetingCode: mine.code }, statement: 'secret plan' });
+
+    // The memory store is unreachable during the request.
+    const spy = vi.spyOn(KnowledgeModel, 'deleteMany').mockRejectedValueOnce(new Error('memory cluster unreachable'));
+    const del = await request(app).delete('/api/auth/me').set('Cookie', cookiePair(asha)).set(CSRF).send({ confirmEmail: 'asha@test.dev', password: 'password123' });
+    expect(del.status).toBeGreaterThanOrEqual(500);
+    spy.mockRestore();
+    // Nothing is half-gone in a way that loses track: the meeting codes are recorded and the account still exists.
+    const pending = await db.collection('account_deletions').findOne({});
+    expect(pending).toMatchObject({ codes: [mine.code], error: 'memory cluster unreachable' });
+    expect(await db.collection('users').countDocuments({ email: 'asha@test.dev' })).toBe(1);
+
+    // The worker's sweep finishes it.
+    expect(await resumeAccountDeletions(new Date(Date.now() + 10 * 60_000))).toEqual({ resumed: 1, failed: 0 });
+    expect(await db.collection('knowledge').countDocuments({})).toBe(0);
+    expect(await db.collection('meeting_insights').countDocuments({ meetingCode: mine.code })).toBe(0);
+    expect(await db.collection('meetings').countDocuments({ code: mine.code })).toBe(0);
+    expect(await db.collection('users').countDocuments({ email: 'asha@test.dev' })).toBe(0);
+    expect(await db.collection('account_deletions').countDocuments({})).toBe(0);
+  });
 });
 
 describe('test isolation', () => {

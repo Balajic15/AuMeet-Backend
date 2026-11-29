@@ -13,6 +13,8 @@ export interface MeetingSettings {
   locked: boolean;
   /** People wait in the lobby until the host admits them. */
   waitingRoom: boolean;
+  /** The AI may talk about earlier sessions of this meeting in front of everyone present (guests included). */
+  shareHistoryInRoom?: boolean;
   /** 'named' = AI answers when called by name; 'any' = also answers questions asked to the room. */
   aiReplyMode: 'named' | 'any';
   /** AI facilitates: opens the meeting, announces agenda transitions, wraps up. */

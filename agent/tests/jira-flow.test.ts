@@ -3,6 +3,7 @@ import { MongoClient, ObjectId, type Db } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { describeChanges, IssueDesk, type IssueFlowOutput } from '../src/jira/flow.js';
 import type { Utterance } from '../src/transcript.js';
+import { draftHash } from '../src/jira/draftHash.js';
 
 /*
  * The conversational Jira workflow (agent/src/jira/flow.ts) with a scripted model and a fake AuMeet server:
@@ -141,7 +142,30 @@ describe('editing an existing Jira issue from the conversation', () => {
     script.push(step({ action: 'apply_changes' }));
     r = await d.handle(line('yes, save it'), ravi);
     expect(r.say).toContain('Jira confirmed the update of SHOP-42');
-    expect(posts.filter((p) => p.path.endsWith('/apply')).at(-1)!.body).toEqual({ approver: ravi });
+    // The approval names who said it, how, and the fingerprint of the preview that was read out.
+    const row = await draftRow();
+    expect(posts.filter((p) => p.path.endsWith('/apply')).at(-1)!.body).toEqual({ approver: ravi, via: 'voice', previewHash: row['preview'].hash });
+    expect(row['preview'].hash).toBe(draftHash(row));
+  });
+
+  it('when the server says the draft changed after the preview, nothing is saved and the new version is read back', async () => {
+    const d = desk();
+    candidates = candidates.filter((c) => c.key === 'SHOP-42');
+    script.push(step({ action: 'find_existing', existing: { key: 'SHOP-42', searchText: '', createdWithinDays: 0 }, edit: { priority: 'high' } }));
+    await d.handle(line('Make SHOP-42 high priority'), ravi, 'make SHOP-42 high priority');
+    const shown = (await draftRow())['preview'].hash as string;
+    // Someone changes the draft in the panel after it was read out.
+    await db.collection('issue_drafts').updateOne({}, { $set: { status: 'ready', 'changes.summary': 'Checkout broken for everyone' } });
+    await d.reload(); // the panel's change reaches the agent (aumeet.issue notification)
+    applyAnswer = { status: 409, body: { message: 'changed', details: { reason: 'preview_changed' } } };
+    script.push(step({ action: 'apply_changes' }));
+    const r = await d.handle(line('yes, save it'), ravi);
+    expect(posts.filter((p) => p.path.endsWith('/apply')).at(-1)!.body['previewHash']).toBe(shown);
+    expect(r.say).toContain('changed after they were read back');
+    // The version read back now is the one an approval will cover.
+    const row = await draftRow();
+    expect(row['preview'].hash).toBe(draftHash(row));
+    expect(row['preview'].hash).not.toBe(shown);
   });
 
   it('replaces a screenshot only through a confirmed replace operation and keeps links separate', async () => {

@@ -17,6 +17,15 @@ const MeetingInsightSchema = new Schema(
     startedAt: Date,
     updatedAt: Date,
     endedAt: Date,
+    // "Transcript complete" (agent/src/intel/store.ts complete()): every line of the meeting is in `transcripts`.
+    transcriptCompleteAt: Date,
+    transcriptLines: Number,
+    transcriptWaiting: Number,
+    transcriptLost: Number,
+    transcriptRecoveredAt: Date,
+    // The room closed (LiveKit webhook) or the session was found abandoned (sweep): the agent may have died.
+    roomClosedAt: Date,
+    closedBy: String,
     // ----- written by the server's background worker -----
     recap: Schema.Types.Mixed,
     memoryIndexedAt: Date,
@@ -69,6 +78,8 @@ const TranscriptLineSchema = new Schema(
     text: String,
     language: String,
     at: Date,
+    /** An AI line that drew on other sessions: their ids (memory/provenance.ts). */
+    sources: [String],
   },
   { collection: 'transcripts', strict: false, timestamps: false, autoIndex: false },
 );

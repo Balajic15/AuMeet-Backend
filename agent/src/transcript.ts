@@ -8,6 +8,7 @@ export function setAssistantName(name: string): void {
 export const getAssistantName = () => assistantName;
 import type { Collection, Db } from 'mongodb';
 import { log } from '@livekit/agents';
+import { recoverSpool as recoverSpoolInto, SpoolWriter } from './spool.js';
 
 export interface Utterance {
   id: number;
@@ -24,6 +25,8 @@ export interface Utterance {
   at: number;
   /** Voiced time of a spoken line (VAD), for speaking-time analytics. */
   durationMs?: number;
+  /** An AI line that may draw on other sessions: their ids (who may read it later: server/src/memory/provenance.ts). */
+  sources?: string[];
 }
 
 /**
@@ -83,9 +86,14 @@ export function formatUtterances(items: readonly Utterance[], timeZone?: string)
 }
 
 /**
- * Optional MongoDB persistence (collection `transcripts`). Writes never delay the conversation, and a failed write
- * is not lost: it is kept and retried with backoff. Writes are idempotent (keyed by session + line number), so a
- * retry after an unclear failure never stores a line twice.
+ * Optional MongoDB persistence (collection `transcripts`). Writes never delay the conversation. A failed write is
+ * retried with backoff AND appended to the spool on disk (spool.ts: this process's own folder on a volume), so it
+ * survives the agent process dying while the database is unreachable; the worker (every sweep) or the next agent uploads
+ * it. Writes are idempotent (keyed by session + line number), so retries and recovery never store a line twice.
+ *
+ * What can still be lost: audio the speech-to-text service had not turned into words when the process died (at a
+ * normal meeting end the listener waits for it – ParticipantListener.finish), a line cut off mid-write by the crash,
+ * and lines that could neither be stored nor written to disk (disk full) – counted (stats.failed) with the session.
  */
 /** Logging must never stop a retry (no logger in tests, shutdown races). */
 const note = (level: 'warn' | 'error', data: Record<string, unknown>, msg: string): void => {
@@ -100,13 +108,15 @@ export class TranscriptSink {
   private readonly col: Collection;
   private pending: Array<{ doc: Record<string, unknown>; attempts: number }> = [];
   private timer: NodeJS.Timeout | null = null;
-  /** For diagnostics: writes retried and lines that could not be stored at all. */
-  readonly stats = { retried: 0, failed: 0 };
+  /** For diagnostics: writes retried, lines written to the spool, lines that could not be kept at all. */
+  readonly stats = { retried: 0, failed: 0, spooled: 0 };
   private static readonly MAX_PENDING = 5000;
   private static readonly BACKOFF_MS = [1000, 2000, 5000, 10_000, 30_000];
+  private readonly spool: SpoolWriter | null;
 
-  constructor(db: Db) {
+  constructor(db: Db, opts: { spoolDir?: string | null } = {}) {
     this.col = db.collection('transcripts');
+    this.spool = opts.spoolDir ? new SpoolWriter(opts.spoolDir) : null;
     void this.col.createIndex({ meetingCode: 1, at: 1 }).catch(() => {});
     void this.col.createIndex({ sessionId: 1, seq: 1 }).catch(() => {});
   }
@@ -125,6 +135,7 @@ export class TranscriptSink {
       language: u.language,
       at: new Date(u.at),
       ...(u.durationMs ? { durationMs: u.durationMs } : {}),
+      ...(u.sources?.length ? { sources: u.sources } : {}),
     };
     void this.store(doc).catch(() => this.queue(doc, 1));
   }
@@ -134,13 +145,28 @@ export class TranscriptSink {
   }
 
   private queue(doc: Record<string, unknown>, attempts: number): void {
+    let onDisk = false;
+    if (attempts === 1 && this.spool) {
+      try {
+        this.spool.append(doc);
+        this.stats.spooled++;
+        onDisk = true;
+      } catch (err) {
+        note('error', { err: String(err) }, 'transcript spool not writable');
+      }
+    }
     if (this.pending.length >= TranscriptSink.MAX_PENDING) {
-      this.stats.failed++;
-      note('error', { seq: doc['seq'] }, 'transcript line could not be stored (retry queue full)');
+      if (!onDisk) this.stats.failed++;
+      note('error', { seq: doc['seq'], onDisk }, 'transcript line could not be kept in memory (retry queue full)');
       return;
     }
     this.pending.push({ doc, attempts });
     this.schedule(attempts);
+  }
+
+  /** Lines still waiting for the database (in memory). */
+  get waiting(): number {
+    return this.pending.length;
   }
 
   private schedule(attempts: number): void {
@@ -164,21 +190,49 @@ export class TranscriptSink {
         next = Math.max(next, item.attempts + 1);
       }
     }
+    // Sessions now fully in the database: their spool files go.
+    const sessions = new Map(batch.map((b) => [b.doc['sessionId'], b.doc['meetingCode']]));
+    for (const [sessionId, meetingCode] of sessions) if (!this.pending.some((p) => p.doc['sessionId'] === sessionId)) this.spool?.done(meetingCode, sessionId);
     if (this.pending.length) {
       note('warn', { waiting: this.pending.length }, 'transcript lines waiting to be stored (database unreachable)');
       this.schedule(next);
     }
   }
 
-  /** Last attempt for anything still waiting (meeting end). */
-  async drain(): Promise<void> {
+  /**
+   * Last attempt for anything still waiting (meeting end). Returns how many lines are still not in the database –
+   * kept in the spool for recovery (or lost when there is no spool).
+   */
+  async drain(): Promise<number> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    if (!this.pending.length) return;
+    if (!this.pending.length) return 0;
     await this.retry();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.stats.failed += this.pending.length;
-    if (this.pending.length) note('error', { lost: this.pending.length }, 'transcript lines could not be stored before the meeting ended');
+    const left = this.pending.length;
+    if (!this.spool) this.stats.failed += left;
+    if (left) note('error', { left, spooled: !!this.spool }, this.spool ? 'transcript lines kept on disk until the database is reachable' : 'transcript lines could not be stored before the meeting ended');
+    return left;
   }
+}
+
+/**
+ * Uploads transcript lines that agent processes which are gone left in the spool (spool.ts). A session that was
+ * already turned into memory without these lines is processed again (every step is safe to re-run).
+ */
+export function recoverSpool(db: Db, root: string, opts: { staleMs?: number; now?: number } = {}) {
+  const col = db.collection('transcripts');
+  return recoverSpoolInto(
+    {
+      upsertLine: async (doc) => void (await col.updateOne({ sessionId: doc['sessionId'], seq: doc['seq'] }, { $setOnInsert: doc }, { upsert: true })),
+      requeue: async (sessionId) =>
+        void (await db.collection('meeting_insights').updateOne(
+          { sessionId },
+          { $set: { transcriptRecoveredAt: new Date(opts.now ?? Date.now()) }, $unset: { memoryIndexedAt: 1, knowledgeAt: 1, memoryAttempts: 1, knowledgeAttempts: 1 } },
+        )),
+    },
+    root,
+    opts,
+  );
 }

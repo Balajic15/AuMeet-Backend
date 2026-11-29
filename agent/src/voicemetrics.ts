@@ -26,6 +26,7 @@ export interface VoiceMetrics {
   /** Percentiles of response time (ms); null without replies. */
   p50Ms: number | null;
   p90Ms: number | null;
+  p95Ms: number | null;
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;
@@ -217,6 +218,7 @@ export class VoiceMeter {
       replies: this.samples.length,
       p50Ms: pct(total, 50),
       p90Ms: pct(total, 90),
+      p95Ms: pct(total, 95),
       maxMs: total.length ? Math.max(...total) : null,
       decideP50Ms: pct(this.samples.map((s) => s.decideMs), 50),
       speakP50Ms: pct(this.samples.map((s) => s.speakMs), 50),

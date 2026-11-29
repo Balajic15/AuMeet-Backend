@@ -8,7 +8,8 @@ import { applyEditDraft, createIssueFromDraft, findIssuesToEdit, IssueFlowError,
 import { audit } from '../services/audit.js';
 import { unauthorized } from '../utils/httpError.js';
 import { getAi } from '../ai/gemini.js';
-import { liveScope, memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
+import { memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
+import { roomScope } from '../memory/roomScope.js';
 import { answerFromMeetings } from '../memory/answer.js';
 import { searchMemory } from '../memory/search.js';
 import { MeetingModel } from '../models/Meeting.js';
@@ -20,25 +21,51 @@ import { emailHtml, escapeHtml, sendMail } from '../services/mailer.js';
 import { federatedSearch, sourcesFor } from '../services/dataSources.js';
 
 /*
- * Server-to-server API for the AI agent (it never holds Jira credentials). Every request is signed with the LiveKit
- * API secret both sides share: header `x-aumeet-signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`,
- * accepted for 5 minutes. Kept in sync with agent/src/jira/server.ts.
+ * Server-to-server API for the AI agent (it never holds Jira credentials).
+ *  - Not public: nginx answers 404 for /api/internal/ (web/nginx.conf.template); the agent reaches the server
+ *    container directly on the Docker network, and the server's port is not published.
+ *  - Every request is signed with a secret both sides share – INTERNAL_API_SECRET, or the LiveKit API secret when
+ *    that is not set: header `x-aumeet-signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`,
+ *    accepted for 5 minutes; a failed check is audited. Kept in sync with agent/src/jira/server.ts.
+ *  - What a signed request may do is still limited by the server (who may approve, what a room may hear).
  */
+const internalSecret = () => env.INTERNAL_API_SECRET || env.LIVEKIT_API_SECRET;
+/** Secrets a request may be signed with: the current one, the previous one (rotation), the LiveKit one (migration). */
+const acceptedSecrets = () =>
+  [
+    internalSecret(),
+    env.INTERNAL_API_SECRET_PREVIOUS || '',
+    env.INTERNAL_API_SECRET && env.INTERNAL_API_ACCEPT_LIVEKIT_SECRET === 'true' ? env.LIVEKIT_API_SECRET : '',
+  ].filter(Boolean);
 
 const router = Router();
 const MAX_SKEW_S = 300;
 
 export function signInternal(body: string, t = Math.floor(Date.now() / 1000)): string {
-  return `t=${t},v1=${createHmac('sha256', env.LIVEKIT_API_SECRET).update(`${t}.${body}`).digest('hex')}`;
+  return `t=${t},v1=${createHmac('sha256', internalSecret()).update(`${t}.${body}`).digest('hex')}`;
+}
+
+/**
+ * Only direct calls on the Docker network: anything that came through the web proxy (it sets X-Forwarded-For /
+ * X-Real-IP) is refused, whatever the path's spelling – Express matches routes case-insensitively, so a proxy rule
+ * alone (for "/api/internal") would not be enough.
+ */
+function directOnly(req: Request, res: Response, next: NextFunction): void {
+  if (req.get('x-forwarded-for') || req.get('x-real-ip') || req.get('forwarded') || !req.originalUrl.startsWith('/api/internal/')) {
+    void audit(req, 'internal.rejected', { actorId: null, meta: { path: req.originalUrl.slice(0, 120), reason: 'not a direct call' } });
+    res.status(404).json({ message: 'Not found' });
+    return;
+  }
+  next();
 }
 
 function verify(req: Request, _res: Response, next: NextFunction): void {
   const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
   const m = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(req.get('x-aumeet-signature') ?? '');
   const t = m ? Number(m[1]) : 0;
-  const expected = m ? createHmac('sha256', env.LIVEKIT_API_SECRET).update(`${t}.${raw}`).digest('hex') : '';
   const fresh = Math.abs(Date.now() / 1000 - t) <= MAX_SKEW_S;
-  if (!m || !fresh || !timingSafeEqual(Buffer.from(m[2]!), Buffer.from(expected))) {
+  const valid = !!m && acceptedSecrets().some((secret) => timingSafeEqual(Buffer.from(m[2]!), Buffer.from(createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex'))));
+  if (!m || !fresh || !valid) {
     void audit(req, 'internal.rejected', { actorId: null, meta: { path: req.path } });
     throw unauthorized('Bad internal signature');
   }
@@ -50,7 +77,7 @@ function verify(req: Request, _res: Response, next: NextFunction): void {
   next();
 }
 
-router.use(express.raw({ type: '*/*', limit: '64kb' }), verify);
+router.use(directOnly, express.raw({ type: '*/*', limit: '64kb' }), verify);
 
 const Approver = z.object({ identity: z.string().max(120).nullable().optional(), name: z.string().max(120).nullable().optional(), userId: z.string().max(40).nullable().optional() });
 
@@ -59,11 +86,15 @@ function sendError(res: Response, err: unknown) {
   throw err;
 }
 
+// An approval heard in the meeting: who said it (from their audio track / chat identity), how, and the fingerprint of
+// the preview that was read out. The server decides whether it counts (services/issues.ts authorizeApproval).
+const ApprovalBody = { approver: Approver, previewHash: z.string().max(64).nullable().optional(), via: z.enum(['voice', 'chat']).default('voice') };
+
 router.post('/issues/:id/create', async (req, res) => {
-  const body = z.object({ approver: Approver, allowDuplicate: z.boolean().optional() }).parse(req.body);
+  const body = z.object({ ...ApprovalBody, allowDuplicate: z.boolean().optional() }).parse(req.body);
   const d = await IssueDraftModel.findById(String(req.params.id)).select({ meetingCode: 1 }).lean().catch(() => null);
   try {
-    res.json(await createIssueFromDraft(String(req.params.id), body.approver, { allowDuplicate: body.allowDuplicate, meetingLink: d ? `${meetingLinkFor(d.meetingCode)}/insights` : undefined }));
+    res.json(await createIssueFromDraft(String(req.params.id), { approver: body.approver, previewHash: body.previewHash, via: body.via }, { allowDuplicate: body.allowDuplicate, meetingLink: d ? `${meetingLinkFor(d.meetingCode)}/insights` : undefined }));
   } catch (err) {
     sendError(res, err);
   }
@@ -107,9 +138,9 @@ router.post('/issues/:id/validate', async (req, res) => {
 });
 
 router.post('/issues/:id/apply', async (req, res) => {
-  const body = z.object({ approver: Approver }).parse(req.body);
+  const body = z.object(ApprovalBody).parse(req.body);
   try {
-    res.json(await applyEditDraft(String(req.params.id), body.approver));
+    res.json(await applyEditDraft(String(req.params.id), { approver: body.approver, previewHash: body.previewHash, via: body.via }));
   } catch (err) {
     sendError(res, err);
   }
@@ -167,6 +198,17 @@ const Room = z.object({
   userIds: z.array(z.string().max(40)).max(100),
   /** Anyone present without an account. */
   guests: z.boolean(),
+  /** A device several people share is present (their voices never count as accounts). */
+  sharedDevice: z.boolean().optional(),
+  /** Who asked (for "my tasks"); only shapes the wording, never what may be said. */
+  asker: z.string().max(120).optional(),
+});
+
+/** Which earlier sessions this room may hear (the agent loads its background only from these). */
+router.post('/memory/scope', async (req, res) => {
+  const body = Room.parse(req.body);
+  const scope = await roomScope(body.meetingCode, body.sessionId, body);
+  res.json({ sessionIds: scope.sessionIds, withheld: scope.withheld, policy: scope.policy, verified: scope.audience.verified });
 });
 
 /** Knowledge related to what the meeting is about (background for the live AI). */
@@ -176,11 +218,13 @@ router.post('/memory/context', async (req, res) => {
   const settings = await memorySettingsFor(meeting?.host ? String(meeting.host) : null);
   if (!settings.enabled) return res.json({ threads: [] });
   setUsageHost(meeting?.host ? String(meeting.host) : null);
-  const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
+  const scope = await roomScope(body.meetingCode, body.sessionId, body);
   const threads = await relatedThreads(getAi(), scope, body.query, body.limit ?? settings.liveItems);
   res.json({
     threads: threads.map((t) => ({
       threadId: t.threadId, kind: t.kind, project: t.project, title: t.title, state: t.current.state, statement: t.current.statement,
+      // The sessions behind it: whatever the AI says from this thread is tagged with them (memory/provenance.ts).
+      sessions: [...new Set(t.history.map((h) => h.source.sessionId))],
       owner: t.current.owner, dueDate: t.current.dueDate, date: t.current.source.date.slice(0, 10), meetingTitle: t.current.source.meetingTitle,
       flags: t.flags, earlier: t.history.slice(0, t.history.indexOf(t.current)).slice(-2).map((h) => ({ date: h.validFrom.slice(0, 10), state: h.state, statement: h.statement })),
       conflict: t.conflict ? { date: t.conflict.validFrom.slice(0, 10), meetingTitle: t.conflict.source.meetingTitle, statement: t.conflict.statement } : null,
@@ -194,14 +238,18 @@ router.post('/memory/ask', async (req, res) => {
   const host = await MeetingModel.findOne({ code: body.meetingCode }).select({ host: 1 }).lean();
   setUsageHost(host?.host ? String(host.host) : null);
   const ai = getAi();
-  const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
-  const sources = !body.guests && body.userIds.length ? await sourcesFor(body.userIds) : [];
+  const scope = await roomScope(body.meetingCode, body.sessionId, body);
+  // Connected databases: only sources every person present may use (and none while someone without access is here).
+  const sources = !scope.audience.unverifiedPeople && scope.audience.userIds.length ? await sourcesFor(scope.audience.userIds) : [];
   const external = sources.length ? await federatedSearch(ai, sources, body.question).catch(() => ({ records: [], unavailable: [], queried: 0 })) : { records: [], unavailable: [], queried: 0 };
   // Same pipeline as Ask: the room's meeting catalog ("our first meeting" = this series), the meeting(s) asked
   // about, knowledge, task ledger and search – limited to what everyone present may see.
-  const out = await answerFromMeetings(ai, scope, body.question, { currentCode: body.meetingCode, external: external.records });
+  const out = await answerFromMeetings(ai, scope, body.question, { currentCode: body.meetingCode, external: external.records, asker: body.asker });
   res.json({
     ...out,
+    withheld: scope.withheld,
+    // The sessions the answer drew on: the AI's spoken reply is tagged with them (memory/provenance.ts).
+    sessionIds: [...new Set(out.sources.map((s) => s.sessionId).filter(Boolean))],
     sources: out.sources.map((s) => ({ ref: s.ref, meetingTitle: s.meetingTitle, date: s.meetingDate?.slice(0, 10) ?? null, speaker: s.speaker, excerpt: s.excerpt, line: s.line })),
   });
 });

@@ -71,6 +71,21 @@ export class MeetingAnalyzer {
   }
 
   /**
+   * The room changed: drop every link to earlier meetings the people now present may not see (`allowed`), and the
+   * copilot's hints (rebuilt on the next analysis). Untagged links are dropped too. Returns whether anything changed.
+   */
+  forgetBorrowed(allowed: ReadonlySet<string>): boolean {
+    const ok = (x: { sessionIds?: string[] } | null | undefined) => !x || (!!x.sessionIds?.length && x.sessionIds.every((id) => allowed.has(id)));
+    let changed = false;
+    const decisions = this.state.decisions.map((d) => (ok(d.contradicts) ? d : ((changed = true), { ...d, contradicts: null })));
+    const risks = (this.state.risks ?? []).map((r) => (ok(r.earlier) ? r : ((changed = true), { ...r, earlier: null })));
+    const carryover = ok(this.state.carryover) ? this.state.carryover : ((changed = true), null);
+    const copilot = this.state.copilot ? ((changed = true), null) : this.state.copilot;
+    this.state = { ...this.state, decisions, risks, carryover, copilot };
+    return changed;
+  }
+
+  /**
    * Make the goal, agenda and follow-ups part of the notes before anything was analysed (and again after
    * the host edits them). Progress already tracked for an agenda item is kept.
    */

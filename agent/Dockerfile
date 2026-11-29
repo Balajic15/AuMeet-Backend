@@ -25,6 +25,8 @@ RUN npm ci --omit=dev && node scripts/patch-deepgram-speakers.mjs && npm cache c
 # Speaker-embedding model for shared devices (WeSpeaker ResNet34, CC-BY-4.0), checksum-verified.
 RUN node scripts/download-speaker-model.mjs
 COPY --from=build /app/dist ./dist
+# Spool for transcript lines the database did not take (a volume in docker-compose.yml).
+RUN mkdir -p /app/spool && chown node:node /app/spool && chmod 700 /app/spool
 
 USER node
 # The worker connects out to LiveKit; nothing needs to reach it from outside.

@@ -13,6 +13,12 @@ const EnvSchema = z.object({
   LIVEKIT_URL: z.string().min(1, 'LIVEKIT_URL is required'),
   LIVEKIT_API_KEY: z.string().min(1, 'LIVEKIT_API_KEY is required'),
   LIVEKIT_API_SECRET: z.string().min(1, 'LIVEKIT_API_SECRET is required'),
+  /** Signs the agent's calls to /api/internal (optional; falls back to LIVEKIT_API_SECRET). Same value in agent/.env. */
+  INTERNAL_API_SECRET: z.union([z.literal(''), z.string().min(32)]).optional(),
+  /** Rotation: the secret before INTERNAL_API_SECRET, still accepted while agents that use it drain. */
+  INTERNAL_API_SECRET_PREVIOUS: z.union([z.literal(''), z.string().min(32)]).optional(),
+  /** Migration only: also accept agents that sign with the LiveKit secret (agents from before INTERNAL_API_SECRET). */
+  INTERNAL_API_ACCEPT_LIVEKIT_SECRET: z.enum(['true', 'false']).default('false'),
   // Background jobs (meeting recaps + memory indexing). Required by `npm run worker`.
   REDIS_URL: z.string().optional(),
   // How often the worker looks for finished meetings to recap (fewer Redis commands = cheaper).
@@ -74,6 +80,10 @@ const EnvSchema = z.object({
   HEALTH_URL: z.string().url().optional(),
   // The agent worker counts as down after this long without a heartbeat.
   AGENT_HEARTBEAT_MINUTES: z.coerce.number().int().min(2).max(120).default(5),
+  /** Alert when the job queue's Redis uses more than this share of its maxmemory. */
+  /** The agent's transcript spool (shared volume): the worker uploads what dead agents left; deletion purges it. */
+  TRANSCRIPT_SPOOL_DIR: z.string().optional(),
+  REDIS_MEMORY_ALERT_RATIO: z.coerce.number().min(0.1).max(1).default(0.8),
   // Must match AGENT_NAME in the agent worker (explicit dispatch).
   AGENT_NAME: z.string().default('aumeet'),
   // Where the web app lives (OAuth sends the user back here after sign-in).
@@ -91,7 +101,10 @@ const EnvSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().optional(),
 });
 
-const parsed = EnvSchema.safeParse(process.env);
+const parsed = EnvSchema.superRefine((e, ctx) => {
+  // The agent's API must not share its key with LiveKit in production.
+  if (e.NODE_ENV === 'production' && !e.INTERNAL_API_SECRET) ctx.addIssue({ code: 'custom', path: ['INTERNAL_API_SECRET'], message: 'required in production (32+ random characters, same value in agent/.env)' });
+}).safeParse(process.env);
 
 if (!parsed.success) {
   console.error('Invalid environment configuration:');

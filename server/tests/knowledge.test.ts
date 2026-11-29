@@ -39,10 +39,13 @@ vi.mock('../src/services/livekit.js', async (orig) => ({
   setRoomSettings: vi.fn(async () => {}),
   ensureAgent: vi.fn(async () => {}),
   notifyRoom: vi.fn(async () => {}),
+  roomPresence: vi.fn(async () => []), // LiveKit answered (an unreachable LiveKit shares nothing – room-privacy.test.ts)
 }));
 
 const { createApp } = await import('../src/app.js');
-const { consolidateSession, visibleThreads, markThread, liveScope } = await import('../src/memory/knowledge.js');
+const { consolidateSession, visibleThreads, markThread } = await import('../src/memory/knowledge.js');
+const { roomScope } = await import('../src/memory/roomScope.js');
+const liveScope = async (code: string, sid: string, userIds: string[], guests: boolean) => roomScope(code, sid, { userIds, guests });
 const { accessScope } = await import('../src/memory/access.js');
 const { signInternal } = await import('../src/routes/internal.js');
 const { KnowledgeModel } = await import('../src/models/Knowledge.js');
@@ -208,13 +211,16 @@ describe('organisational memory', () => {
     expect((await request(app).post(`/api/memory/knowledge/${id}/mark`).set(x.auth).send({ mark: 'outdated' })).status).toBe(404);
   });
 
-  it('live rooms: own history always; other meetings only what everyone present may see, and never with guests', async () => {
+  it('live rooms: only what everyone present may see, nothing past with guests unless the host shares the history', async () => {
     const { h, u, a, b } = await world();
     const c = (await request(app).post('/api/meetings').set(h.auth).send({ title: 'Weekly' })).body.meeting.code as string;
     expect((await liveScope(c, 'now', [h.id], false)).sessionIds.sort()).toEqual(['sA', 'sB']);
     expect((await liveScope(c, 'now', [h.id, u.id], false)).sessionIds).toEqual(['sA']);
     expect((await liveScope(c, 'now', [h.id], true)).sessionIds).toEqual([]);
-    // The meeting's own earlier sessions are part of the room's memory (the host's choice).
+    // The meeting's own earlier sessions reach guests only when the host explicitly shares them.
+    expect((await liveScope(b, 'now', [u.id], true)).sessionIds).toEqual([]);
+    expect((await liveScope(b, 'now', [u.id], true)).withheld).toBe(1);
+    await request(app).patch(`/api/meetings/${b}`).set(h.auth).send({ settings: { shareHistoryInRoom: true } });
     expect((await liveScope(b, 'now', [u.id], true)).sessionIds).toEqual(['sB']);
     void a;
 

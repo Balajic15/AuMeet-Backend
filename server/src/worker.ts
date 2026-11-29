@@ -5,10 +5,11 @@
  * Each job writes a recap and indexes the session into searchable memory.
  */
 import { Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 import { env } from './config/env.js';
 import { connectDb, disconnectDb } from './db.js';
 import { getAi } from './ai/gemini.js';
-import { findSessionsToProcess, processSession } from './memory/process.js';
+import { closeAbandonedSessions, findSessionsToProcess, MAX_ATTEMPTS, processSession } from './memory/process.js';
 import { consolidateWithRetryCount, findSessionsForKnowledge } from './memory/knowledge.js';
 import { checkAllSources, syncAllSources } from './services/dataSources.js';
 import { sendFollowUps } from './memory/followup.js';
@@ -26,6 +27,9 @@ import { checkBudgets } from './services/aiBudget.js';
 import { raiseAlert, resolveAlert, runChecks, standardChecks } from './services/alerts.js';
 import { backupsConfigured, pruneBackups, runBackup, s3Storage } from './services/backup.js';
 import { storeHealth } from './db/stores.js';
+import { resumeAccountDeletions } from './services/account.js';
+import { recoverSpool } from './memory/spool.js';
+import { TranscriptLineModel } from './models/Insights.js';
 
 /** The meeting host a session's AI work is billed to. */
 async function hostOfSession(sessionId: string): Promise<string | null> {
@@ -113,8 +117,30 @@ async function main() {
         return { hosts: hosts.length };
       }
       if (job.name === 'sweep') {
+        // Meetings whose agent died and whose "room finished" webhook never came.
+        const abandoned = await closeAbandonedSessions();
+        if (abandoned.length) logger.warn({ sessions: abandoned }, 'sessions closed by the sweep (agent gone, no end signal)');
         const ids = await findSessionsToProcess();
         for (const id of ids) await enqueueSession(queue, id);
+        // Transcript lines agents that died could not store: uploaded now, not at the next meeting.
+        if (env.TRANSCRIPT_SPOOL_DIR) {
+          const r = await recoverSpool(
+            {
+              upsertLine: async (doc) => void (await TranscriptLineModel.collection.updateOne({ sessionId: doc['sessionId'], seq: doc['seq'] }, { $setOnInsert: doc }, { upsert: true })),
+              requeue: async (sessionId) =>
+                void (await MeetingInsightModel.updateOne({ sessionId }, { $set: { transcriptRecoveredAt: new Date() }, $unset: { memoryIndexedAt: 1, knowledgeAt: 1, memoryAttempts: 1, knowledgeAttempts: 1 } })),
+            },
+            env.TRANSCRIPT_SPOOL_DIR,
+          ).catch(() => ({ files: 0, lines: 0, skipped: 0 }));
+          if (r.files) logger.warn(r, 'uploaded transcript lines left by an agent that stopped');
+        }
+        // Account deletions a database failure interrupted are finished.
+        const deletions = await resumeAccountDeletions().catch(() => ({ resumed: 0, failed: 1 }));
+        if (deletions.resumed || deletions.failed) logger.warn(deletions, 'interrupted account deletions resumed');
+        // Sessions the worker gave up on are an alert, not a silent gap in memory.
+        const stuck = await MeetingInsightModel.countDocuments({ memoryIndexedAt: { $exists: false }, memoryAttempts: { $gte: MAX_ATTEMPTS }, updatedAt: { $gt: new Date(Date.now() - 7 * 86_400_000) } });
+        if (stuck) await raiseAlert('memory:stuck', `${stuck} meeting(s) could not be turned into memory`, `After ${MAX_ATTEMPTS} attempts. See memoryError on those sessions in meeting_insights.`).catch(() => {});
+        else await resolveAlert('memory:stuck').catch(() => {});
         // Organisational memory for sessions processed before it existed (or whose consolidation failed):
         // oldest first, one at a time, so each thread's history builds in order.
         let knowledge = 0;
@@ -126,7 +152,7 @@ async function main() {
             logger.warn({ err, sessionId: id }, 'knowledge consolidation failed');
           }
         }
-        return { queued: ids.length, knowledge };
+        return { queued: ids.length, knowledge, abandoned: abandoned.length };
       }
       if (job.name === 'process-session') {
         const { sessionId } = job.data as ProcessSessionJob;
@@ -177,6 +203,7 @@ async function main() {
   });
   worker.on('completed', (job) => void resolveAlert(`job:${job.name}`).catch(() => {}));
 
+  let redisInfo: Redis | null = null;
   // Watchdog (independent of the queue, so it still runs when Redis has trouble): API, stores, agent, Redis.
   const checks = [
     ...standardChecks({ storeHealth, agentName: env.AGENT_NAME, healthUrl: env.HEALTH_URL ?? null, heartbeatMinutes: env.AGENT_HEARTBEAT_MINUTES }),
@@ -192,6 +219,22 @@ async function main() {
         }
       },
     },
+    {
+      // BullMQ loses jobs if Redis evicts keys, and stops taking new ones when Redis is full.
+      key: 'redis-memory',
+      subject: 'The job queue (Redis) is running out of memory or may evict jobs',
+      run: async () => {
+        redisInfo ??= new Redis(env.REDIS_URL!, { maxRetriesPerRequest: 1, lazyConnect: true });
+        const info = await redisInfo.info('memory').catch(() => '');
+        const field = (k: string) => new RegExp(`^${k}:(.*)$`, 'm').exec(info)?.[1]?.trim() ?? '';
+        const used = Number(field('used_memory'));
+        const max = Number(field('maxmemory'));
+        const policy = field('maxmemory_policy');
+        if (policy && policy !== 'noeviction') return `maxmemory-policy is ${policy}: Redis may delete queued jobs. Set it to noeviction (docker-compose.yml does).`;
+        if (max > 0 && used / max > env.REDIS_MEMORY_ALERT_RATIO) return `Redis uses ${Math.round((used / max) * 100)}% of maxmemory (${Math.round(used / 1048576)} MB of ${Math.round(max / 1048576)} MB).`;
+        return null;
+      },
+    },
   ];
   const watchdog = setInterval(() => void runChecks(checks).catch((err) => logger.warn({ err }, 'watchdog failed')), 60_000);
   watchdog.unref();
@@ -199,6 +242,7 @@ async function main() {
 
   const shutdown = async () => {
     clearInterval(watchdog);
+    redisInfo?.disconnect();
     await worker.close();
     await queue.close();
     await disconnectDb();

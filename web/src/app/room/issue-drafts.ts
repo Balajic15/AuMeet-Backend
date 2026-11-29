@@ -236,7 +236,7 @@ export class IssueDrafts {
   protected async apply(d: IssueDraftView): Promise<void> {
     this.busy.set(true);
     try {
-      const r = await firstValueFrom(this.http.post<{ draft: IssueDraftView }>(`/api/meetings/${this.code()}/issues/${encodeURIComponent(d.id)}/apply`, {}));
+      const r = await firstValueFrom(this.http.post<{ draft: IssueDraftView }>(`/api/meetings/${this.code()}/issues/${encodeURIComponent(d.id)}/apply`, { previewHash: d.previewHash }));
       // Only Jira's confirmation counts as success.
       if (r.draft.status === 'applied' && r.draft.target) this.toast.show(`Saved the changes to ${r.draft.target.key} in Jira`);
     } catch (err) {
@@ -258,7 +258,7 @@ export class IssueDrafts {
     this.busy.set(true);
     try {
       const r = await firstValueFrom(
-        this.http.post<{ draft: IssueDraftView; duplicates?: Array<{ key: string }> }>(`/api/meetings/${this.code()}/issues/${encodeURIComponent(d.id)}/create`, { allowDuplicate }),
+        this.http.post<{ draft: IssueDraftView; duplicates?: Array<{ key: string }> }>(`/api/meetings/${this.code()}/issues/${encodeURIComponent(d.id)}/create`, { allowDuplicate, previewHash: d.previewHash }),
       );
       if (r.duplicates?.length) {
         this.dupeFor.set(d.id);

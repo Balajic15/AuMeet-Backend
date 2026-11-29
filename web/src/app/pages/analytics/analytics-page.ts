@@ -104,6 +104,7 @@ const TILES: Tile[] = [
                 <section class="tiles">
                   <div class="tile" title="End of the person's speech → the AI's voice starts (median across meetings)"><span class="l">Typical response time</span><span class="v">{{ secs(v.p50Ms) }}</span></div>
                   <div class="tile" title="The worst meeting's slowest 10% of replies"><span class="l">Slowest replies</span><span class="v">{{ secs(v.p90Ms) }}</span></div>
+                  <div class="tile" title="The worst meeting's slowest 5% of replies (p95)"><span class="l">p95</span><span class="v">{{ secs(v.p95Ms ?? null) }}</span></div>
                   <div class="tile" title="Noticing the person stopped and deciding to answer"><span class="l">Deciding</span><span class="v">{{ secs(v.decideP50Ms) }}</span></div>
                   <div class="tile" title="The model's time to its first words"><span class="l">Model</span><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span></div>
                   <div class="tile" title="The voice's time to its first audio"><span class="l">Voice</span><span class="v">{{ secs(v.ttsP50Ms ?? null) }}</span></div>

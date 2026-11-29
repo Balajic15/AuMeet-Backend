@@ -79,8 +79,9 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
 - **Ask your meetings** cites every fact ([K1] knowledge, [L1] task status, [X1] excerpt) with a link to the meeting
   and the transcript line; an answer without a valid citation is withheld.
 - **In a meeting**, Maaya gets related knowledge as background (to connect old decisions, spot contradictions and
-  dependency clashes) and can answer "who owns …" / "what did we decide …" – only from the meeting's own history
-  and meetings every signed-in person present may see; with a guest present, only the meeting's own history.
+  dependency clashes) and can answer "who owns …" / "what did we decide …". Everything it says is heard by the whole
+  room, so it only uses sessions **every person present** may see (`server/src/memory/roomScope.ts`) – see
+  *Room privacy* below.
 - Review periods and live limits are AI settings (Organisational memory).
 
 ## AI providers, screens and Jira
@@ -95,7 +96,8 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
   asks ("look at this"). Limits are AI settings. Everyone sees an indicator; the sharer can hide the screen any time.
 - **Jira from the conversation:** "Maaya, create a Jira bug for this" starts a draft filled from the talk and the
   screen; Maaya asks only for what is missing, offers a screenshot / screen recording / file, shows a preview, and
-  creates the issue after approval (requester or host) – once, with duplicate checks. The draft and preview are in
+  creates the issue after approval – once, with duplicate checks. Who may approve is decided by the server, not the
+  model (see *Jira approvals* below). The draft and preview are in
   the meeting panel. Needs Jira connected in Account → Follow-through → Integrations (project chosen). Screen
   recordings need the recording bucket (`RECORDING_S3_*`).
 
@@ -110,8 +112,12 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
   last error, route per task), memory-cache hit rate, database stores, and a live check of your Jira connection
   (account, project permissions, sprint support). Per meeting, the voice metrics record what happened to every line
   (`pipeline`: utterance, not_addressed, answered, moment_passed, reply_timeout, stt_restarted …).
-- **Memory cache:** answers about earlier meetings, the meeting catalog and meeting evidence are cached per exact
-  access set and data version (any change to the meetings or knowledge behind them invalidates) – `memory/cache.ts`.
+- **Memory cache** (`memory/cache.ts`, `memory/answer.ts`): answers about earlier meetings, the meeting catalog and
+  meeting evidence are cached. An answer's key is: the exact set of sessions it may use (a hash), the day ("last
+  week" moves), the live meeting, **who asked** ("my tasks"), the **answering logic version** (a hash of the prompts
+  and the model routing – a new prompt or model never reuses old answers) and the question. Every entry also carries
+  the data version of those sessions and their knowledge; any change makes it stale. Answers that include connected
+  databases are never cached.
 - **Evaluation** (`eval/`, results in `eval-results/`, `node eval/summary.mjs` → `SUMMARY.md`; LIVE = real APIs):
   server `npx tsx eval/providers-live.ts`, `eval/history-check.ts`, `eval/jira-live.ts` (needs `JIRA_TEST_SITE`,
   `JIRA_TEST_EMAIL`, `JIRA_TEST_TOKEN`, `JIRA_TEST_PROJECT`, optional `JIRA_TEST_ASSIGNEE`, `JIRA_TEST_VERSION`,
@@ -124,21 +130,148 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
   restores Deepgram's speaker ids, which the plugin (1.10.1) drops.
 - **Costs:** `AI_FREE_KEY_SLOTS="gemini:2,3;openai:1"` (or `freeKeySlots` in the `ai_pricing` document) marks key
   slots on a free tier – their calls count $0 in budgets; the list-price value is shown next to it.
-- **Shared memory cache:** with `REDIS_URL`, the memory cache has a second, shared level in Redis (hashed keys,
-  encrypted values, same version check); `MEMORY_CACHE_SHARED=off` disables it.
+- **Shared memory cache:** a second, shared level in its own Redis (`MEMORY_CACHE_REDIS_URL`; Compose runs
+  `redis-cache` with `allkeys-lru` and a memory cap) – hashed keys, encrypted values, same version check. Without
+  it, the queue's Redis is used with a TTL on every entry and large values left out. `MEMORY_CACHE_SHARED=off`
+  disables it.
 
 ## Architecture
 
 ```
-Browser (Angular) ──/api──▶ nginx ──▶ server (Express) ──▶ MongoDB Atlas
-      │                                   │  ▲
-      │ WebRTC (audio/video/chat)         │  └── worker (BullMQ) ◀── Redis
-      ▼                                   │        recaps + memory embeddings (Gemini)
- LiveKit Cloud ◀── dispatch in join token ┘
+Browser (Angular) ──/api──▶ Caddy ─▶ nginx ──▶ server (Express) ──▶ MongoDB Atlas (4 stores)
+      │                     (/api/internal → 404)    │  ▲
+      │ WebRTC (audio/video/chat)                    │  └── worker (BullMQ) ◀── redis (queue, noeviction)
+      ▼                                              │        recaps · memory · knowledge · sweeps
+ LiveKit Cloud ◀── dispatch in join token ───────────┘        redis-cache (memory cache, allkeys-lru)
       ▲
       └── agent (LiveKit Agents): Deepgram STT per speaker → Gemini → Cartesia TTS
-             live notes → MongoDB + room · proactive interventions · meeting memory
+             live notes → MongoDB + room · server's internal API (signed, Docker network only)
 ```
+
+### Room privacy (what the AI may say out loud)
+
+- The AI speaks to everyone in the room, so its limit is what **every person present** may see – not what the host
+  or the person asking may see. The server decides (`memory/roomScope.ts`); the agent only asks, for answers
+  (`/memory/ask`), background knowledge (`/memory/context`) and even its own summaries of earlier sessions and
+  carry-over (`/memory/scope`).
+- **Who is present** comes from LiveKit's own participant list, merged with the agent's view (someone the agent has
+  not noticed yet still narrows it). When someone joins, the agent drops everything from earlier meetings at once
+  and reloads only what the server allows for the new room.
+- **Guests, phone participants and shared devices** count as people without access: nothing from earlier sessions
+  is said while one is present. Telling voices apart on a shared laptop is only used to label who spoke, never to
+  grant access.
+- **Explicit sharing:** the host can let the AI talk about this meeting's own earlier sessions (and the meeting it
+  follows up on) in front of everyone, guests included – Prepare → *Let the AI talk about earlier sessions…*
+  (`settings.shareHistoryInRoom`, off by default). Other meetings are never widened this way. When something is held
+  back, the AI says some sessions are private rather than pretending they do not exist.
+- **If LiveKit cannot be asked** who is present, nothing private is shared (and approvals in the meeting are refused).
+- **Provenance:** everything from other sessions is tagged with their ids – the summaries and carry-over in the AI's
+  instructions, background knowledge, answers of the past-meetings tool, links in the live notes (a decision that
+  contradicts an earlier one, a repeated blocker), and every AI reply said while such content was in its context.
+  When someone joins, the agent at once stops what it is saying or about to say, removes those answers and replies
+  from its conversation context, drops the links and copilot hints from the notes everyone sees, discards answers
+  and remarks prepared for the room before, and only then reloads what the server allows for the new room.
+- **Read later:** AI replies are stored in the transcript with their source sessions. A reader sees such a line, and
+  a notes link to an earlier meeting, only if they may see every source session ("The AI referred to an earlier
+  meeting you do not have access to" otherwise); untagged links from older notes only the host. Recaps, follow-up
+  emails, search chunks and knowledge are built only from the session's own content (`memory/provenance.ts`).
+- Tests: `server/tests/room-privacy.test.ts`, `agent/tests/orgmemory.test.ts`, `agent/tests/continuity.test.ts`.
+
+### Jira approvals
+
+- Enforced in `server/src/services/issues.ts` (`authorizeApproval`), whatever the model concluded: the approver
+  must be the meeting's **host** or the **signed-in** person who asked (never a guest), their account must match the
+  LiveKit identity the approval came from, and they must be **in the room now** (LiveKit's list; if LiveKit cannot be
+  asked, approval in the meeting is refused – the panel still works). A spoken "yes" from a **shared device** is not
+  accepted (typing in chat or clicking in the panel is).
+- **Approval is tied to the exact preview:** a fingerprint of everything that would reach Jira (`draftHash`: type,
+  fields, links, attachments, the target issue and requested changes) is stored when the preview is read out and
+  sent with the panel's draft. The server only creates / applies when the approval carries the fingerprint of the
+  draft as it is now; anything changed after the preview → 409, the new version is read back and approved again.
+  The approval (account, how, fingerprint) is stored on the draft.
+- Tests: `server/tests/jira-workflow.test.ts` (*who may approve …*), `agent/tests/jira-flow.test.ts`.
+
+### From meeting to memory, without depending on one signal
+
+- At the end of a meeting the agent: lets each speech-to-text stream finish the words it already heard
+  (`ParticipantListener.finish`), waits for those lines to reach the transcript, flushes the transcript, and then
+  writes **"transcript complete"** (`transcriptCompleteAt`, with line counts). The worker processes a session only
+  after that marker – or, if the agent died first, `TRANSCRIPT_GRACE_MS` (10 min) after the session ended or its
+  room closed.
+- **Missed webhook / crashed agent:** the worker's sweep (every `MEMORY_SWEEP_SECONDS`) finds open sessions nobody
+  updated for 10 minutes and asks LiveKit whether the room still runs (or sees that a newer session replaced it); if
+  not, the session is closed and processed after the grace period. `room_finished` from the webhook does the same
+  sooner. Last resort: 2 h without any update.
+- **Exactly-once enough:** one job per session id (a finished or failed job is removed before re-queueing), and every
+  step is safe to re-run: recap and search chunks are replaced, the session's knowledge versions are replaced,
+  follow-up emails and follow-through plans are claimed once, the Jira link in the notes is written once.
+- **What can still be lost:** transcript lines the database did not take are retried and also written to the spool
+  (`agent/src/spool.ts`): a named volume (`agent-spool`, kept when a container is removed), one folder per agent
+  process with a heartbeat, owner-only files. Nobody touches a live process's folder; when its heartbeat is stale the
+  worker (every sweep, so nothing waits for the next meeting) or another agent claims it with an atomic rename,
+  uploads it (idempotently) and the session is processed again. Account deletion purges spooled lines of the
+  deleted meetings.
+  Lost are: audio the speech-to-text service had not turned into words when the agent process died, and lines that
+  could be neither stored nor written to disk; those counts are kept with the session (`transcriptLost`), and a
+  session processed without the marker is flagged `transcriptIncomplete`.
+- Tests: `server/tests/processing-recovery.test.ts`, `agent/tests/meeting-end.test.ts`.
+
+### Internal API (agent → server)
+
+- `/api/internal/*` is never served publicly. nginx returns 404 for any spelling of it (case-insensitive, extra
+  slashes, `%xx`-encoded, dot segments – checked against the real nginx image), and the server itself refuses any
+  request that came through the proxy (`X-Forwarded-For` / `X-Real-IP`) or whose path is not exactly
+  `/api/internal/…` (Express matches routes case-insensitively). Caddy only proxies to nginx; the server's port is not
+  published. The agent calls `http://server:4000` on the Docker network.
+- Each request is signed: `x-aumeet-signature: t=<unix>,v1=HMAC-SHA256(secret, "<t>.<body>")`, valid for 5 minutes,
+  failures audited. `INTERNAL_API_SECRET` is **required in production** (same value in both `.env` files; server and
+  agent refuse to start without it). `INTERNAL_API_SECRET_PREVIOUS` is accepted too while rotating;
+  `INTERNAL_API_ACCEPT_LIVEKIT_SECRET=true` accepts agents that still sign with the LiveKit secret (migration only).
+  A valid signature does not let the agent decide access: approvals and room scope are checked by the server.
+- **Compatibility while old agents drain:** new request fields are optional on the server; an agent states its
+  protocol version (`x-aumeet-agent-api`). What an older agent cannot provide fails safely – an approval without the
+  preview fingerprint is refused (409), never accepted. Protocol changes are deployed with `deploy/deploy.sh
+  --idle-only` (refuses while meetings run).
+
+### Four MongoDB stores
+
+- **Why:** by purpose and growth – `core` (accounts, meetings, settings, integrations, audit, Jira drafts; small,
+  critical), `conversation` (transcripts, live notes, recordings; written continuously during meetings), `memory`
+  (search chunks, knowledge, documents; large vectors, rebuildable from the conversation store), `files` (binary
+  attachments, AI usage logs; bulky). One cluster's size limit, load or outage does not take down the rest, and each
+  can be sized and backed up on its own. A single-cluster setup still works (stores without a URL live in core).
+- **No cross-store transactions,** so every multi-store write is ordered and repeatable instead: a derived record is
+  written before its marker (chunks, then `memoryIndexedAt`; a crash in between just means re-processing); Jira:
+  the draft is claimed before Jira is called, and the notes link is written idempotently.
+- **Deletion:** an account deletion first records what has to go (`account_deletions` in core, with the meeting
+  codes), then deletes content in every store, then the meetings, then the account. If one store fails, the request
+  fails, the record stays, and the worker's sweep repeats the deletion until it completes
+  (`services/account.ts`, test in `server/tests/account.test.ts`). Retention (`DATA_RETENTION_DAYS`) is repeatable
+  the same way.
+- **Recovery:** the nightly backup dumps every store with a manifest; a restore goes into separate databases per day
+  first. Stores are dumped one after another, so a restore can be minutes apart between stores; references between
+  them are by id and reads tolerate a missing counterpart (access is checked from the session itself).
+
+### Operations
+
+- **Backups and alerts:** see *Operations* above (nightly S3 backup of every store, restore script; alerts for API,
+  stores, Redis, agent heartbeat, failed jobs, sessions that could not be turned into memory (`memory:stuck`), and
+  the queue Redis evicting keys or above `REDIS_MEMORY_ALERT_RATIO` of its memory).
+- **Voice latency:** per meeting and across meetings, p50 / p90 / p95 from end of speech to the AI's voice, split
+  into deciding, model and voice (Insights → analytics, Analytics page); an email to the host when a reply is slower
+  than the AI setting.
+- **One host:** limits and CPU weights in `docker-compose.yml` keep the worker (lowest weight, capped) from slowing
+  the live agent (highest weight); `AGENT_CPUS`, `WORKER_CPUS`, `SERVER_CPUS` and `*_MEMORY` tune them. When load
+  grows, move the agent to its own host first (it only needs outbound access to LiveKit, the APIs and MongoDB, plus
+  `AUMEET_API_URL` reachable privately).
+- **Deploy and rollback:** `deploy/deploy.sh [--idle-only] [commit]` first checks `INTERNAL_API_SECRET` in both
+  `.env` files and that the host has memory for a second agent (`AGENT_MEMORY_MB`, default 2048 + headroom), builds
+  everything (a failed build changes nothing), replaces server / worker / web, then starts the new agent **next to**
+  the old one and only after it registered sends the old one SIGTERM – LiveKit gives it no new meetings and it lets
+  the running ones finish. `AGENT_DRAIN_MINUTES` (agent, default 180) and `AGENT_STOP_GRACE` (Docker, default 185m)
+  must both cover the longest meeting. `--idle-only` (for protocol changes, and the first deploy of this version)
+  refuses while any meeting has people in it (`node dist/scripts/live-rooms.js`) and replaces the agent directly.
+  The previous commit is kept in `deploy/.previous`; rollback is `deploy/deploy.sh $(cat deploy/.previous)`.
 
 | Folder | What | Docs |
 |---|---|---|
@@ -155,7 +288,7 @@ Browser (Angular) ──/api──▶ nginx ──▶ server (Express) ──▶
 | Deepgram | speech-to-text | `DEEPGRAM_API_KEY` (agent) |
 | Google AI Studio | Gemini reasoning + embeddings | `GOOGLE_API_KEY` (agent, server) |
 | Cartesia | the AI's voice | `CARTESIA_API_KEY` (agent) |
-| Redis | background jobs | `REDIS_URL` (server; provided by Docker Compose) |
+| Redis | background jobs (`redis`, noeviction) and the shared memory cache (`redis-cache`) | `REDIS_URL`, `MEMORY_CACHE_REDIS_URL` (server; provided by Docker Compose) |
 | Google / GitHub OAuth | optional social sign-in | `GOOGLE_CLIENT_*`, `GITHUB_CLIENT_*` (server) |
 
 ## Run with Docker
@@ -166,7 +299,7 @@ cp agent/.env.example  agent/.env    # fill in
 docker compose up --build
 ```
 
-Open http://localhost:8080. Compose starts `web`, `server`, `worker`, `agent` and `redis`, and wires
+Open http://localhost:8080. Compose starts `web`, `server`, `worker`, `agent`, `redis` and `redis-cache`, and wires
 `REDIS_URL`, `WEB_URL`, `PUBLIC_API_URL` and `CORS_ORIGINS` itself.
 
 - **OAuth redirect URIs** for Docker: `http://localhost:8080/api/auth/oauth/{google|github}/callback`.
@@ -181,7 +314,8 @@ DOMAIN=meet.example.com PUBLIC_URL=https://meet.example.com docker compose --pro
 ```
 
 Caddy gets and renews a Let's Encrypt certificate automatically and serves the app on
-`https://meet.example.com`. Then update the redirect URIs and webhook to that domain.
+`https://meet.example.com`. Then update the redirect URIs and webhook to that domain. Later updates:
+`deploy/deploy.sh` (see *Operations* under Architecture) – it keeps running meetings alive.
 
 ### Production checklist
 
