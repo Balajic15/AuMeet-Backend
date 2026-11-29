@@ -74,6 +74,12 @@
 @media (hover: none) { .hover-actions { opacity: 1; } }
 .row-menu-wrap { position: relative; }
 .row-menu { right: 0; min-width: 220px; z-index: 30; }
+/*
+ * Rows and cards animate in (.am-in keeps its end state), which gives each its own stacking context – the menu's
+ * z-index then only counts inside its row, and the next row / card paints over it. While a menu is open, its row and
+ * the section around it are lifted above their neighbours.
+ */
+.row:has(.row-menu), section:has(.row-menu) { position: relative; z-index: 40; }
 
 /* ---------- my tasks | team ---------- */
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 24px; align-items: start; }
