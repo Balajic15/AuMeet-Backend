@@ -48,8 +48,26 @@ export const Behaviour = z.object({
       maxSide: z.number().int().min(480).max(2048),
     })
     .optional(),
+  /** Understanding participants' cameras (only for people who allowed it): on request, or also on change when continuous. */
+  camera: z
+    .object({
+      enabled: z.boolean(),
+      continuous: z.boolean(),
+      minIntervalSeconds: z.number().int().min(5).max(600),
+      maxPerTenMinutes: z.number().int().min(1).max(60),
+      changeThreshold: z.number().min(0.01).max(0.9),
+      maxSide: z.number().int().min(320).max(1920),
+    })
+    .optional(),
   /** Voice speed: replies slower than slowReplyMs are counted and (alertSlow) reported to the host. */
-  voice: z.object({ slowReplyMs: z.number().int().min(300).max(60_000), alertSlow: z.boolean() }).optional(),
+  voice: z
+    .object({
+      slowReplyMs: z.number().int().min(300).max(60_000),
+      alertSlow: z.boolean(),
+      replyTimeoutMs: z.number().int().min(3000).max(120_000).optional(),
+      maxTurnWaitMs: z.number().int().min(1000).max(60_000).optional(),
+    })
+    .optional(),
   /** Organisational memory (server/src/memory/knowledge.ts): how much related knowledge the live AI gets, how often. */
   memory: z
     .object({
@@ -124,6 +142,7 @@ export function applyBudget(b: Behaviour | null, host: Record<string, unknown> |
       talkativeness: 0,
       ...(b.copilot ? { copilot: { ...b.copilot, enabled: false } } : {}),
       ...(b.screen ? { screen: { ...b.screen, enabled: false } } : {}),
+      ...(b.camera ? { camera: { ...b.camera, continuous: false } } : {}),
       ...(b.memory ? { memory: { ...b.memory, enabled: false } } : {}),
     },
     limited: true,

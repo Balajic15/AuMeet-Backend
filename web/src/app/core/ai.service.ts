@@ -16,6 +16,8 @@ export interface Behaviour {
   copilot: { enabled: boolean; minRelevance: number; maxSuggestions: number };
   /** Understanding shared screens (only with the sharer's consent). */
   screen: { enabled: boolean; minIntervalSeconds: number; maxPerTenMinutes: number; changeThreshold: number; maxSide: number };
+  /** Participants' cameras (only for people who allowed it). */
+  camera?: { enabled: boolean; continuous: boolean; minIntervalSeconds: number; maxPerTenMinutes: number; changeThreshold: number; maxSide: number };
   /** Organisational memory across meetings. */
   memory?: MemorySettings;
   /** Voice speed: when a spoken reply counts as slow, and whether to email the host. */
@@ -32,16 +34,17 @@ export interface Behaviour {
 }
 export interface MemorySettings {
   enabled: boolean;
-  reviewAfterDays: { decision: number; commitment: number; update: number; dependency: number; issue: number };
+  reviewAfterDays: { decision: number; commitment: number; update: number; dependency: number; issue: number; explanation?: number };
   candidateThreads: number;
   liveItems: number;
   liveRefreshMinutes: number;
 }
 export type WatchKey = 'decisions' | 'owners' | 'disputes' | 'goal' | 'time' | 'followUps' | 'contradictions' | 'risks';
 /** Any subset of the settings. */
-export type BehaviourOverride = Partial<Omit<Behaviour, 'watchFor' | 'limits' | 'engine' | 'copilot' | 'screen' | 'memory' | 'voice'>> & {
+export type BehaviourOverride = Partial<Omit<Behaviour, 'watchFor' | 'limits' | 'engine' | 'copilot' | 'screen' | 'camera' | 'memory' | 'voice'>> & {
   voice?: Partial<NonNullable<Behaviour['voice']>>;
   screen?: Partial<Behaviour['screen']>;
+  camera?: Partial<NonNullable<Behaviour['camera']>>;
   memory?: Partial<Omit<MemorySettings, 'reviewAfterDays'>> & { reviewAfterDays?: Partial<MemorySettings['reviewAfterDays']> };
   watchFor?: Partial<Behaviour['watchFor']>;
   copilot?: Partial<Behaviour['copilot']>;

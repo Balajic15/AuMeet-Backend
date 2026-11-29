@@ -174,14 +174,25 @@ export interface ScreenObservation {
 export interface IssueDraftView {
   id: string;
   type: 'bug' | 'story' | 'task';
-  status: 'drafting' | 'ready' | 'creating' | 'created' | 'cancelled' | 'failed';
-  fields: Record<string, string | string[] | undefined> & { summary?: string };
+  status: 'drafting' | 'ready' | 'creating' | 'created' | 'applying' | 'applied' | 'cancelled' | 'failed';
+  fields: Record<string, string | string[] | undefined> & { summary?: string; links?: Array<{ url: string; label?: string }> };
   missing: string[];
   evidence: { decision: string; attachments: Array<{ id: string; kind: string; name: string; status: string }> };
   requestedBy: string | null;
   jira: { key: string; url: string } | null;
   error: string | null;
   duplicateOf?: { key: string; url: string; summary: string } | null;
+  /** create = a new issue; edit = changing an existing one (only the requested fields). */
+  mode?: 'create' | 'edit';
+  /** Edit: issues the request may mean (several → the participants choose). */
+  candidates?: Array<{ key: string; summary: string; status: string; created: string; url?: string }>;
+  target?: { key: string; url: string; summary: string } | null;
+  original?: { summary?: string; priority?: string | null; assignee?: string | null; labels?: string[]; attachments?: Array<{ id: string; filename: string }> } | null;
+  changes?: { summary?: string; priority?: string; assignee?: string; labels?: string[]; description?: string; sections?: Record<string, string | string[]> };
+  linkOps?: Array<{ op: string; url: string; oldUrl?: string | null; label?: string | null; done?: boolean }>;
+  attachmentOps?: Array<{ op: string; jiraAttachmentId?: string | null; filename?: string | null; done?: boolean }>;
+  /** What Jira could not match (unknown person, several versions …) – settled before saving. */
+  problems?: Array<{ field: string; message: string; options: string[] }>;
 }
 
 export interface Insights {

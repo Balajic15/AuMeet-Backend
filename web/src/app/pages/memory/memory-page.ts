@@ -25,7 +25,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'all', label: 'Everything' },
 ];
 
-const KIND: Record<KnowledgeKind, string> = { decision: 'Decision', commitment: 'Commitment', update: 'Update', dependency: 'Dependency', issue: 'Issue' };
+const KIND: Record<KnowledgeKind, string> = { decision: 'Decision', commitment: 'Commitment', update: 'Update', dependency: 'Dependency', issue: 'Issue', explanation: 'Explanation' };
 const STATE: Record<string, string> = {
   agreed: 'Agreed', proposed: 'Proposed', disputed: 'Disputed', rejected: 'Rejected', reversed: 'Reversed', open: 'Open', done: 'Done', blocked: 'Blocked',
   postponed: 'Postponed', dropped: 'Dropped', waiting: 'Waiting', resolved: 'Resolved', current: 'Current', outdated: 'Outdated',

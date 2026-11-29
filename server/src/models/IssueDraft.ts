@@ -7,7 +7,7 @@ import { connectionFor } from '../db/stores.js';
  * Jira issue). Attachments live in `issue_attachments` until they are uploaded to Jira.
  */
 
-export const ISSUE_STATUSES = ['drafting', 'ready', 'creating', 'created', 'cancelled', 'failed'] as const;
+export const ISSUE_STATUSES = ['drafting', 'ready', 'creating', 'created', 'applying', 'applied', 'cancelled', 'failed'] as const;
 
 const AttachmentRef = new Schema(
   {
@@ -17,7 +17,9 @@ const AttachmentRef = new Schema(
     mime: { type: String, required: true },
     size: { type: Number, default: 0 },
     /** pending = recording still running/processing; ready = can be uploaded; uploaded = attached in Jira. */
-    status: { type: String, enum: ['pending', 'ready', 'uploaded', 'failed'], default: 'ready' },
+    status: { type: String, enum: ['pending', 'ready', 'uploading', 'uploaded', 'failed'], default: 'ready' },
+    /** Upload attempts (a file that keeps failing is marked failed, not retried forever). */
+    attempts: { type: Number, default: 0 },
     recordingId: String,
     addedBy: String,
     at: { type: Date, default: Date.now },
@@ -45,6 +47,29 @@ const IssueDraftSchema = new Schema(
     jira: { key: String, id: String, url: String },
     error: String,
     approvedBy: String,
+    // ---------- editing an existing Jira issue ----------
+    /** create = a new issue; edit = change an existing one (only the requested fields). */
+    mode: { type: String, enum: ['create', 'edit'], default: 'create' },
+    /** Issues the instruction may mean (several → the participants choose before anything changes). */
+    candidates: { type: [Schema.Types.Mixed], default: [] },
+    /** The issue being edited, and what it looked like when loaded (for the before → after preview). */
+    target: { key: String, id: String, url: String, summary: String },
+    original: { type: Schema.Types.Mixed, default: null },
+    /** Requested field changes: summary, priority, labels, assignee, description (intro) and description sections. */
+    changes: { type: Schema.Types.Mixed, default: {} },
+    /** Link changes in the description – separate from attachments. */
+    linkOps: { type: [Schema.Types.Mixed], default: [] },
+    /** Attachment changes: add (a file collected in this draft), remove / replace (an existing Jira attachment). */
+    attachmentOps: { type: [Schema.Types.Mixed], default: [] },
+    /** Edit mode: the existing Jira attachment the next collected file replaces (after confirmation). */
+    pendingReplace: String,
+    /** Edit mode: what could not be matched in Jira (unknown person/version, several matches) – asked before saving. */
+    problems: { type: [Schema.Types.Mixed], default: [] },
+    /** Edit mode: steps already done in Jira (fields saved, version created, transition, comment) – never twice. */
+    progress: { type: Schema.Types.Mixed, default: {} },
+    /** Edit mode: the issue as Jira holds it after the change. */
+    result: { type: Schema.Types.Mixed, default: null },
+    appliedAt: Date,
   },
   { collection: 'issue_drafts', timestamps: true },
 );

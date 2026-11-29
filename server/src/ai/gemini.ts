@@ -6,6 +6,7 @@ import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { HttpError } from '../utils/httpError.js';
 import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from './pool.js';
+import { openAiFromEnv, ProviderRouter, type ProviderHealth, type StructuredFn } from './providers.js';
 
 /** The things the server needs from a model. Injected so tests can fake it. */
 export interface AiClient {
@@ -150,12 +151,12 @@ export function geminiClient(opts: {
 // ---------- usage (cost control) ----------
 
 /** Same collection and shape as the agent's (agent/src/ai/usage.ts), source "server". */
-function recordUsage(u: UsageEvent): void {
+function recordUsage(u: UsageEvent & { provider?: string }): void {
   if (connectionFor('ai_usage').readyState !== 1) return;
   const day = new Date().toISOString().slice(0, 10);
   void col('ai_usage')
     .updateOne(
-      { day, source: 'server', task: u.task, model: u.model, keyId: u.keyId, hostId: currentUsageHost() },
+      { day, source: 'server', provider: u.provider ?? 'gemini', task: u.task, model: u.model, keyId: u.keyId, hostId: currentUsageHost() },
       {
         $inc: { calls: 1, failures: u.ok ? 0 : 1, inputTokens: u.inputTokens, outputTokens: u.outputTokens, ms: u.ms, ...(u.error ? { [`errors.${u.error}`]: 1 } : {}) },
         $set: { updatedAt: new Date() },
@@ -167,29 +168,59 @@ function recordUsage(u: UsageEvent): void {
 
 let client: AiClient | null = null;
 let override: AiClient | null = null;
+let router: ProviderRouter | null = null;
 
-/** Gemini client from env. Throws 503 when no Gemini key is configured. */
+/**
+ * The server's AI: structured calls routed over the configured providers (Gemini, an OpenAI-compatible API) with
+ * fallback (ai/providers.ts); embeddings always from Gemini, because stored vectors must stay comparable.
+ * Throws 503 when no provider is configured.
+ */
 export function getAi(): AiClient {
   if (override) return override;
+  if (client) return client;
   const apiKeys = geminiKeysFromEnv(process.env);
-  if (!apiKeys.length) throw new HttpError(503, 'AI features are not configured on this server (GOOGLE_API_KEY)');
-  client ??= geminiClient({
-    apiKeys,
-    models: [...new Set([env.GEMINI_MODEL, ...env.GEMINI_FALLBACK_MODELS.split(',')].map((m) => m.trim()).filter(Boolean))],
-    thinking: env.GEMINI_THINKING,
-    embeddingModel: env.EMBEDDING_MODEL,
-    dims: env.EMBEDDING_DIMS,
-    env: process.env,
-    onUsage: recordUsage,
-  });
+  const gemini = apiKeys.length
+    ? geminiClient({
+        apiKeys,
+        models: [...new Set([env.GEMINI_MODEL, ...env.GEMINI_FALLBACK_MODELS.split(',')].map((m) => m.trim()).filter(Boolean))],
+        thinking: env.GEMINI_THINKING,
+        embeddingModel: env.EMBEDDING_MODEL,
+        dims: env.EMBEDDING_DIMS,
+        env: process.env,
+        onUsage: (u) => recordUsage({ ...u, provider: 'gemini' }),
+      })
+    : null;
+  const providers = new Map<string, StructuredFn>();
+  if (gemini) providers.set('gemini', gemini.structured.bind(gemini) as StructuredFn);
+  const openai = openAiFromEnv(process.env, recordUsage);
+  if (openai) providers.set('openai', openai);
+  if (!providers.size) throw new HttpError(503, 'AI features are not configured on this server (GOOGLE_API_KEY or OPENAI_API_KEY + OPENAI_MODELS)');
+  router = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg));
+  const r = router;
+  client = {
+    structured: (schema, opts) => r.structured(schema, opts),
+    embed: (texts, kind) => {
+      if (!gemini) throw new HttpError(503, 'Search embeddings need a Gemini key (GOOGLE_API_KEY)');
+      return gemini.embed(texts, kind);
+    },
+  };
   return client;
 }
 
+/** Health of each AI provider (calls, failures, latency, open circuit, last error), for diagnostics. */
+export function aiProviderStatus(): { configured: string[]; routes: Record<string, string[]>; providers: ProviderHealth[] } {
+  if (!router && !override && aiConfigured()) getAi();
+  const tasks = ['default', 'memory', 'router', 'vision', 'recap', 'copilot', 'jira'];
+  return { configured: router?.names ?? [], routes: Object.fromEntries(tasks.map((t) => [t, router?.route(t) ?? []])), providers: router?.status() ?? [] };
+}
+
 export function aiConfigured(): boolean {
-  return !!override || geminiKeysFromEnv(process.env).length > 0;
+  return !!override || geminiKeysFromEnv(process.env).length > 0 || !!openAiFromEnv(process.env);
 }
 
 /** Tests only. */
 export function setAiForTests(ai: AiClient | null): void {
   override = ai;
+  client = null;
+  router = null;
 }

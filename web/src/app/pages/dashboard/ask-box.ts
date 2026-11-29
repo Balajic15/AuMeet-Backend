@@ -104,6 +104,6 @@ export class AskBox {
   }
 
   protected kindLabel(k: string): string {
-    return ({ recap: 'Recap', decision: 'Decision', task: 'Task', transcript: 'Discussion', document: 'Document', commitment: 'Commitment', update: 'Update', dependency: 'Dependency', issue: 'Issue' } as Record<string, string>)[k] ?? k;
+    return ({ recap: 'Recap', decision: 'Decision', task: 'Task', transcript: 'Discussion', document: 'Document', commitment: 'Commitment', update: 'Update', dependency: 'Dependency', issue: 'Issue', explanation: 'Explanation', meeting: 'Meeting' } as Record<string, string>)[k] ?? k;
   }
 }

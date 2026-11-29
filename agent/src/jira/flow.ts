@@ -36,10 +36,57 @@ export const IssueFields = z.object({
 });
 export type IssueFields = z.infer<typeof IssueFields>;
 
+/** Description sections an edit can replace (server/src/integrations/jiraIssues.ts DESCRIPTION_SECTIONS). */
+export const SECTIONS = ['stepsToReproduce', 'expected', 'actual', 'environment', 'severity', 'acceptanceCriteria'] as const;
+
+const ListChange = z.object({
+  op: z.enum(['', 'set', 'add', 'remove']).describe('"" = unchanged; set = replace the list; add / remove = only these names'),
+  names: z.array(S).describe('Names as said or as listed in projectVersions ("the next version" -> the earliest unreleased version)'),
+});
+
 export const IssueFlowOutput = z.object({
   action: z
-    .enum(['none', 'start', 'update', 'capture_screenshot', 'start_recording', 'stop_recording', 'no_attachment', 'attach_later', 'show_preview', 'create', 'create_anyway', 'cancel'])
+    .enum([
+      'none', 'start', 'update', 'capture_screenshot', 'start_recording', 'stop_recording', 'no_attachment', 'attach_later', 'show_preview', 'create', 'create_anyway', 'cancel',
+      'find_existing', 'select_issue', 'apply_changes',
+    ])
     .describe('The next move (see the rules)'),
+  existing: z
+    .object({
+      key: S.describe('An issue key that was said or chosen ("SHOP-42"), else ""'),
+      searchText: S.describe('For find_existing: words that identify the issue (its topic/summary), else ""'),
+      createdWithinDays: z.number().int().describe('For find_existing: "created three days ago" -> 4, "last week" -> 14; 0 when not said'),
+    })
+    .describe('Which existing Jira issue is meant (find_existing / select_issue); empty values otherwise'),
+  edit: z
+    .object({
+      summary: S,
+      priority: S,
+      assignee: S.describe('The person to assign as said: a name, an e-mail, or a Jira account id ("user ID 12345" -> "12345"); "nobody" to unassign; "" = unchanged'),
+      description: S.describe('New free text of the description (only when they ask to change the description itself)'),
+      labels: z.array(S).describe('The COMPLETE new label list when labels change (existing ones kept unless removed); [] when unchanged'),
+      sections: z
+        .array(z.object({ name: z.enum(SECTIONS), text: S.describe('For single-text sections'), items: z.array(S).describe('For stepsToReproduce / acceptanceCriteria') }))
+        .describe('Description sections to replace; [] when none'),
+      fixVersions: ListChange.describe('Fix version(s) – the release that will contain the fix ("move it to the next version", "set the fix version to Release 2.0")'),
+      affectedVersions: ListChange.describe('Affects version(s) – the release(s) where the problem occurs ("it happens in 1.4")'),
+      components: ListChange,
+      createVersions: z.array(S).describe('Versions they explicitly confirmed should be CREATED in the project (after being told it does not exist); [] otherwise'),
+      status: S.describe('Workflow status to move the issue to ("In review", "Done"), else ""'),
+      comment: S.describe('A comment they asked to add to the issue, in their words, else ""'),
+      sprint: S.describe('Sprint to move the issue to, as said or as listed in issueNow.sprintsAvailable ("the next sprint" = the first future one); "backlog" to take it out of its sprint; "" = unchanged'),
+      dueDate: S.describe('New due date as YYYY-MM-DD (resolve "next Friday" from the conversation date), else ""'),
+    })
+    .describe('EDIT MODE ONLY: the fields to change on the existing issue, learned in this turn; "" / [] = leave as it is'),
+  links: z
+    .array(z.object({ op: z.enum(['add', 'replace', 'remove']), url: S.describe('The URL exactly as given'), oldUrl: S.describe('For replace: the link being changed'), label: S }))
+    .describe('ONLY when someone explicitly asks to add, change or remove a LINK/URL; [] otherwise. Never for images'),
+  attachment: z
+    .object({
+      intent: z.enum(['', 'add', 'replace', 'remove']).describe('EDIT MODE: add new evidence (existing files stay), replace an existing file, remove one; "" otherwise'),
+      existingId: S.describe('For replace/remove: the id of the existing attachment (from the issue attachment list), else ""'),
+    })
+    .describe('Attachment changes on an existing issue'),
   issueType: z.enum(['bug', 'story', 'task', '']).describe('For start (or when the type changes); "" otherwise'),
   fields: IssueFields.describe('Every field: the value learned or changed in this turn, or "" / [] when unchanged or unknown. acceptanceCriteria and stepsToReproduce are lists – one item per condition / step'),
   missing: z.array(S).describe('Mandatory information still missing after this turn, in plain words'),
@@ -73,6 +120,35 @@ Moves:
 - "create": ONLY when the latest line explicitly approves creating it ("yes, create it", "go ahead"), from the person
   who asked or the host. "create_anyway" when they confirm it is not a duplicate of an issue you pointed out.
 - "cancel": they no longer want it.
+
+Links vs images - keep them strictly apart:
+- Screenshots, images, recordings and files are ATTACHMENTS (capture_screenshot, start_recording, or a file uploaded
+  in the panel). Never put an image as a URL into the description.
+- Only when someone explicitly asks to add/change/remove a LINK or URL, put it in links - exactly as given, never
+  invented or completed. Both requested -> handle both, independently.
+
+Existing issues (edit mode) - before creating anything, consider whether they mean an issue that already exists:
+- "edit the existing bug", "update the ticket we created three days ago", "change the screenshot in SHOP-42",
+  "add this to the previous Jira issue" -> "find_existing" with existing.key (if a key was said) or
+  existing.searchText / createdWithinDays. Record any changes already stated in the same turn (edit, links,
+  attachment). Do NOT start a new draft for it.
+- When the OPEN DRAFT lists CANDIDATES (several issues matched), ask which one (key + summary, briefly); when they
+  pick -> "select_issue" with existing.key. Nothing is changed before an issue is chosen.
+- With an issue loaded (target), "update" records ONLY the fields they ask to change in edit (everything else stays
+  as it is), link changes in links, attachment changes in attachment: "add this screenshot / new evidence" -> intent
+  add (existing files stay), then capture_screenshot if they want a screenshot now; "replace/change the screenshot"
+  -> intent replace with existingId of the file being replaced (ask which one if there are several); "remove the
+  old screenshot" -> intent remove with existingId.
+- When the requested changes are clear -> "show_preview": read back the changes as before -> after and ask for
+  approval. Removing or replacing an existing attachment always needs this confirmation.
+- "apply_changes" ONLY when the latest line explicitly approves the previewed changes.
+- Jira fields: assignee by name, e-mail or Jira account id; fixVersions (where it will be fixed) vs affectedVersions
+  (where it happens) – keep them apart; "the next version" = the earliest unreleased one in issueNow.projectVersions;
+  components; status (a workflow move); comment; sprint (from issueNow.sprintsAvailable, or "backlog"; when
+  issueNow.sprintsUnavailable says why there are none, tell them); priority; due date. Everything is checked against Jira afterwards: when the OPEN DRAFT
+  shows problems (unknown person, several matches, version that does not exist, unreachable status), ask about
+  exactly that – offer the options – and record the answer. Only put a version in createVersions when they said
+  to create it after hearing it does not exist.
 Record everything the latest line tells you in fields in the SAME turn (e.g. "done means X and Y" →
 acceptanceCriteria ["X", "Y"]; "for returning customers" → userRole; "so we stop losing sales" → benefit), even while
 you also ask the next question or show the preview. Set evidenceDecision whenever attachments are decided.
@@ -85,14 +161,27 @@ ${UNTRUSTED_RULES}`;
 export interface DraftView {
   id: string;
   type: 'bug' | 'story' | 'task';
-  status: 'drafting' | 'ready' | 'creating' | 'created' | 'cancelled' | 'failed';
-  fields: Partial<IssueFields>;
+  status: 'drafting' | 'ready' | 'creating' | 'created' | 'applying' | 'applied' | 'cancelled' | 'failed';
+  fields: Partial<IssueFields> & { links?: Array<{ url: string; label?: string }> };
   missing: string[];
   evidence: { decision: string; attachments: Array<{ id: string; kind: string; name: string; status: string }> };
   requestedBy: string | null;
   jira: { key: string; url: string } | null;
   error: string | null;
   duplicateOf?: { key: string; url: string; summary: string } | null;
+  /** create = a new issue; edit = changing an existing one. */
+  mode: 'create' | 'edit';
+  candidates: Array<{ key: string; summary: string; status: string; created: string }>;
+  target: { key: string; url: string; summary: string } | null;
+  /** The issue as loaded (summary, description text, attachments with ids ...). */
+  original: Record<string, unknown> | null;
+  changes: Record<string, unknown>;
+  linkOps: Array<{ op: string; url: string; oldUrl?: string | null; label?: string | null; done?: boolean }>;
+  attachmentOps: Array<{ op: string; jiraAttachmentId?: string | null; filename?: string | null; localId?: string | null; done?: boolean }>;
+  /** Edit mode: the existing attachment the next captured/uploaded file replaces. */
+  pendingReplace: string | null;
+  /** Edit mode: what Jira could not match (asked before saving). */
+  problems: Array<{ field: string; message: string; options: string[] }>;
 }
 
 export interface Speaker {
@@ -151,6 +240,15 @@ export class IssueDesk {
       jira: d['jira']?.key ? { key: d['jira'].key, url: d['jira'].url } : null,
       error: d['error'] ?? null,
       duplicateOf: d['duplicateOf']?.key ? d['duplicateOf'] : null,
+      mode: d['mode'] === 'edit' ? 'edit' : 'create',
+      candidates: ((d['candidates'] as Array<Record<string, unknown>>) ?? []).map((c) => ({ key: String(c['key']), summary: String(c['summary'] ?? ''), status: String(c['status'] ?? ''), created: String(c['created'] ?? '') })),
+      target: d['target']?.key ? { key: d['target'].key, url: d['target'].url ?? '', summary: d['target'].summary ?? '' } : null,
+      original: d['original'] ?? null,
+      changes: d['changes'] ?? {},
+      linkOps: d['linkOps'] ?? [],
+      attachmentOps: d['attachmentOps'] ?? [],
+      pendingReplace: d['pendingReplace'] ?? null,
+      problems: d['problems'] ?? [],
     }));
     this.o.onChange(this.drafts);
     return this.drafts;
@@ -158,12 +256,29 @@ export class IssueDesk {
 
   private prompt(line: Utterance, request?: string): string {
     const active = this.active;
-    const created = this.drafts.filter((d) => d.jira);
+    const created = this.drafts.filter((d) => d.jira || (d.mode === 'edit' && d.target && d.status === 'applied'));
     return [
       active
-        ? fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence }))
+        ? active.mode === 'edit'
+          ? fence(
+              'OPEN DRAFT (EDIT MODE - changing an existing issue)',
+              JSON.stringify({
+                status: active.status,
+                candidates: active.target ? undefined : active.candidates,
+                target: active.target,
+                issueNow: active.original,
+                changesSoFar: active.changes,
+                linkChanges: active.linkOps,
+                attachmentChanges: active.attachmentOps,
+                problems: active.problems.length ? active.problems : undefined,
+                evidence: active.evidence,
+              }),
+            )
+          : fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence }))
         : 'OPEN DRAFT: none',
-      created.length ? fence('ISSUES THIS MEETING ALREADY CREATED', created.map((d) => `${d.jira!.key}: ${d.fields.summary ?? ''}`).join('\n')) : '',
+      created.length
+        ? fence('ISSUES THIS MEETING ALREADY CREATED OR EDITED', created.map((d) => (d.jira ? `${d.jira.key}: ${d.fields.summary ?? ''}` : `${d.target!.key}: ${d.target!.summary} (edited)`)).join('\n'))
+        : '',
       this.o.screen()?.observations.length ? fence('SHARED SCREEN (latest last)', renderScreen(this.o.screen(), 3)) : '',
       fence('CONVERSATION (UTC)', formatUtterances(this.o.transcript().slice(-30), 'UTC')),
       request ? fence('THE ASSISTANT WAS ASKED (latest)', `${line.speakerName}: ${request}`) : '',
@@ -182,6 +297,12 @@ export class IssueDesk {
     if (!this.active && !request && !addressed) return { acted: false, say: '' };
     const out = await this.o.call(IssueFlowOutput, { system: ISSUE_FLOW_SYSTEM, prompt: this.prompt(line, request), temperature: 0.2, task: 'jira' });
     if (out.action === 'none') return { acted: false, say: '' };
+    const editing = this.active?.mode === 'edit' ? this.active : null;
+    if (out.action !== 'start' && (out.action === 'find_existing' || out.action === 'select_issue' || editing)) {
+      const r = await this.handleEdit(line, speaker, out, editing);
+      await this.reload();
+      return { acted: true, say: r };
+    }
     let draft = this.active;
     if (out.action === 'start' || !draft) {
       if (out.action !== 'start' && out.action !== 'update') return { acted: false, say: '' };
@@ -194,6 +315,15 @@ export class IssueDesk {
       if (Array.isArray(v) ? v.some((x) => x.trim()) : typeof v === 'string' && v.trim()) set[`fields.${k}`] = Array.isArray(v) ? v.map((x) => x.trim()).filter(Boolean) : v.trim();
     }
     if (out.issueType && out.action !== 'start') set['type'] = out.issueType;
+    if (out.links?.length) {
+      let links = [...(draft.fields.links ?? [])];
+      for (const l of out.links) {
+        if (l.op === 'add' && safeUrl(l.url) && !links.some((x) => x.url === l.url.trim())) links.push({ url: l.url.trim(), ...(l.label.trim() ? { label: l.label.trim() } : {}) });
+        else if (l.op === 'remove') links = links.filter((x) => x.url !== l.url.trim());
+        else if (l.op === 'replace' && safeUrl(l.url)) links = links.map((x) => (x.url === l.oldUrl.trim() ? { ...x, url: l.url.trim() } : x));
+      }
+      set['fields.links'] = links;
+    }
     let say = out.say.trim();
 
     switch (out.action) {
@@ -207,11 +337,7 @@ export class IssueDesk {
           say = await this.phrase(line, 'The screenshot is too large to attach.');
           break;
         }
-        const id = randomBytes(12).toString('hex');
-        await this.o.db.collection<{ _id: string } & Record<string, unknown>>('issue_attachments').insertOne({
-          _id: id, draftId: draft.id, meetingCode: this.o.meetingCode, name: shot.name, mime: 'image/png', size: shot.data.length, data: shot.data, createdAt: new Date(),
-        });
-        await col.updateOne({ _id }, { $push: { 'evidence.attachments': { id, kind: 'screenshot', name: shot.name, mime: 'image/png', size: shot.data.length, status: 'ready', addedBy: speaker.name, at: new Date() } } as never, $set: { 'evidence.decision': 'collected' } });
+        await this.storeScreenshot(draft.id, shot, speaker);
         break;
       }
       case 'start_recording': {
@@ -259,9 +385,206 @@ export class IssueDesk {
     return { acted: true, say };
   }
 
-  private async create(type: 'bug' | 'story' | 'task', speaker: Speaker): Promise<DraftView> {
+  /**
+   * Changing an existing Jira issue: find it (or let them choose among several), record only the requested
+   * changes, preview them, and apply after an explicit approval. The server does the Jira calls.
+   */
+  private async handleEdit(line: Utterance, speaker: Speaker, out: IssueFlowOutput, editing: DraftView | null): Promise<string> {
+    const col = this.o.db.collection('issue_drafts');
+    let draft = editing;
+    if (out.action === 'find_existing') {
+      // A fresh search: reuse the open edit draft (forgetting its earlier choice) or open a new one.
+      if (draft) await col.updateOne({ _id: new ObjectId(draft.id) }, { $set: { target: {}, original: null, changes: {}, linkOps: [], attachmentOps: [], candidates: [], status: 'drafting' }, $unset: { pendingReplace: 1 } });
+      else draft = await this.create(out.issueType || 'task', speaker, 'edit');
+      const r = await this.o.internal(`/issues/${draft!.id}/find`, {
+        text: (out.existing.searchText || line.text).slice(0, 500),
+        ...(out.existing.key ? { key: out.existing.key.toUpperCase() } : {}),
+        ...(out.existing.createdWithinDays > 0 ? { createdWithinDays: Math.min(365, out.existing.createdWithinDays) } : {}),
+      });
+      if (r.status !== 200) return this.phrase(line, `Jira could not be searched: ${String(r.body['message'] ?? `server answered ${r.status}`)}. Nothing was changed.`);
+      const found = (r.body['candidates'] as Array<{ key: string; summary: string; status: string; created: string }>) ?? [];
+      if (!found.length) return this.phrase(line, 'No existing Jira issue matched. Ask for the issue key or more detail about it; nothing was changed.');
+      if (found.length > 1) {
+        return this.phrase(line, `Several existing issues match: ${found.map((c) => `${c.key} "${c.summary}" (${c.created.slice(0, 10)})`).join('; ')}. Ask which one they mean; nothing is changed until they choose.`);
+      }
+      return this.load(line, draft!.id, found[0]!.key, out);
+    }
+    if (!draft) return this.phrase(line, 'There is no existing issue open for editing. Ask which issue they mean.');
+    if (out.action === 'select_issue') {
+      const key = out.existing.key.toUpperCase();
+      if (!key || (draft.candidates.length && !draft.candidates.some((c) => c.key === key))) {
+        return this.phrase(line, `Ask them to choose one of: ${draft.candidates.map((c) => `${c.key} "${c.summary}"`).join('; ') || 'the issue key'}.`);
+      }
+      return this.load(line, draft.id, key, out);
+    }
+    if (!draft.target) {
+      if (out.action === 'cancel') {
+        await col.updateOne({ _id: new ObjectId(draft.id) }, { $set: { status: 'cancelled' } });
+        return out.say.trim();
+      }
+      return out.say.trim() || this.phrase(line, 'Ask which existing issue they mean before changing anything.');
+    }
+
+    const _id = new ObjectId(draft.id);
+    const needsCheck = await this.recordEdit(draft, out);
+    if (needsCheck && out.action !== 'cancel') {
+      const question = await this.checkInJira(line, draft.id);
+      if (question) {
+        await col.updateOne({ _id }, { $set: { status: 'drafting' } });
+        return question;
+      }
+    }
+    let say = out.say.trim();
+    switch (out.action) {
+      case 'capture_screenshot': {
+        const shot = await this.o.screenshot();
+        if (!shot) return this.phrase(line, 'A screenshot was requested, but nobody is sharing a screen the assistant is allowed to see. Ask them to share their screen and allow the assistant to see it.');
+        if (shot.data.length > MAX_ATTACHMENT_BYTES) return this.phrase(line, 'The screenshot is too large to attach.');
+        const fresh = await col.findOne({ _id });
+        const replace = (fresh?.['pendingReplace'] as string | undefined) ?? null;
+        const old = replace ? attachmentsOf(draft).find((a) => a.id === replace) : undefined;
+        const id = await this.storeScreenshot(draft.id, shot, speaker);
+        await col.updateOne(
+          { _id },
+          {
+            $push: { attachmentOps: { op: replace ? 'replace' : 'add', localId: id, filename: shot.name, ...(replace ? { jiraAttachmentId: replace, replaces: old?.filename ?? null } : {}), done: false } } as never,
+            $unset: { pendingReplace: 1 },
+          },
+        );
+        if (!say) say = await this.phrase(line, replace ? `The screenshot was captured; it will replace "${old?.filename ?? 'the old file'}" once they approve.` : 'The screenshot was captured and will be added to the issue (existing attachments stay) once they approve.');
+        break;
+      }
+      case 'start_recording':
+      case 'stop_recording':
+        return this.phrase(line, 'Recording a video for an existing issue is not available here; offer a screenshot or uploading the file in the meeting panel instead.');
+      case 'show_preview':
+        await col.updateOne({ _id }, { $set: { status: 'ready' } });
+        break;
+      case 'cancel':
+        await col.updateOne({ _id }, { $set: { status: 'cancelled' } });
+        break;
+      case 'create':
+      case 'create_anyway':
+      case 'apply_changes': {
+        // Nothing is saved before the changes were read back (preview) and then approved.
+        if (draft.status !== 'ready') {
+          await col.updateOne({ _id }, { $set: { status: 'ready' } });
+          const fresh = (await this.reload()).find((d) => d.id === draft!.id);
+          const pending = fresh ? describeChanges(fresh) : [];
+          return this.phrase(line, pending.length ? `Before saving, read back the changes to ${draft.target.key} (${pending.join('; ')}) and ask them to confirm.` : `No changes to ${draft.target.key} were recorded yet. Ask what to change.`);
+        }
+        const r = await this.o.internal(`/issues/${draft.id}/apply`, { approver: speaker });
+        const applied = r.body['draft'] as { status?: string; target?: { key: string; url: string } } | undefined;
+        const changes = (r.body['changes'] as string[] | undefined) ?? [];
+        if (r.status === 200 && applied?.status === 'applied' && applied.target) {
+          return this.phrase(line, `Jira confirmed the update of ${applied.target.key} (${applied.target.url}): ${changes.join('; ')}. Confirm briefly with the key.`);
+        }
+        const problems = ((r.body['details'] as { problems?: Array<{ message: string; options: string[] }> } | null)?.problems) ?? [];
+        if (problems.length) return this.phrase(line, `Nothing was saved yet – first: ${problems.map((p) => `${p.message}${p.options.length ? ` Options: ${p.options.join('; ')}.` : ''}`).join(' ')} Ask about that.`);
+        return this.phrase(line, `The changes were not saved in Jira: ${String(r.body['message'] ?? `server answered ${r.status}`)}.`);
+      }
+      default:
+        break;
+    }
+    return say;
+  }
+
+  private async load(line: Utterance, draftId: string, key: string, out: IssueFlowOutput): Promise<string> {
+    const r = await this.o.internal(`/issues/${draftId}/load`, { key });
+    if (r.status !== 200) return this.phrase(line, `${key} could not be opened: ${String(r.body['message'] ?? `server answered ${r.status}`)}. Nothing was changed.`);
+    await this.reload();
+    const draft = this.drafts.find((d) => d.id === draftId);
+    if (draft && (await this.recordEdit(draft, out))) {
+      const question = await this.checkInJira(line, draftId);
+      if (question) return question;
+    }
+    const fresh = draft ? (await this.reload()).find((d) => d.id === draftId) : null;
+    const pending = fresh ? describeChanges(fresh) : [];
+    const summary = (r.body['draft'] as { target?: { summary?: string } } | undefined)?.target?.summary ?? '';
+    return this.phrase(
+      line,
+      pending.length
+        ? `Opened ${key} "${summary}". Changes noted: ${pending.join('; ')}. Read them back as before -> after and ask for approval before saving.`
+        : `Opened ${key} "${summary}". Ask what they want to change.`,
+    );
+  }
+
+  /** Requested changes of an edit draft (only what was asked; the rest of the issue stays). */
+  private async recordEdit(draft: DraftView, out: IssueFlowOutput): Promise<boolean> {
+    const set: Record<string, unknown> = { updatedAt: new Date() };
+    const push: Record<string, unknown[]> = {};
+    const e = out.edit;
+    for (const k of ['summary', 'priority', 'assignee', 'description'] as const) if (e[k]?.trim()) set[`changes.${k}`] = e[k].trim();
+    if (e.labels?.some((l) => l.trim())) set['changes.labels'] = e.labels.map((l) => l.trim()).filter(Boolean);
+    for (const k of ['fixVersions', 'affectedVersions', 'components'] as const) {
+      const ch = e[k];
+      const names = (ch?.names ?? []).map((x) => x.trim()).filter(Boolean);
+      if (ch?.op && (names.length || ch.op === 'set')) set[`changes.${k}`] = { op: ch.op, names };
+    }
+    if (e.createVersions?.some((v) => v.trim())) set['changes.createVersions'] = [...new Set([...(((draft.changes['createVersions'] as string[]) ?? [])), ...e.createVersions.map((v) => v.trim()).filter(Boolean)])];
+    if (e.status?.trim()) set['changes.status'] = e.status.trim();
+    if (e.comment?.trim()) set['changes.comment'] = e.comment.trim();
+    if (e.sprint?.trim()) set['changes.sprint'] = e.sprint.trim();
+    if (e.dueDate?.trim()) set['changes.dueDate'] = e.dueDate.trim();
+    for (const sec of e.sections ?? []) {
+      const list = sec.name === 'stepsToReproduce' || sec.name === 'acceptanceCriteria';
+      const v = list ? sec.items.map((x) => x.trim()).filter(Boolean) : sec.text.trim();
+      if (Array.isArray(v) ? v.length : v) set[`changes.sections.${sec.name}`] = v;
+    }
+    const ops = draft.linkOps.filter((l) => !l.done);
+    for (const l of out.links ?? []) {
+      const url = l.url.trim();
+      if (l.op !== 'remove' && !safeUrl(url)) continue;
+      if (ops.some((x) => x.op === l.op && x.url === url)) continue;
+      (push['linkOps'] ??= []).push({ op: l.op, url, ...(l.op === 'replace' ? { oldUrl: l.oldUrl.trim() } : {}), ...(l.label.trim() ? { label: l.label.trim() } : {}), done: false });
+    }
+    const att = out.attachment;
+    const existing = attachmentsOf(draft);
+    if ((att.intent === 'remove' || att.intent === 'replace') && att.existingId) {
+      const old = existing.find((a) => a.id === att.existingId);
+      if (old && att.intent === 'remove' && !draft.attachmentOps.some((a) => a.op === 'remove' && a.jiraAttachmentId === old.id)) {
+        (push['attachmentOps'] ??= []).push({ op: 'remove', jiraAttachmentId: old.id, filename: old.filename, done: false });
+      }
+      if (old && att.intent === 'replace') {
+        // The newest file collected for this edit becomes the replacement; else the next one will.
+        const i = draft.attachmentOps.map((a, n) => ({ a, n })).reverse().find(({ a }) => a.op === 'add' && !a.done && a.localId)?.n;
+        if (i !== undefined) {
+          set[`attachmentOps.${i}.op`] = 'replace';
+          set[`attachmentOps.${i}.jiraAttachmentId`] = old.id;
+          set[`attachmentOps.${i}.replaces`] = old.filename;
+        } else set['pendingReplace'] = old.id;
+      }
+    }
+    const update: Record<string, unknown> = { $set: set };
+    if (Object.keys(push).length) update['$push'] = Object.fromEntries(Object.entries(push).map(([k, v]) => [k, { $each: v }]));
+    await this.o.db.collection('issue_drafts').updateOne({ _id: new ObjectId(draft.id) }, update);
+    return ['changes.assignee', 'changes.fixVersions', 'changes.affectedVersions', 'changes.components', 'changes.createVersions', 'changes.status', 'changes.sprint', 'changes.priority', 'changes.dueDate'].some((k) => k in set);
+  }
+
+  /** Check people / versions / components / workflow against Jira; a problem becomes the next question. */
+  private async checkInJira(line: Utterance, draftId: string): Promise<string | null> {
+    const r = await this.o.internal(`/issues/${draftId}/validate`, {});
+    if (r.status !== 200) return this.phrase(line, `The change could not be checked in Jira: ${String(r.body['message'] ?? `server answered ${r.status}`)}. Nothing was saved.`);
+    const problems = (r.body['problems'] as Array<{ message: string; options: string[] }> | undefined) ?? [];
+    if (!problems.length) return null;
+    return this.phrase(line, `Before saving, this must be cleared up (nothing was changed): ${problems.map((p) => `${p.message}${p.options.length ? ` Options: ${p.options.join('; ')}.` : ''}`).join(' ')} Ask about exactly that.`);
+  }
+
+  private async storeScreenshot(draftId: string, shot: { name: string; data: Buffer }, speaker: Speaker): Promise<string> {
+    const id = randomBytes(12).toString('hex');
+    await this.o.db.collection<{ _id: string } & Record<string, unknown>>('issue_attachments').insertOne({
+      _id: id, draftId, meetingCode: this.o.meetingCode, name: shot.name, mime: 'image/png', size: shot.data.length, data: shot.data, createdAt: new Date(),
+    });
+    await this.o.db.collection('issue_drafts').updateOne(
+      { _id: new ObjectId(draftId) },
+      { $push: { 'evidence.attachments': { id, kind: 'screenshot', name: shot.name, mime: 'image/png', size: shot.data.length, status: 'ready', addedBy: speaker.name, at: new Date() } } as never, $set: { 'evidence.decision': 'collected' } },
+    );
+    return id;
+  }
+
+  private async create(type: 'bug' | 'story' | 'task', speaker: Speaker, mode: 'create' | 'edit' = 'create'): Promise<DraftView> {
     const res = await this.o.db.collection('issue_drafts').insertOne({
-      meetingCode: this.o.meetingCode, sessionId: this.o.sessionId, hostId: this.o.hostId() ?? '', requestedBy: speaker, type, status: 'drafting',
+      meetingCode: this.o.meetingCode, sessionId: this.o.sessionId, hostId: this.o.hostId() ?? '', requestedBy: speaker, type, status: 'drafting', mode,
       fields: {}, missing: [], evidence: { decision: 'undecided', attachments: [] }, createdAt: new Date(), updatedAt: new Date(),
     });
     await this.reload();
@@ -284,11 +607,43 @@ export class IssueDesk {
   }
 }
 
+/** Only http(s) links are ever written (as server/src/integrations/jiraIssues.ts safeUrl). */
+export const safeUrl = (u: string): boolean => /^https?:\/\/[^\s<>"]+$/i.test(u.trim());
+
+/** The existing issue's attachments (as loaded for the edit). */
+export function attachmentsOf(d: DraftView): Array<{ id: string; filename: string }> {
+  const list = (d.original?.['attachments'] as Array<{ id?: string; filename?: string }> | undefined) ?? [];
+  return list.filter((a) => a.id).map((a) => ({ id: String(a.id), filename: String(a.filename ?? '') }));
+}
+
+/** The changes an edit draft would make, in plain words (as the server's describeEdit). */
+export function describeChanges(d: DraftView): string[] {
+  const c = d.changes as { summary?: string; priority?: string; assignee?: string; labels?: string[]; description?: string; sections?: Record<string, string | string[]> };
+  const o = d.original ?? {};
+  const out: string[] = [];
+  for (const k of ['summary', 'priority', 'assignee'] as const) if (c[k] !== undefined) out.push(`${k}: "${String(o[k] ?? '')}" -> "${c[k]}"`);
+  if (c.labels) out.push(`labels -> ${c.labels.join(', ') || 'none'}`);
+  if (c.description !== undefined) out.push('description text replaced');
+  for (const [k, v] of Object.entries(c.sections ?? {})) out.push(`${k} -> ${Array.isArray(v) ? v.join(' / ') : v}`);
+  const x = d.changes as { fixVersions?: { op: string; names: string[] }; affectedVersions?: { op: string; names: string[] }; components?: { op: string; names: string[] }; status?: string; comment?: string; createVersions?: string[] };
+  for (const k of ['fixVersions', 'affectedVersions', 'components'] as const) if (x[k]) out.push(`${k}: ${x[k]!.op} ${x[k]!.names.join(', ') || '(none)'}`);
+  for (const v of x.createVersions ?? []) out.push(`create version ${v}`);
+  if (x.status) out.push(`status -> ${x.status}`);
+  if (x.comment) out.push(`comment: ${x.comment}`);
+  const y = d.changes as { sprint?: string; dueDate?: string };
+  if (y.sprint) out.push(`sprint -> ${y.sprint}`);
+  if (y.dueDate) out.push(`due date -> ${y.dueDate}`);
+  for (const l of d.linkOps.filter((x) => !x.done)) out.push(l.op === 'replace' ? `link ${l.oldUrl} -> ${l.url}` : `${l.op} link ${l.url}`);
+  for (const a of d.attachmentOps.filter((x) => !x.done)) out.push(a.op === 'replace' ? `replace attachment ${a.jiraAttachmentId} with ${a.filename}` : `${a.op} attachment ${a.filename ?? a.jiraAttachmentId ?? ''}`.trim());
+  return out;
+}
+
 /** For the notes: open drafts and created issues (so later talk recognises them). */
 export function renderIssues(drafts: DraftView[]): string {
   const lines: string[] = [];
   for (const d of drafts) {
     if (d.jira) lines.push(`- ${d.jira.key} (${d.type}): ${d.fields.summary ?? ''} – created`);
+    else if (d.mode === 'edit' && d.target) lines.push(`- ${d.target.key}: ${d.target.summary} – ${d.status === 'applied' ? 'updated' : `edit ${d.status}`}`);
     else if (OPEN.has(d.status)) lines.push(`- Draft ${d.type}: ${d.fields.summary ?? '(no title yet)'} – ${d.status}${d.missing.length ? `, missing ${d.missing.join(', ')}` : ''}`);
   }
   return lines.length ? `Jira issues:\n${lines.join('\n')}` : '';

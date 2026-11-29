@@ -1,0 +1,95 @@
+{
+  "at": "2026-11-29T06:27:08.381Z",
+  "kind": "LIVE (LiveKit Cloud audio + Cartesia TTS + Deepgram STT + Silero VAD), synthetic voices – no human microphones",
+  "lines": [
+    {
+      "who": "ravi",
+      "said": "Good morning everyone. The payment API is finished, but testing is blocked until the sandbox keys arrive.",
+      "heard": "Good morning, everyone. The payment API is finished, but testing is blocked until the sandbox keys arrive.",
+      "wer": 0,
+      "misattributed": 0,
+      "lost": false,
+      "finalAfterSpeechMs": 571,
+      "cut": false
+    },
+    {
+      "who": "asha",
+      "said": "Thanks Ravi. Who will handle testing once the keys are here?",
+      "heard": "Thanks, Ravi. Who will handle testing once the keys are here?",
+      "wer": 0,
+      "misattributed": 0,
+      "lost": false,
+      "finalAfterSpeechMs": 383,
+      "cut": false
+    },
+    {
+      "who": "ravi",
+      "said": "I will test it myself on Thursday, and I will update the Jira ticket after that.",
+      "heard": "I will test it myself on Thursday, and I will update the Jira ticket after that.",
+      "wer": 0,
+      "misattributed": 0,
+      "lost": false,
+      "finalAfterSpeechMs": 8281,
+      "cut": true
+    },
+    {
+      "who": "asha",
+      "said": "Great. Maaya, what did we decide about the launch date in our last meeting?",
+      "heard": "Great. Maya, what did we decide about the launch date in our last meeting?",
+      "wer": 0.071,
+      "misattributed": 0,
+      "lost": false,
+      "finalAfterSpeechMs": 639,
+      "cut": false
+    }
+  ],
+  "raw": [
+    {
+      "who": "ravi",
+      "text": "Good morning, everyone.",
+      "line": 0,
+      "match": 1
+    },
+    {
+      "who": "ravi",
+      "text": "The payment API is finished, but testing is blocked until the sandbox keys arrive.",
+      "line": 0,
+      "match": 1
+    },
+    {
+      "who": "asha",
+      "text": "Thanks, Ravi.",
+      "line": 1,
+      "match": 1
+    },
+    {
+      "who": "asha",
+      "text": "Who will handle testing once the keys are here?",
+      "line": 1,
+      "match": 1
+    },
+    {
+      "who": "asha",
+      "text": "Great. Maya, what did we decide about the launch date in our last meeting?",
+      "line": 3,
+      "match": 0.93
+    },
+    {
+      "who": "ravi",
+      "text": "I will test it myself on Thursday, and I will update the Jira ticket after that.",
+      "line": 2,
+      "match": 1
+    }
+  ],
+  "avgWer": 0.018,
+  "linesLost": 0,
+  "speakerAttributionErrors": 0,
+  "recovery": {
+    "issues": [
+      "ravi:stt_failed",
+      "ravi:stt_restarted"
+    ],
+    "restarted": true,
+    "cutLineWer": 0
+  }
+}

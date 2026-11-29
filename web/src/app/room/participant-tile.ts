@@ -32,6 +32,9 @@ import type { ParticipantView } from './room.service';
       @if (p().sharedDevice) {
         <app-icon name="users" [size]="14" class="private-icon" title="Several people on this device" />
       }
+      @if (p().cameraAi && !p().isAgent) {
+        <app-icon name="eye" [size]="14" class="private-icon" title="The AI may look at this camera" />
+      }
       @if (!p().transcribed && !p().isAgent) {
         <app-icon name="eye-off" [size]="14" class="private-icon" title="Not transcribed by the AI" />
       }

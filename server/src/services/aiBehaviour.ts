@@ -49,18 +49,32 @@ const Screen = z.object({
   maxSide: z.number().int().min(480).max(2048),
 });
 
+/** Participants' cameras (only with each person's consent): looks on request; on change only when continuous. */
+const Camera = z.object({
+  enabled: z.boolean(),
+  continuous: z.boolean(),
+  minIntervalSeconds: z.number().int().min(5).max(600),
+  maxPerTenMinutes: z.number().int().min(1).max(60),
+  changeThreshold: z.number().min(0.01).max(0.9),
+  maxSide: z.number().int().min(320).max(1920),
+});
+
 const Voice = z.object({
   /** A spoken reply slower than this (end of speech → AI voice) counts as slow. */
   slowReplyMs: z.number().int().min(300).max(60_000),
   /** Email the host (once per meeting) when a reply is slow, with where the time went. */
   alertSlow: z.boolean(),
+  /** A requested reply that has not started speaking after this long counts as failed (shown in the meeting). */
+  replyTimeoutMs: z.number().int().min(3000).max(120_000),
+  /** The longest a reply waits for the person to finish their turn. */
+  maxTurnWaitMs: z.number().int().min(1000).max(60_000),
 });
 
 const Days = z.number().int().min(0).max(3650);
 const Memory = z.object({
   enabled: z.boolean(),
   /** After this many days without being re-confirmed, knowledge is flagged as possibly outdated (0 = never). */
-  reviewAfterDays: z.object({ decision: Days, commitment: Days, update: Days, dependency: Days, issue: Days }),
+  reviewAfterDays: z.object({ decision: Days, commitment: Days, update: Days, dependency: Days, issue: Days, explanation: Days.optional() }),
   /** Existing knowledge threads compared with each new meeting (most related first). */
   candidateThreads: z.number().int().min(10).max(500),
   /** Knowledge items given to the live AI as relevant background. */
@@ -80,6 +94,7 @@ export const Behaviour = z.object({
   learnFromReactions: z.boolean(),
   copilot: Copilot,
   screen: Screen,
+  camera: Camera.optional(),
   voice: Voice,
   memory: Memory,
   limits: Limits,
@@ -100,6 +115,7 @@ export const BehaviourOverride = z
     learnFromReactions: Behaviour.shape.learnFromReactions,
     copilot: Copilot.partial(),
     screen: Screen.partial(),
+    camera: Camera.partial(),
     voice: Voice.partial(),
     memory: Memory.partial().extend({ reviewAfterDays: Memory.shape.reviewAfterDays.partial() }).partial(),
     limits: Limits.partial(),

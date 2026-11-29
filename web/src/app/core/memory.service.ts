@@ -108,7 +108,7 @@ export interface AskResult {
   sources: AskSource[];
 }
 
-export type KnowledgeKind = 'decision' | 'commitment' | 'update' | 'dependency' | 'issue';
+export type KnowledgeKind = 'decision' | 'commitment' | 'update' | 'dependency' | 'issue' | 'explanation';
 
 export interface KnowledgeVersion {
   id: string;

@@ -5,14 +5,14 @@ import { requireAuth } from '../middleware/auth.js';
 import { MeetingModel } from '../models/Meeting.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { accessScope } from '../memory/access.js';
-import { searchMemory } from '../memory/search.js';
+import { answerFromMeetings } from '../memory/answer.js';
 import type { SessionDoc } from '../memory/types.js';
 import { conflict, forbidden, notFound } from '../utils/httpError.js';
-import { buildLedger, ledgerEntries, type LedgerTask } from '../memory/ledger.js';
+import { buildLedger, type LedgerTask } from '../memory/ledger.js';
 import { FollowActionModel, type FollowAction } from '../models/FollowAction.js';
 import { publicAction, reportTaskProgress } from '../services/followThrough.js';
 import { KNOWLEDGE_KINDS } from '../models/Knowledge.js';
-import { citedAnswer, markThread, MARKS, relatedThreads, summarise, syncTaskStatus, visibleThreads } from '../memory/knowledge.js';
+import { markThread, MARKS, summarise, syncTaskStatus, visibleThreads } from '../memory/knowledge.js';
 import { badRequest } from '../utils/httpError.js';
 import { federatedSearch, sourcesFor, type FederatedResult } from '../services/dataSources.js';
 
@@ -162,20 +162,15 @@ router.post('/ask', async (req, res) => {
   const scope = await accessScope(req.auth!.sub);
   const sources = await sourcesFor([req.auth!.sub]);
   const noExternal: FederatedResult = { records: [], unavailable: [], queried: 0 };
-  const [threads, hits, ledger, external] = await Promise.all([
-    relatedThreads(ai, scope, question, 12),
-    searchMemory(ai, scope, question, 6),
-    buildLedger(scope.sessionIds),
-    // Connected databases are queried in parallel with the meeting memory; a failing one never fails the answer.
-    sources.length ? federatedSearch(ai, sources, question).catch(() => noExternal) : Promise.resolve(noExternal),
-  ]);
-  const entries = ledgerEntries(ledger, 120);
-  if (!threads.length && !hits.length && !entries.length && !external.records.length) {
-    res.json({ answer: "I couldn't find anything about that in your meetings.", found: false, sources: [], unavailable: external.unavailable });
-    return;
-  }
-  const out = await citedAnswer(ai, question, threads, hits, entries, external.records);
-  res.json({ ...out, answer: out.answer || "I couldn't find a sourced answer to that in your meetings.", unavailable: external.unavailable });
+  // Connected databases are queried first (in parallel with nothing heavy); a failing one never fails the answer.
+  const external = sources.length ? await federatedSearch(ai, sources, question).catch(() => noExternal) : noExternal;
+  // Meeting catalog + the meeting(s) the question is about + knowledge + task ledger + search (memory/answer.ts).
+  const out = await answerFromMeetings(ai, scope, question, { external: external.records });
+  res.json({
+    ...out,
+    answer: out.answer || (out.found ? '' : "I couldn't find anything about that in your meetings."),
+    unavailable: external.unavailable,
+  });
 });
 
 const KnowledgeQuery = z.object({

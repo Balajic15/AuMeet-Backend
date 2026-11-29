@@ -31,13 +31,14 @@ import { emailHtml, escapeHtml, mailConfigured, sendMail } from '../services/mai
 import { buildIcs } from '../utils/ics.js';
 import { meetingLinkFor } from '../utils/links.js';
 import { generateMeetingCode, MEETING_CODE_RE } from '../utils/meetingCode.js';
-import { badRequest, conflict, forbidden, gone, notFound } from '../utils/httpError.js';
+import { badRequest, conflict, forbidden, gone, HttpError, notFound } from '../utils/httpError.js';
 import { env } from '../config/env.js';
 import { BehaviourOverride, Behaviour, defaultBehaviour, mergeLayers, resolve } from '../services/aiBehaviour.js';
 import { recordCorrections, type CorrectionKind } from '../services/feedback.js';
 import { canSeeSession, presentDuring } from '../memory/access.js';
+import { checkEvidenceFile } from '../services/evidenceFiles.js';
 import { IssueAttachmentModel, IssueDraftModel, MAX_ATTACHMENT_BYTES } from '../models/IssueDraft.js';
-import { createIssueFromDraft, IssueFlowError, publicDraft, uploadReadyAttachments, type DraftDoc } from '../services/issues.js';
+import { applyEditDraft, createIssueFromDraft, IssueFlowError, loadIssueForEdit, publicDraft, uploadReadyAttachments, type DraftDoc } from '../services/issues.js';
 import { audit, auditForMeeting } from '../services/audit.js';
 import { FollowActionModel, type FollowAction } from '../models/FollowAction.js';
 import { executeAction, planFollowThrough, publicAction, reportTaskProgress, retryAction } from '../services/followThrough.js';
@@ -723,6 +724,39 @@ router.get('/:code/issues', requireAuth, async (req, res) => {
   res.json({ drafts: drafts.filter((d) => visible.has(d.sessionId) || meeting.host.toString() === req.auth!.sub).map(publicDraft) });
 });
 
+// Edit drafts: choose which issue (when several matched) and apply the previewed changes.
+router.post('/:code/issues/:id/select', requireAuth, async (req, res) => {
+  const { meeting, d } = await draftFor(req);
+  const { key } = z.object({ key: z.string().regex(/^[A-Z][A-Z0-9_]+-\d+$/) }).parse(req.body ?? {});
+  if (!(d.candidates ?? []).some((c: { key?: string }) => c.key === key)) throw badRequest('Pick one of the suggested issues');
+  try {
+    const draft = await loadIssueForEdit(String(d._id), key);
+    void notifyRoom(meeting.code, 'aumeet.issue', { draftId: String(d._id) });
+    res.json({ draft });
+  } catch (err) {
+    if (err instanceof IssueFlowError) {
+      res.status(err.status).json({ message: err.message });
+      return;
+    }
+    throw err;
+  }
+});
+
+router.post('/:code/issues/:id/apply', requireAuth, async (req, res) => {
+  const { meeting, d } = await draftFor(req);
+  try {
+    const out = await applyEditDraft(String(d._id), { userId: req.auth!.sub, identity: `user:${req.auth!.sub}` });
+    void notifyRoom(meeting.code, 'aumeet.issue', { draftId: String(d._id) });
+    res.json(out);
+  } catch (err) {
+    if (err instanceof IssueFlowError) {
+      res.status(err.status).json({ message: err.message, details: err.details ?? null });
+      return;
+    }
+    throw err;
+  }
+});
+
 router.post('/:code/issues/:id/create', requireAuth, async (req, res) => {
   const { meeting, d } = await draftFor(req);
   const { allowDuplicate } = z.object({ allowDuplicate: z.boolean().optional() }).parse(req.body ?? {});
@@ -760,10 +794,24 @@ router.post('/:code/issues/:id/attachments', requireAuth, evidenceUpload.single(
   if ((d.evidence?.attachments ?? []).length >= 10) throw badRequest('At most 10 attachments per issue');
   const id = randomBytes(12).toString('hex');
   const name = file.originalname.replace(/[\\/\r\n"]/g, '_').slice(0, 120) || 'attachment';
-  await IssueAttachmentModel.create({ _id: id, draftId: String(d._id), meetingCode: meeting.code, name, mime: file.mimetype || 'application/octet-stream', size: file.size, data: file.buffer });
+  // Identified by content: images, videos, PDFs, text/logs and zips only.
+  const checked = checkEvidenceFile(name, file.buffer);
+  if ('error' in checked) throw new HttpError(415, checked.error);
+  await IssueAttachmentModel.create({ _id: id, draftId: String(d._id), meetingCode: meeting.code, name, mime: checked.mime, size: file.size, data: file.buffer });
   await IssueDraftModel.updateOne(
     { _id: d._id },
-    { $push: { 'evidence.attachments': { id, kind: 'file', name, mime: file.mimetype || 'application/octet-stream', size: file.size, status: 'ready', addedBy: req.auth!.sub } }, $set: { 'evidence.decision': 'collected' } },
+    {
+      $push: {
+        'evidence.attachments': { id, kind: 'file', name, mime: checked.mime, size: file.size, status: 'ready', addedBy: req.auth!.sub },
+        // Editing an existing issue: the new file is added there (existing attachments stay).
+        // A file asked for as a replacement replaces that one (applied only after confirmation).
+        ...(d.mode === 'edit'
+          ? { attachmentOps: d.pendingReplace ? { op: 'replace', localId: id, filename: name, jiraAttachmentId: d.pendingReplace, done: false } : { op: 'add', localId: id, filename: name, done: false } }
+          : {}),
+      },
+      $set: { 'evidence.decision': 'collected' },
+      ...(d.mode === 'edit' && d.pendingReplace ? { $unset: { pendingReplace: 1 } } : {}),
+    },
   );
   // Already in Jira: attach right away.
   if (d.status === 'created') void uploadReadyAttachments(String(d._id));

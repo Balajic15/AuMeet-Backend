@@ -35,6 +35,24 @@ const MeetingInsightSchema = new Schema(
   { collection: 'meeting_insights', strict: false, timestamps: false, autoIndex: false },
 );
 
+// Every server-side change of a session (recap, knowledge, corrections, task status, Jira links …) stamps it, so the
+// memory cache (memory/cache.ts) sees that its entries are out of date. Stamped AFTER the write and only when it
+// changed something, so callers that check modifiedCount (e.g. "unknown item → 404") see exactly what they did.
+// The agent's live writes set updatedAt themselves.
+type Stamped = { _stampSessions?: string[] };
+MeetingInsightSchema.pre(['updateOne', 'updateMany'], async function collectSessions() {
+  const rows = (await this.model.find(this.getFilter()).select({ sessionId: 1 }).limit(5000).lean()) as Array<{ sessionId?: string }>;
+  (this as unknown as Stamped)._stampSessions = rows.map((r) => r.sessionId).filter((x): x is string => !!x);
+});
+MeetingInsightSchema.post(['updateOne', 'updateMany'], async function stampForCache(res: { modifiedCount?: number } | null) {
+  const ids = (this as unknown as Stamped)._stampSessions ?? [];
+  if (!res?.modifiedCount || !ids.length) return;
+  await this.model.collection.updateMany({ sessionId: { $in: ids } }, { $set: { cacheStamp: new Date() } });
+});
+MeetingInsightSchema.post('findOneAndUpdate', async function stampOne(doc: { sessionId?: string } | null) {
+  if (doc?.sessionId) await this.model.collection.updateOne({ sessionId: doc.sessionId }, { $set: { cacheStamp: new Date() } });
+});
+
 export const MeetingInsightModel = connectionFor('meeting_insights').model('MeetingInsight', MeetingInsightSchema);
 
 const TranscriptLineSchema = new Schema(

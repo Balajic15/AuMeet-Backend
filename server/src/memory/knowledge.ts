@@ -196,7 +196,7 @@ export function summarise(threads: ThreadView[]) {
 }
 
 /** Compact lines for a model, with refs ("K3") the answer can cite. */
-export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i + 1}`): string {
+export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i + 1}`, labelOf: (sessionId: string) => string = () => ''): string {
   return threads
     .map((t, i) => {
       const c = t.current;
@@ -208,7 +208,7 @@ export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i 
         `[${ref(i)}] ${t.kind}${t.project ? ` · ${t.project}` : ''} · "${t.title}" – now [${c.state}${flags ? `; ${flags}` : ''}] ${c.statement}`,
         c.owner ? `owner ${c.owner}` : '',
         c.dueDate ? `due ${c.dueDate}` : '',
-        `(${day(c.source.date)} "${c.source.meetingTitle}"${c.origin === 'person' ? ', marked by a participant' : ''})`,
+        `(${labelOf(c.source.sessionId) || day(c.source.date)} "${c.source.meetingTitle}"${c.origin === 'person' ? ', marked by a participant' : ''})`,
         c.changeNote ? `change: ${c.changeNote}` : '',
         earlier ? `earlier: ${earlier}` : '',
         x ? `UNRESOLVED CONFLICT (${day(x.source.date)} "${x.source.meetingTitle}"): ${x.statement}${x.changeNote ? ` – ${x.changeNote}` : ''}` : '',
@@ -269,7 +269,13 @@ export type ConsolidateOutput = z.infer<typeof ConsolidateOutput>;
 export const CONSOLIDATE_SYSTEM = `You maintain a team's organisational memory. You get one finished meeting (its notes and transcript lines)
 and the EXISTING KNOWLEDGE (C1, C2, …: what is currently believed, from earlier meetings). Return the knowledge this
 meeting adds or updates – decisions, commitments (tasks someone took on), project updates (progress, status,
-numbers), dependencies (something waits for something / someone) and issues (blockers, open problems).
+numbers), dependencies (something waits for something / someone), issues (blockers, open problems) and
+explanations (how something works as someone explained it: an architecture, a technical concept, a process, a
+business rule, the cause of a production problem – with the key details, components and relationships, who
+explained it, and in changeNote what was left unclear or unanswered). An explanation is state "current"; a later
+meeting that explains the same thing differently links to it as changed, or conflicts if nobody acknowledged it.
+Statements are what people SAID – a proposal or brainstorm is "proposed", not agreed; never treat a claim as a
+verified fact.
 
 - Link to an existing thread whenever this meeting talks about the same thing (same decision subject, same task,
   same dependency), even in other words. Then judge the change:
@@ -378,7 +384,7 @@ export async function consolidateSession(sessionId: string, ai: AiClient, now = 
     const seqs = [...new Set([...e.evidence, ...(item?.evidence ?? [])])].filter((n) => bySeq.has(n)).slice(0, 4);
     const kind = existing?.kind ?? e.kind;
     const project = (existing?.project || e.project).trim().slice(0, 80);
-    const reviewDays = settings.reviewAfterDays[kind];
+    const reviewDays = settings.reviewAfterDays[kind as keyof typeof settings.reviewAfterDays] ?? 365;
     return {
       threadId: threadIds[i]!,
       kind,
@@ -462,9 +468,9 @@ export async function markThread(userId: string, threadId: string, mark: Mark, n
   const state: (typeof KNOWLEDGE_STATES)[number] =
     mark === 'outdated' ? 'outdated'
       : mark === 'done' ? (thread.kind === 'commitment' ? 'done' : 'resolved')
-        : mark === 'reopen' ? (thread.kind === 'commitment' || thread.kind === 'issue' ? 'open' : thread.kind === 'dependency' ? 'waiting' : 'proposed')
+        : mark === 'reopen' ? (thread.kind === 'commitment' || thread.kind === 'issue' ? 'open' : thread.kind === 'dependency' ? 'waiting' : thread.kind === 'update' || thread.kind === 'explanation' ? 'current' : 'proposed')
           : ((head.state === 'outdated' ? (thread.history.at(-2)?.state ?? 'current') : head.state) as (typeof KNOWLEDGE_STATES)[number]);
-  const days = settings.reviewAfterDays[thread.kind];
+  const days = settings.reviewAfterDays[thread.kind as keyof typeof settings.reviewAfterDays] ?? 365;
   const user = await UserModel.findById(userId).select({ name: 1 }).lean();
   await KnowledgeModel.create({
     threadId, kind: thread.kind, project: thread.project, projectKey: thread.projectKey, title: thread.title,
@@ -508,6 +514,12 @@ rows from the team's connected databases – tickets, project records … – wi
 - Connect meeting knowledge with external records when they are about the same thing (a decision and its ticket).
   When sources disagree (records marked DIFFERS, or a record vs the meetings), say so and prefer the newest,
   naming both sources.
+- MEETINGS (M refs) hold the evidence of the specific meeting(s) the question is about – its recap, decisions,
+  tasks and transcript lines ([M3-L5] = line 5 of meeting M3). When the question names a meeting ("the first
+  meeting", "last week", "the design review"), answer ONLY from that meeting's evidence and say which meeting it
+  was (title and date). Never attribute something to a meeting whose evidence does not contain it – if it was said
+  in another meeting, say so and name that one; if it was never said, say you couldn't find it.
+- Quote transcript lines ([M3-L5]) for what people said; they are the original evidence.
 - Every fact must carry its ref in square brackets. Never state anything without a ref; if nothing answers it, set
   found=false and say you couldn't find it in their meetings.
 - Answer in the language of the question. Plain text, no markdown.
@@ -538,6 +550,39 @@ export interface ExcerptHit {
   text: string;
 }
 
+/** The evidence of one meeting a question is about (memory/answer.ts). */
+export interface MeetingEvidence {
+  ref: string;
+  sessionId: string;
+  meetingCode: string;
+  title: string;
+  startedAt: Date | null;
+  n: number;
+  seriesN: number;
+  recap: string;
+  decisions: string[];
+  tasks: string[];
+  questions: string[];
+  lines: Array<{ seq: number; speaker: string; text: string }>;
+}
+
+function renderMeetings(ms: MeetingEvidence[]): string {
+  return ms
+    .map((m) =>
+      [
+        `[${m.ref}] Meeting #${m.n} on ${day(m.startedAt)} – "${m.title}" (#${m.seriesN} of its series)`,
+        m.recap ? `Recap: ${m.recap}` : '',
+        m.decisions.length ? `Decisions: ${m.decisions.join('; ')}` : 'Decisions: none recorded',
+        m.tasks.length ? `Tasks: ${m.tasks.join('; ')}` : '',
+        m.questions.length ? `Questions: ${m.questions.join('; ')}` : '',
+        m.lines.length ? `Transcript:\n${m.lines.map((l) => `[${m.ref}-L${l.seq}] ${l.speaker}: ${l.text}`).join('\n')}` : 'Transcript: none',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    )
+    .join('\n\n');
+}
+
 export async function citedAnswer(
   ai: AiClient,
   question: string,
@@ -545,21 +590,40 @@ export async function citedAnswer(
   excerpts: ExcerptHit[],
   ledger: LedgerEntry[] = [],
   external: ExternalRecord[] = [],
+  opts: { meetings?: MeetingEvidence[]; catalog?: string; today?: Date; labelOf?: (sessionId: string) => string } = {},
 ): Promise<{ answer: string; found: boolean; sources: CitedSource[] }> {
+  const meetings = opts.meetings ?? [];
+  const labelOf = opts.labelOf ?? (() => '');
   const prompt = [
+    opts.today ? `TODAY: ${day(opts.today)}` : '',
     `QUESTION: ${question}`,
-    fence('KNOWLEDGE', threads.length ? renderThreads(threads) : '(none)'),
-    fence('EXCERPTS', excerpts.length ? excerpts.map((h, i) => `[X${i + 1}] (${day(h.startedAt)} "${h.title}", ${h.kind}) ${h.text}`).join('\n\n') : '(none)'),
+    opts.catalog ? fence('MEETING CATALOG (for orientation – numbered oldest first; not evidence)', opts.catalog) : '',
+    meetings.length ? fence('MEETINGS THE QUESTION IS ABOUT', renderMeetings(meetings)) : '',
+    fence('KNOWLEDGE', threads.length ? renderThreads(threads, undefined, labelOf) : '(none)'),
+    fence('EXCERPTS', excerpts.length ? excerpts.map((h, i) => `[X${i + 1}] (${labelOf(h.sessionId) || day(h.startedAt)} "${h.title}", ${h.kind}) ${h.text}`).join('\n\n') : '(none)'),
     ledger.length ? fence('TASK STATUS LEDGER', ledger.map((l, i) => `[L${i + 1}] ${l.text}`).join('\n')) : '',
     external.length ? fence('EXTERNAL RECORDS', renderRecords(external)) : '',
   ]
     .filter(Boolean)
     .join('\n\n');
   const out = await ai.structured(CitedAnswer, { system: CITED_SYSTEM, prompt, temperature: 0.2, task: 'memory' });
-  const refs = new Set([...out.citations, ...(out.answer.match(/\b[KXLD]\d+\b/g) ?? [])].map((r) => r.trim().toUpperCase()));
+  const refs = new Set([...out.citations, ...(out.answer.match(/\b(?:[KXLD]\d+|M\d+(?:-L\d+)?)\b/g) ?? [])].map((r) => r.trim().toUpperCase()));
   const sources: CitedSource[] = [];
   for (const r of refs) {
     const n = Number(r.slice(1)) - 1;
+    // A meeting the question is about ([M3]) or one of its transcript lines ([M3-L5]).
+    const mm = /^(M\d+)(?:-L(\d+))?$/.exec(r);
+    if (mm) {
+      const m = meetings.find((x) => x.ref === mm[1]);
+      if (!m) continue;
+      const line = mm[2] ? m.lines.find((l) => l.seq === Number(mm[2])) : undefined;
+      if (mm[2] && !line) continue; // a line that is not in the evidence is not a source
+      sources.push({
+        ref: r, kind: 'meeting', meetingCode: m.meetingCode, sessionId: m.sessionId, meetingTitle: m.title, meetingDate: m.startedAt ? new Date(m.startedAt).toISOString() : null,
+        excerpt: line ? `${line.speaker}: “${line.text}”` : (m.recap || m.decisions.join('; ')).slice(0, 400), line: line?.seq ?? null, speaker: line?.speaker ?? null, thread: null,
+      });
+      continue;
+    }
     if (r.startsWith('K') && threads[n]) {
       const t = threads[n]!;
       const ev = t.current.source.evidence[0] ?? t.history.flatMap((h) => h.source.evidence)[0];
@@ -568,6 +632,19 @@ export async function citedAnswer(
         meetingDate: t.current.source.date, excerpt: ev ? `${ev.speaker}: “${ev.quote}”` : t.current.statement, line: ev?.seq ?? null, speaker: ev?.speaker ?? null,
         thread: { threadId: t.threadId, title: t.title, state: t.current.state, change: t.current.change },
       });
+      // Knowledge that grew over several meetings (explained in one, built or changed in another): every meeting
+      // that shaped it is a source, oldest first – not only the latest one.
+      const seen = new Set([t.current.source.sessionId]);
+      for (const h of t.history) {
+        if (seen.has(h.source.sessionId) || seen.size >= 4) continue;
+        seen.add(h.source.sessionId);
+        const hev = h.source.evidence[0];
+        sources.push({
+          ref: r, kind: t.kind, meetingCode: h.source.meetingCode, sessionId: h.source.sessionId, meetingTitle: h.source.meetingTitle, meetingDate: h.source.date,
+          excerpt: hev ? `${hev.speaker}: “${hev.quote}”` : h.statement, line: hev?.seq ?? null, speaker: hev?.speaker ?? null,
+          thread: { threadId: t.threadId, title: t.title, state: h.state, change: h.change },
+        });
+      }
     } else if (r.startsWith('D') && external.find((e) => e.ref === r)) {
       const e = external.find((x) => x.ref === r)!;
       sources.push({

@@ -39,7 +39,8 @@ afterAll(async () => {
 describe('earlierSessionsBrief', () => {
   it('summarises earlier sessions of the same meeting only, oldest first, excluding the current one', async () => {
     const brief = await earlierSessionsBrief(db, 'abc-defg-hij', 'now');
-    expect(brief).toContain('EARLIER SESSIONS OF THIS MEETING');
+    expect(brief).toContain('MOST RECENT SESSIONS OF THIS MEETING');
+    expect(brief).toContain('answer_from_past_meetings');
     expect(brief.indexOf('2026-11-12')).toBeLessThan(brief.indexOf('2026-11-19'));
     expect(brief).toContain('Summary: Kicked off the project.');
     expect(brief).toContain('Agreed: Ship weekly');

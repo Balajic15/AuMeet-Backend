@@ -1,0 +1,183 @@
+{
+  "at": "2026-11-29T06:14:42.169Z",
+  "kind": "LIVE model (Gemini), synthetic meetings in an in-memory MongoDB",
+  "mode": "current",
+  "accuracy": 1,
+  "grounding": 1,
+  "latency": {
+    "avgMs": 2458,
+    "maxMs": 3738
+  },
+  "cache": {
+    "repeatedHits": 10,
+    "repeated": 10,
+    "avgRepeatMs": 4,
+    "correctionInvalidated": true,
+    "stats": {
+      "hits": 19,
+      "misses": 19,
+      "stale": 3,
+      "versionChecks": 21,
+      "entries": 16,
+      "hitRate": 0.5,
+      "avgHitMs": 0,
+      "avgMissMs": 1458.2,
+      "byKind": {
+        "answer": {
+          "hits": 10,
+          "misses": 11,
+          "stale": 1
+        },
+        "catalog": {
+          "hits": 9,
+          "misses": 2,
+          "stale": 1
+        },
+        "evidence": {
+          "hits": 0,
+          "misses": 6,
+          "stale": 1
+        }
+      }
+    }
+  },
+  "usage": [
+    {
+      "provider": "gemini",
+      "task": "router",
+      "model": "gemini-3.5-flash-lite",
+      "calls": 11,
+      "failures": 0,
+      "inputTokens": 9557,
+      "outputTokens": 128,
+      "avgMs": 1103,
+      "usd": 0.00319
+    },
+    {
+      "provider": "gemini",
+      "task": "memory",
+      "model": "gemini-3.5-flash-lite",
+      "calls": 22,
+      "failures": 1,
+      "inputTokens": 53148,
+      "outputTokens": 3830,
+      "avgMs": 1847,
+      "usd": 0.02552
+    },
+    {
+      "provider": "gemini",
+      "task": "default",
+      "model": "gemini-3.5-flash-lite",
+      "calls": 11,
+      "failures": 0,
+      "inputTokens": 5387,
+      "outputTokens": 1515,
+      "avgMs": 2205,
+      "usd": 0.0054
+    },
+    {
+      "provider": "gemini",
+      "task": "memory",
+      "model": "gemini-3-flash-preview",
+      "calls": 1,
+      "failures": 0,
+      "inputTokens": 1676,
+      "outputTokens": 452,
+      "avgMs": 2769,
+      "usd": 0.00163
+    }
+  ],
+  "estimatedUsd": 0.03574,
+  "results": [
+    {
+      "q": "What did we discuss in our first meeting?",
+      "check": "first meeting = kickoff (s1), cited",
+      "pass": true,
+      "ms": 3738,
+      "found": true,
+      "sources": 3,
+      "grounded": true
+    },
+    {
+      "q": "Who was assigned the payment API?",
+      "check": "Chen",
+      "pass": true,
+      "ms": 2550,
+      "found": true,
+      "sources": 4,
+      "grounded": true
+    },
+    {
+      "q": "What decision did we make last week?",
+      "check": "last week = meeting 10 (Zendesk)",
+      "pass": true,
+      "ms": 2097,
+      "found": true,
+      "sources": 2,
+      "grounded": true
+    },
+    {
+      "q": "When is the beta launch now?",
+      "check": "revised date (moved two weeks)",
+      "pass": true,
+      "ms": 2265,
+      "found": true,
+      "sources": 3,
+      "grounded": true
+    },
+    {
+      "q": "Is the payment API integration still pending?",
+      "check": "completed in meeting 9",
+      "pass": true,
+      "ms": 2247,
+      "found": true,
+      "sources": 5,
+      "grounded": true
+    },
+    {
+      "q": "What did we decide in the design review?",
+      "check": "no dark mode",
+      "pass": true,
+      "ms": 2606,
+      "found": true,
+      "sources": 3,
+      "grounded": true
+    },
+    {
+      "q": "What analytics tool did we pick in the third meeting?",
+      "check": "nothing about analytics in meeting 3: must not invent",
+      "pass": true,
+      "ms": 2617,
+      "found": false,
+      "sources": 0,
+      "grounded": true
+    },
+    {
+      "q": "How does the payment service cope when the vendor API is unavailable, and has that been built?",
+      "check": "explanation from meeting 2 + implementation in meeting 5, connected",
+      "pass": true,
+      "ms": 2232,
+      "found": true,
+      "sources": 4,
+      "grounded": true
+    },
+    {
+      "q": "What was the beta launch date before it was moved?",
+      "check": "earlier decision kept in the history",
+      "pass": true,
+      "ms": 2264,
+      "found": true,
+      "sources": 2,
+      "grounded": true
+    },
+    {
+      "q": "Did we decide anything about the office party?",
+      "check": "not found",
+      "pass": true,
+      "ms": 1967,
+      "found": false,
+      "sources": 0,
+      "grounded": true
+    }
+  ]
+}

@@ -1,0 +1,105 @@
+{
+  "at": "2026-11-29T06:16:56.241Z",
+  "kind": "LIVE (LiveKit Cloud video + Gemini vision)",
+  "room": "aumeet-eval-video-mx1g4djf",
+  "framesSent": 280,
+  "framesReceived": 278,
+  "subscribeMs": 2033,
+  "changeLooks": 3,
+  "lookScenes": [
+    "empty",
+    "document",
+    "notes"
+  ],
+  "lookMs": [
+    2084,
+    2854,
+    2460
+  ],
+  "requestMs": 8576,
+  "visionCalls": 6,
+  "tokensIn": 6356,
+  "tokensOut": 455,
+  "estimatedUsd": 0.000818,
+  "usdPerLook": 0.000136,
+  "checks": {
+    "real frames arrived through LiveKit": true,
+    "duplicate / still frames are not sent to the model (≤ 4 change looks for 280 frames)": true,
+    "the document was noticed": true,
+    "the sticky notes / diagram were noticed": true,
+    "a later look says what changed": true,
+    "the on-request look answered from the current picture": true,
+    "no emotion / identity claims": true
+  },
+  "observations": [
+    {
+      "observed": "A blank white surface is visible in the frame.",
+      "visibleObjects": [
+        "whiteboard"
+      ],
+      "visibleText": [],
+      "changedSinceLast": "",
+      "interpretation": "Mia may be preparing to draw the checkout flow mentioned in the discussion.",
+      "relatedToDiscussion": true,
+      "confidence": "high",
+      "nothingToReport": false,
+      "id": "c1",
+      "at": "2026-11-29T06:16:15.124Z",
+      "person": "Mia",
+      "reason": "change"
+    },
+    {
+      "observed": "A blue rectangle containing six horizontal white lines is shown on a white surface.",
+      "visibleObjects": [
+        "white surface",
+        "blue rectangle",
+        "white lines"
+      ],
+      "visibleText": [],
+      "changedSinceLast": "A blue rectangle with white horizontal lines has appeared on the previously blank white surface.",
+      "interpretation": "Mia is displaying a diagram or graphic on the board corresponding to the checkout flow being discussed.",
+      "relatedToDiscussion": true,
+      "confidence": "high",
+      "nothingToReport": false,
+      "id": "c2",
+      "at": "2026-11-29T06:16:24.277Z",
+      "person": "Mia",
+      "reason": "change"
+    },
+    {
+      "observed": "Three yellow squares connected in a row by black horizontal lines on a white surface.",
+      "visibleObjects": [
+        "yellow squares",
+        "connecting lines"
+      ],
+      "visibleText": [],
+      "changedSinceLast": "The blue rectangle with white lines has been replaced by three yellow squares connected by black lines.",
+      "interpretation": "Mia is showing a three-step flow diagram corresponding to checkout, payment service, and vendor as mentioned in the conversation.",
+      "relatedToDiscussion": true,
+      "confidence": "high",
+      "nothingToReport": false,
+      "id": "c3",
+      "at": "2026-11-29T06:16:34.933Z",
+      "person": "Mia",
+      "reason": "change"
+    },
+    {
+      "observed": "Three yellow squares are arranged in a horizontal line, connected by thick black lines on a white background.",
+      "visibleObjects": [
+        "yellow squares",
+        "connecting lines",
+        "whiteboard or digital canvas"
+      ],
+      "visibleText": [],
+      "changedSinceLast": "",
+      "interpretation": "Mia is likely using the three squares to represent the 'checkout', 'payment service', and 'vendor' flow mentioned in the conversation.",
+      "relatedToDiscussion": true,
+      "confidence": "high",
+      "nothingToReport": false,
+      "id": "c4",
+      "at": "2026-11-29T06:16:46.158Z",
+      "person": "Mia",
+      "reason": "request"
+    }
+  ]
+}

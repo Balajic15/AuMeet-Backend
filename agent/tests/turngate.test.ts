@@ -62,3 +62,23 @@ describe('waiting for the end of the turn before answering', () => {
     expect(finishedSentence('so I think')).toBe(false);
   });
 });
+
+describe('never waiting forever', () => {
+  it('goes ahead after the maximum wait even if voice activity never reports the end', () => {
+    const timers: Array<{ fn: () => void; ms: number; on: boolean }> = [];
+    const gate = new TurnGate({
+      pauseMs: () => 1800,
+      maxWaitMs: () => 8000,
+      setTimer: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; },
+      clearTimer: (t) => void ((t as { on: boolean }).on = false),
+    });
+    let answered = 0;
+    gate.speechStart('ravi');
+    gate.utterance('ravi', 'Maaya, so');
+    gate.request('ravi', () => answered++);
+    expect(answered).toBe(0);
+    const deadline = timers.find((t) => t.ms === 8000 && t.on)!;
+    deadline.fn();
+    expect(answered).toBe(1);
+  });
+});

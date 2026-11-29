@@ -6,6 +6,7 @@ import {
   defineAgent,
   llm,
   log,
+  stt,
   voice,
   type JobContext,
   type JobProcess,
@@ -15,6 +16,8 @@ import {
 import * as cartesia from '@livekit/agents-plugin-cartesia';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import * as google from '@livekit/agents-plugin-google';
+import * as openai from '@livekit/agents-plugin-openai';
+import { openAiFromEnv, ProviderRouter, type StructuredFn } from './ai/providers.js';
 import * as silero from '@livekit/agents-plugin-silero';
 import {
   ParticipantKind,
@@ -39,6 +42,7 @@ import { verifyParticipant } from './identity.js';
 import { ScreenWatcher } from './screen/watcher.js';
 import { renderScreen, ScreenIntel, type ScreenPolicy } from './screen/vision.js';
 import { downscale, encodePng } from './screen/image.js';
+import { CameraIntel, DEFAULT_CAMERA_POLICY, renderCamera, type CameraPolicy } from './screen/camera.js';
 import { IssueDesk } from './jira/flow.js';
 import { internalClient } from './jira/server.js';
 import { OrgMemory } from './orgmemory.js';
@@ -54,7 +58,7 @@ import { SharedDeviceVoices } from './voices.js';
 import { emptyPrep, loadPrep, renderPrep, type MeetingPrep } from './prep.js';
 import { connectMongo } from './db.js';
 import { earlierSessionsBrief, historySearcher } from './memory.js';
-import { FOLLOW_UP_ITEM, commitmentsLedger, loadContinuity, renderCarryover, type Continuity } from './carryover.js';
+import { FOLLOW_UP_ITEM, loadContinuity, renderCarryover, type Continuity } from './carryover.js';
 import { loadLessons } from './lessons.js';
 import { z } from 'zod';
 import { MeetingAnalyzer } from './intel/analyzer.js';
@@ -110,6 +114,9 @@ const isSharedDevice = (p: RemoteParticipant) => p.attributes?.[SHARED_ATTR] ===
 /** Participant attribute: 'on' = this person allowed the AI to see their shared screen (asked when they share). */
 const SCREEN_ATTR = 'aumeet.screenAi';
 const screenAllowed = (p: RemoteParticipant) => p.attributes?.[SCREEN_ATTR] === 'on' && transcribeAllowed(p);
+/** Participant attribute: 'on' = this person allowed the AI to see their camera (off unless they turn it on). */
+const CAMERA_ATTR = 'aumeet.cameraAi';
+const cameraAllowed = (p: RemoteParticipant) => p.attributes?.[CAMERA_ATTR] === 'on' && transcribeAllowed(p);
 const nameOf = (p: RemoteParticipant) => who(p).name;
 
 export default defineAgent<ProcData>({
@@ -129,7 +136,16 @@ export default defineAgent<ProcData>({
     const models = parseModels(cfg.GEMINI_MODEL, cfg.GEMINI_FALLBACK_MODELS);
     const apiKeys = geminiKeysFromEnv(process.env);
     const usage = new UsageMeter('agent');
-    const structured = geminiStructured({ apiKeys, models, thinking: cfg.GEMINI_THINKING, env: process.env, onUsage: (u) => usage.add(u) });
+    // Structured model calls (notes, decisions, vision, Jira …) go over every configured provider with fallback
+    // (ai/providers.ts): Gemini, and an OpenAI-compatible API when OPENAI_API_KEY + OPENAI_MODELS are set.
+    const providers = new Map<string, StructuredFn>();
+    if (apiKeys.length) providers.set('gemini', geminiStructured({ apiKeys, models, thinking: cfg.GEMINI_THINKING, env: process.env, onUsage: (u) => usage.add({ ...u, provider: 'gemini' }) }) as StructuredFn);
+    const openaiStructured = openAiFromEnv(process.env, (u) => usage.add(u));
+    if (openaiStructured) providers.set('openai', openaiStructured);
+    const aiRouter = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg));
+    const structured = aiRouter.structured as typeof aiRouter.structured;
+    const openaiKey = (process.env['OPENAI_API_KEY'] || (process.env['OPENAI_API_KEYS'] ?? '').split(',')[0] || '').trim();
+    const openaiBase = process.env['OPENAI_BASE_URL']?.trim() || undefined;
 
     // ---------- models ----------
     // Speech-to-text gets the AI's configured name as a key term (set once the behaviour is loaded).
@@ -144,8 +160,18 @@ export default defineAgent<ProcData>({
         // Speaker separation only for devices marked as shared by several people.
         ...(diarize ? { diarize: true } : {}),
       });
-    let sttEngine = makeStt([], false);
-    let sttShared = makeStt([], true);
+    // Optional second transcription provider (OPENAI_STT_MODEL, e.g. gpt-4o-mini-transcribe): used only while
+    // Deepgram is failing; speaker separation on shared devices stays Deepgram-only.
+    const withSttFallback = (primary: stt.STT): stt.STT =>
+      openaiKey && process.env['OPENAI_STT_MODEL']
+        ? new stt.FallbackAdapter({
+            sttInstances: [primary, new openai.STT({ apiKey: openaiKey, baseURL: openaiBase, model: process.env['OPENAI_STT_MODEL'], detectLanguage: true })],
+            vad: ctx.proc.userData.vad,
+            attemptTimeoutMs: 10_000,
+          })
+        : primary;
+    let sttEngine = withSttFallback(makeStt([], false));
+    let sttShared = withSttFallback(makeStt([], true));
     const voices = new SharedDeviceVoices();
     // Voice replies: same fast models, with automatic fallback when one is overloaded or slow.
     const voiceLlm = (model: string, apiKey: string) =>
@@ -165,10 +191,19 @@ export default defineAgent<ProcData>({
     for (let i = 0; i < apiKeys.length; i++) {
       voiceModels.forEach((m, j) => voiceOptions.push([m, apiKeys[(offset + i + j) % apiKeys.length]!]));
     }
+    // A second provider for spoken replies (OPENAI_MODELS_VOICE, else OPENAI_MODELS): tried after the Gemini options,
+    // or first when AI_ROUTE_VOICE starts with "openai".
+    const openaiVoiceModels = (process.env['OPENAI_MODELS_VOICE'] || process.env['OPENAI_MODELS'] || '').split(',').map((m) => m.trim()).filter(Boolean);
+    const voiceLlms: llm.LLM[] = voiceOptions.map(([m, k]) => voiceLlm(m, k));
+    const openaiVoice = openaiKey ? openaiVoiceModels.map((model) => new openai.LLM({ apiKey: openaiKey, baseURL: openaiBase, model, temperature: 0.4 })) : [];
+    const voiceFirstOpenai = /^\s*openai/i.test(process.env['AI_ROUTE_VOICE'] ?? '');
+    const allVoice = voiceFirstOpenai ? [...openaiVoice, ...voiceLlms] : [...voiceLlms, ...openaiVoice];
+    if (!allVoice.length) throw new Error('No model for spoken replies: set GOOGLE_API_KEY or OPENAI_API_KEY + OPENAI_MODELS');
     const brain =
-      voiceOptions.length > 1
-        ? new llm.FallbackAdapter({ llms: voiceOptions.map(([m, k]) => voiceLlm(m, k)), attemptTimeout: Math.max(10, cfg.VOICE_LLM_TIMEOUT_SECONDS), maxRetryPerLLM: 0 })
-        : voiceLlm(voiceModels[0]!, apiKeys[0]!);
+      allVoice.length > 1
+        ? new llm.FallbackAdapter({ llms: allVoice, attemptTimeout: Math.max(10, cfg.VOICE_LLM_TIMEOUT_SECONDS), maxRetryPerLLM: 0 })
+        : allVoice[0]!;
+    logger.info({ providers: aiRouter.names, voiceOptions: allVoice.length, sttFallback: !!(openaiKey && process.env['OPENAI_STT_MODEL']) }, 'AI providers');
     const voiceOut = new cartesia.TTS({
       apiKey: cfg.CARTESIA_API_KEY,
       model: cfg.CARTESIA_MODEL,
@@ -203,8 +238,8 @@ export default defineAgent<ProcData>({
       }
       isWake = b ? wakeMatcher(b) : () => false;
       const terms = b ? [b.name, ...b.wakeWords.filter((w) => /^[\p{Script=Latin}\s'-]+$/u.test(w))].slice(0, 20) : [];
-      sttEngine = makeStt(terms, false);
-      sttShared = makeStt(terms, true);
+      sttEngine = withSttFallback(makeStt(terms, false));
+      sttShared = withSttFallback(makeStt(terms, true));
     };
     const reloadBehaviour = async () => {
       if (!mongo) return;
@@ -223,7 +258,8 @@ export default defineAgent<ProcData>({
     };
     await reloadBehaviour();
 
-    const transcript = new MeetingTranscript(info.meetingCode, ctx.job.id, mongo ? new TranscriptSink(mongo.db) : null);
+    const transcriptSink = mongo ? new TranscriptSink(mongo.db) : null;
+    const transcript = new MeetingTranscript(info.meetingCode, ctx.job.id, transcriptSink);
     const store = mongo ? new InsightsStore(mongo.db, info.meetingCode, ctx.job.id, info.title) : null;
 
     // Everyone who has been in the meeting, for attributing task owners.
@@ -283,17 +319,20 @@ export default defineAgent<ProcData>({
       log: (msg, extra) => logger.warn(extra ?? {}, msg),
     });
     const memoryOn = () => (behaviour as Behaviour | null)?.memory?.enabled !== false;
-    tools['ask_organisation_memory'] = llm.tool({
+    tools['answer_from_past_meetings'] = llm.tool({
       description:
-        "Answer questions about the team's knowledge across meetings: who owns a task, what was decided before and whether it " +
-        'changed, progress on a project, what is still pending or blocked, dependencies. Covers only meetings everyone here may ' +
-        'see. Always say which meeting and date the answer comes from.',
-      parameters: z.object({ question: z.string().describe('The question, in full') }),
+        'Answer ANY question about earlier meetings: what was discussed in a particular meeting ("our first meeting", ' +
+        '"last week", "the design review", "last time"), who was assigned or owns something, what was decided and whether ' +
+        'it changed, deadlines, progress, what is done or still pending. Never answer such questions from your own memory ' +
+        'or instructions alone – call this. It only uses meetings everyone here may see, and cites meeting and date.',
+      parameters: z.object({ question: z.string().describe('The question in full, as asked (keep words like "first", "last week")') }),
       execute: async ({ question }) => {
-        if (!memoryOn()) return 'Organisational memory is turned off for this meeting.';
+        const t = Date.now();
         const r = await org.ask(question);
-        if (!r.found) return 'Nothing about that in the meetings everyone here may see.';
-        return `${r.answer}\nSources: ${r.sources.map((s) => `${s.ref} "${s.meetingTitle}" ${s.date ?? ''}${s.speaker ? ` (${s.speaker})` : ''}`).join('; ')}\n(Mention the meeting and date; don't read out the [K1]-style refs.)`;
+        logger.info({ found: r.found, error: r.error ?? null, sources: r.sources.length, ms: Date.now() - t }, 'past meetings question');
+        if (r.error) return "Meeting memory can't be reached right now – say so briefly and offer to try again; don't guess.";
+        if (!r.found) return 'Not found in the meetings everyone here may see. Say you could not find it – do not guess or invent.';
+        return `${r.answer}\nSources: ${r.sources.map((x) => `${x.ref} "${x.meetingTitle}" ${x.date ?? ''}${x.speaker ? ` (${x.speaker})` : ''}`).join('; ')}\n(Say which meeting and date; don't read out the [M1]/[K1]-style refs.)`;
       },
     });
     if (mongo) {
@@ -324,32 +363,6 @@ export default defineAgent<ProcData>({
           return hits.length ? fence('DOCUMENT EXCERPTS', hits.map((h) => h.text).join('\n\n')) : 'Nothing relevant found in the meeting documents.';
         },
       });
-      const searchHistory = historySearcher(mongo.db, {
-        apiKeys,
-        model: cfg.EMBEDDING_MODEL,
-        dims: cfg.EMBEDDING_DIMS,
-        meetingCode: memoryCodes,
-      });
-      tools['lookup_commitments'] = llm.tool({
-        description:
-          'List decisions, tasks (owner, due date, open/done/overdue) and risks from earlier sessions of THIS meeting and the meeting ' +
-          'it follows up on. Use for "who owns …", "what did we decide about …", "what is still pending", "what progress was made".',
-        parameters: z.object({}),
-        execute: async () => {
-          const ledger = await commitmentsLedger(mongo!.db, memoryCodes(), ctx.job.id);
-          return ledger ? fence('EARLIER DECISIONS, TASKS AND RISKS', ledger) : 'No earlier sessions with notes.';
-        },
-      });
-      tools['search_meeting_history'] = llm.tool({
-        description:
-          'Search earlier sessions of THIS meeting (and of the meeting it follows up on) for what was said, decided or assigned. ' +
-          'Use when someone asks about a previous session ("last week", "last time") and the answer is not in your instructions.',
-        parameters: z.object({ query: z.string().describe('What to look for, e.g. "database decision"') }),
-        execute: async ({ query }) => {
-          const hits = await searchHistory(query);
-          return hits.length ? fence('EARLIER DISCUSSION', hits.map((h) => `[${h.date}, ${h.kind}] ${h.text}`).join('\n\n')) : 'No matching discussion found in earlier sessions of this meeting.';
-        },
-      });
     }
     tools['look_at_screen'] = llm.tool({
       description:
@@ -363,6 +376,36 @@ export default defineAgent<ProcData>({
         w.watcher.markAnalysed();
         const view = obs ?? screenIntel.latest;
         return view ? fence('SHARED SCREEN', renderScreen({ sharing: w.name, observations: [view] }, 1)) : 'I could not look at the screen just now.';
+      },
+    });
+    tools['look_at_participant'] = llm.tool({
+      description:
+        "Look at a participant's camera right now (only people who allowed the AI to see their camera). Use when someone asks " +
+        'what a person is doing or showing ("what is Ravi doing?", "can you see my whiteboard?", "look at what I am holding up"). ' +
+        'Answer from the returned evidence: say what is observed, and present any interpretation as a guess. Never comment on ' +
+        "someone's looks, identity, emotions or intentions.",
+      parameters: z.object({
+        person: z.string().describe('Name of the participant to look at; "" for the person who asked'),
+        question: z.string().describe('What they want to know, in their words'),
+      }),
+      execute: async ({ person, question }) => {
+        const wanted = person.trim().toLowerCase();
+        const target =
+          [...cameraWatchers.entries()].find(([, w]) => wanted && (w.name.toLowerCase() === wanted || w.name.toLowerCase().split(/\s+/)[0] === wanted)) ??
+          (wanted ? undefined : [...cameraWatchers.entries()].find(([id]) => id === lastSpeaker?.identity));
+        if (!target) {
+          const known = [...ctx.room.remoteParticipants.values()].find((p) => isHuman(p) && nameOf(p).toLowerCase().startsWith(wanted || '\u0000'));
+          if (known && !cameraAllowed(known)) return `${nameOf(known)} has not allowed you to see their camera, so you cannot tell. Say so; they can allow it in the meeting.`;
+          if (known && cameraAllowed(known)) return `${nameOf(known)}'s camera is off or no picture has arrived yet.`;
+          return cameraWatchers.size ? `Cameras you may see: ${[...cameraWatchers.values()].map((w) => w.name).join(', ')}. Ask whom they mean.` : 'Nobody has allowed you to see their camera.';
+        }
+        const [identity, w] = target;
+        if (!w.watcher.latest || Date.now() - w.watcher.latestAt > 10_000) return `No current picture from ${w.name}'s camera (it may be off or frozen).`;
+        const obs = await cameraIntel.analyse(w.watcher.latest, w.name, 'request', question);
+        w.watcher.markAnalysed();
+        const seen = obs ? cameraIntel.all(w.name) : cameraIntel.all(w.name);
+        logger.info({ who: identity, looked: !!obs }, 'looked at a camera on request');
+        return seen.length ? fence(`${w.name.toUpperCase()}'S CAMERA`, renderCamera(seen, 3)) : 'I could not look at the camera just now.';
       },
     });
     tools['jira_issue'] = llm.tool({
@@ -401,9 +444,11 @@ export default defineAgent<ProcData>({
         .join('\n\n');
     let baseInstructions = composeBase();
     let latestNotes = '';
+    /** Notable things participants showed on camera (only those who allowed it), latest last. */
+    let cameraNotes = '';
     const refreshInstructions = () =>
       assistant
-        .updateInstructions(`${baseInstructions}\n\n${notesSection(latestNotes)}`)
+        .updateInstructions(`${baseInstructions}\n\n${notesSection(latestNotes)}${cameraNotes ? `\n\n${fence('WHAT PARTICIPANTS SHOWED ON CAMERA (observed vs inferred is labelled)', cameraNotes)}` : ''}`)
         .catch(() => {});
     const assistant = new voice.Agent({ instructions: `${baseInstructions}\n\n${notesSection('')}`, tools });
 
@@ -533,6 +578,65 @@ export default defineAgent<ProcData>({
       screenIntel.setSharing(name);
       logger.info({ who: p.identity }, 'watching shared screen (allowed by the sharer)');
     };
+    // ---------- cameras (consent-based; looks on request, or on meaningful change when the host enables it) ----------
+    const cameraPolicy = (): CameraPolicy => ({ ...DEFAULT_CAMERA_POLICY, ...((behaviour as Behaviour | null)?.camera ?? {}) });
+    const cameraIntel = new CameraIntel({
+      call: structured,
+      policy: cameraPolicy,
+      transcript: () => transcript.all,
+      onUpdate: () => {
+        const notable = [...cameraWatchers.values()].flatMap((w) => cameraIntel.all(w.name)).filter((o) => !o.nothingToReport && o.observed).sort((a, b) => a.at.localeCompare(b.at));
+        cameraNotes = renderCamera(notable, 4);
+        void refreshInstructions();
+      },
+      onError: (err) => logger.warn({ err }, 'camera analysis failed'),
+    });
+    const cameraWatchers = new Map<string, { watcher: ScreenWatcher; name: string }>();
+    /** Everyone sees whether (and how) the AI looks at cameras: the agent's own participant attribute. */
+    let visionShown = '';
+    const publishVision = () => {
+      const p = cameraPolicy();
+      const state = JSON.stringify({
+        camera: !p.enabled ? 'off' : p.continuous ? 'continuous' : 'on_request',
+        cameras: [...cameraWatchers.values()].map((w) => w.name),
+        screen: screenPolicy().enabled && screenWatchers.size ? [...screenWatchers.values()].map((w) => w.name) : [],
+      });
+      if (state === visionShown) return;
+      visionShown = state;
+      void ctx.room.localParticipant?.setAttributes({ 'aumeet.vision': state }).catch(() => {});
+    };
+    const stopCamera = (identity: string) => {
+      const w = cameraWatchers.get(identity);
+      if (!w) return;
+      w.watcher.close();
+      cameraIntel.forget(w.name);
+      cameraWatchers.delete(identity);
+      publishVision();
+    };
+    /** Subscribe to a camera only when its owner allowed the AI to see it. */
+    const syncCamera = (p: RemoteParticipant) => {
+      if (!isHuman(p)) return;
+      for (const pub of p.trackPublications.values()) {
+        if (pub.source !== TrackSource.SOURCE_CAMERA) continue;
+        const want = cameraAllowed(p) && cameraPolicy().enabled;
+        if (pub.subscribed !== want) pub.setSubscribed(want);
+        if (!want) stopCamera(p.identity);
+      }
+    };
+    const watchCamera = (track: RemoteTrack, p: RemoteParticipant) => {
+      if (!cameraAllowed(p)) return;
+      stopCamera(p.identity);
+      const name = nameOf(p);
+      const watcher = new ScreenWatcher(track, {
+        sampleMs: 1500,
+        changeThreshold: () => cameraPolicy().changeThreshold,
+        // Only analysed when the host enabled continuous looks (and within the limits); otherwise just kept for requests.
+        onChange: async (img) => (cameraIntel.allowed(name, 'change') ? !!(await cameraIntel.analyse(img, name, 'change')) : false),
+      });
+      cameraWatchers.set(p.identity, { watcher, name });
+      publishVision();
+      logger.info({ who: p.identity }, 'camera visible to the AI (allowed by the participant)');
+    };
     // ---------- Jira issues from the conversation ----------
     const desk = mongo
       ? new IssueDesk({
@@ -574,7 +678,8 @@ export default defineAgent<ProcData>({
       brain: geminiBrain(structured),
       behaviour: () => behaviour,
       facilitator: () => prep.facilitator,
-      prep: () => renderPrep(prep),
+      // The brain sees the same organisational knowledge as the voice (earlier decisions, owners, deadlines, explanations).
+      prep: () => [renderPrep(prep), memoryOn() ? org.render() : ''].filter(Boolean).join('\n\n'),
       learning: () => learning,
       insights: () => analyzer.insights,
       transcript: () => transcript.all,
@@ -632,8 +737,35 @@ export default defineAgent<ProcData>({
       if (m.type === 'llm_metrics' && typeof m.ttftMs === 'number') voiceMeter.stage('llm', m.ttftMs);
       if (m.type === 'tts_metrics' && typeof m.ttfbMs === 'number') voiceMeter.stage('tts', m.ttfbMs);
     });
+    // ---------- reply reliability: a requested reply must be heard, or the room is told it failed ----------
+    const AI_STATUS_TOPIC = 'aumeet.ai-status';
+    const notifyStatus = (state: 'error' | 'ok', reason: string) =>
+      ctx.room.localParticipant
+        ?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'ai-status', state, reason, at: Date.now() })), { topic: AI_STATUS_TOPIC, reliable: true })
+        .catch(() => {});
+    let replyWatch: NodeJS.Timeout | null = null;
+    const watchReply = (what: string) => {
+      if (replyWatch) clearTimeout(replyWatch);
+      const ms = (behaviour as Behaviour | null)?.voice?.replyTimeoutMs ?? 15_000;
+      replyWatch = setTimeout(() => {
+        replyWatch = null;
+        voiceMeter.note('reply_timeout');
+        logger.warn({ what, ms }, 'reply did not start in time');
+        notifyStatus('error', 'reply_timeout');
+      }, ms);
+    };
+    const replyStarted = () => {
+      if (replyWatch) clearTimeout(replyWatch);
+      replyWatch = null;
+    };
+    ctx.addShutdownCallback(async () => replyStarted());
+
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
-      if (ev.newState === 'speaking') voiceMeter.agentSpeaking();
+      if (ev.newState === 'speaking') {
+        voiceMeter.agentSpeaking();
+        voiceMeter.note('answered');
+        replyStarted();
+      }
       if (ev.oldState === 'speaking' && ev.newState !== 'speaking') voiceMeter.agentStopped();
       if (ev.oldState === 'thinking' && (ev.newState === 'listening' || ev.newState === 'idle')) voiceMeter.replyCancelled();
       if (ev.oldState === 'speaking' && ev.newState !== 'speaking') {
@@ -658,7 +790,21 @@ export default defineAgent<ProcData>({
         });
       }
     });
-    session.on(voice.AgentSessionEventTypes.Error, (ev) => logger.error({ err: ev.error }, 'session error'));
+    session.on(voice.AgentSessionEventTypes.Error, (ev) => {
+      logger.error({ err: ev.error }, 'session error');
+      const recoverable = (ev.error as { recoverable?: boolean } | undefined)?.recoverable;
+      if (recoverable === false) {
+        voiceMeter.note('reply_failed');
+        replyStarted();
+        notifyStatus('error', 'reply_failed');
+      }
+    });
+    // Tools a reply used (they add seconds: "why was that answer slow?").
+    session.on(voice.AgentSessionEventTypes.FunctionToolsExecuted, (ev) => {
+      const names = ((ev as { functionCalls?: Array<{ name?: string }> }).functionCalls ?? []).map((c) => c.name ?? '?');
+      for (const n of names) voiceMeter.note(`tool_${n}`);
+      logger.info({ tools: names }, 'reply used tools');
+    });
 
     // Serialise chat-context updates so concurrent speakers can't lose each other's lines.
     let ctxQueue: Promise<void> = Promise.resolve();
@@ -675,7 +821,26 @@ export default defineAgent<ProcData>({
 
     // ---------- reacting to speech ----------
     /** Replies wait until the person has finished their turn (turngate.ts); the pause length is an AI setting. */
-    const turnGate = new TurnGate({ pauseMs: () => (behaviour as Behaviour | null)?.limits.pauseMs ?? 1800 });
+    const turnGate = new TurnGate({
+      pauseMs: () => (behaviour as Behaviour | null)?.limits.pauseMs ?? 1800,
+      maxWaitMs: () => (behaviour as Behaviour | null)?.voice?.maxTurnWaitMs ?? 8000,
+    });
+    /** Resolves when the AI is free (listening/idle) or after `ms`; true if it became free. */
+    const waitUntilIdle = (ms: number) =>
+      new Promise<boolean>((resolve) => {
+        if (agentIdle()) return resolve(true);
+        const t = setTimeout(() => {
+          session.off(voice.AgentSessionEventTypes.AgentStateChanged, onState);
+          resolve(agentIdle());
+        }, ms);
+        const onState = () => {
+          if (!agentIdle()) return;
+          clearTimeout(t);
+          session.off(voice.AgentSessionEventTypes.AgentStateChanged, onState);
+          resolve(true);
+        };
+        session.on(voice.AgentSessionEventTypes.AgentStateChanged, onState);
+      });
     /** The language of each person's latest words (a reply uses the language of the whole turn). */
     const languageBy = new Map<string, string>();
     const onSpeechStart = (p: RemoteParticipant) => {
@@ -715,6 +880,7 @@ export default defineAgent<ProcData>({
       moderator.lineAdded();
       if (language) lastLanguage = language;
       if (language) languageBy.set(p.identity, language);
+      voiceMeter.note('utterance');
       const line = transcript.all[transcript.all.length - 1]!;
 
       // A reply to this person is already waiting for the end of their turn: this line is part of that turn.
@@ -732,7 +898,17 @@ export default defineAgent<ProcData>({
           const lang = languageBy.get(p.identity) || language;
           voiceOut.updateOptions({ language: voiceLanguage(lang) });
           voiceMeter.replyRequested('answer', p.identity);
-          session.generateReply({ instructions: replyInstruction(who, languageName(lang), why), allowInterruptions: true });
+          voiceMeter.note('answer_requested');
+          logger.info({ line: line.id, who, why }, 'answering');
+          watchReply('answer');
+          try {
+            session.generateReply({ instructions: replyInstruction(who, languageName(lang), why), allowInterruptions: true });
+          } catch (err) {
+            replyStarted();
+            voiceMeter.note('reply_failed');
+            logger.error({ err, line: line.id }, 'could not start a reply');
+            notifyStatus('error', 'reply_failed');
+          }
         });
       };
 
@@ -741,10 +917,14 @@ export default defineAgent<ProcData>({
         try {
           const r = await desk.handle(line, { identity: p.identity, name: who, userId: voice === null ? userIdOf(p) : null });
           if (r.acted) {
-            if (r.say && agentIdle()) {
+            if (r.say && (agentIdle() || (await waitUntilIdle(8000)))) {
               voiceOut.updateOptions({ language: voiceLanguage(language) });
               voiceMeter.replyRequested('jira', p.identity);
+              watchReply('jira');
               session.say(r.say, { allowInterruptions: true });
+            } else if (r.say) {
+              voiceMeter.note('busy_skipped');
+              logger.warn({ line: line.id }, 'issue reply not spoken: the AI stayed busy');
             }
             return;
           }
@@ -758,27 +938,50 @@ export default defineAgent<ProcData>({
       if (!behaviour) return;
 
       // Otherwise the model judges from context: follow-up, misheard name, question to the room.
+      const routeArgs = () => ({
+        line,
+        recent: transcript.all.slice(-12),
+        behaviour: behaviour as Behaviour,
+        answerRoomQuestions: prep.replyMode === 'any',
+        lastAnswer:
+          lastAgentReplyAt !== null && lastAddressedName
+            ? { to: lastAddressedName, text: lastAgentText, secondsAgo: Math.round((Date.now() - lastAgentReplyAt) / 1000) }
+            : null,
+        participants: [...people.values()].map((x) => x.name),
+        peoplePresent: presentNames().length,
+      });
+      let d: Awaited<ReturnType<typeof route>>;
       try {
-        const d = await route({
-          line,
-          recent: transcript.all.slice(-12),
-          behaviour,
-          answerRoomQuestions: prep.replyMode === 'any',
-          lastAnswer:
-            lastAgentReplyAt !== null && lastAddressedName
-              ? { to: lastAddressedName, text: lastAgentText, secondsAgo: Math.round((Date.now() - lastAgentReplyAt) / 1000) }
-              : null,
-          participants: [...people.values()].map((x) => x.name),
-          peoplePresent: presentNames().length,
-        });
-        logger.debug({ respond: d.respond, kind: d.kind, reason: d.reason }, 'route');
-        // Only if nobody has said anything since and the AI is free – otherwise the moment has passed.
-        const latest = transcript.all.filter((u) => !u.isAgent).at(-1);
-        if (!d.respond || latest?.id !== line.id || !agentIdle()) return;
-        answer(d.kind === 'follow_up' ? 'following up on your last answer' : d.kind === 'room_question' ? 'they asked the room a question you can answer' : 'they are talking to you');
-      } catch (err) {
-        logger.debug({ err }, 'routing failed');
+        d = await route(routeArgs());
+      } catch (first) {
+        // One retry: a failed decision must not silently swallow a question.
+        try {
+          d = await route(routeArgs());
+        } catch (err) {
+          voiceMeter.note('route_failed');
+          logger.warn({ err, firstErr: String((first as Error)?.message ?? first).slice(0, 160), line: line.id }, 'could not decide whether to answer');
+          return;
+        }
       }
+      logger.info({ line: line.id, respond: d.respond, kind: d.kind, reason: d.reason }, 'line routed');
+      if (!d.respond) {
+        voiceMeter.note('not_addressed');
+        return;
+      }
+      // Someone ELSE spoke since: the moment has passed. (The same person continuing is part of this turn.)
+      const otherSince = transcript.all.some((u) => !u.isAgent && u.id > line.id && u.speakerId !== line.speakerId);
+      if (otherSince) {
+        voiceMeter.note('moment_passed');
+        logger.info({ line: line.id }, 'not answering: someone else spoke in the meantime');
+        return;
+      }
+      // Busy speaking: wait for the AI to finish (briefly) rather than drop the question.
+      if (!agentIdle() && !(await waitUntilIdle(8000))) {
+        voiceMeter.note('busy_skipped');
+        logger.warn({ line: line.id }, 'not answering: the AI stayed busy');
+        return;
+      }
+      answer(d.kind === 'follow_up' ? 'following up on your last answer' : d.kind === 'room_question' ? 'they asked the room a question you can answer' : 'they are talking to you');
     };
 
     // ---------- copilot feedback ----------
@@ -966,6 +1169,12 @@ export default defineAgent<ProcData>({
             moderator.humanSpeechEnded(p.identity);
           },
           onPartial: (text) => sendCaption(p, text, false),
+          onIssue: (issue) => {
+            voiceMeter.note(issue.kind);
+            const lvl = issue.kind === 'stt_gave_up' ? 'error' : issue.kind === 'duplicate_dropped' ? 'debug' : 'warn';
+            logger[lvl]({ who: p.identity, ...issue }, 'audio pipeline');
+            if (issue.kind === 'stt_gave_up') notifyStatus('error', 'transcription_failed');
+          },
           onUtterance: (text, lang, voice, speechMs) => {
             sendCaption(p, text, true);
             void onUtterance(p, text, lang, voice, speechMs);
@@ -1027,26 +1236,36 @@ export default defineAgent<ProcData>({
     ctx.room
       .on(RoomEvent.TrackSubscribed, (track, pub, p) => {
         if (pub.source === TrackSource.SOURCE_SCREENSHARE && track.kind === TrackKind.KIND_VIDEO) return watchScreen(track, p);
+        if (pub.source === TrackSource.SOURCE_CAMERA && track.kind === TrackKind.KIND_VIDEO) return watchCamera(track, p);
         listen(track, pub, p);
         greetOnce();
       })
       .on(RoomEvent.TrackPublished, (pub, p) => {
         if (pub.source === TrackSource.SOURCE_SCREENSHARE) syncScreen(p);
+        if (pub.source === TrackSource.SOURCE_CAMERA) syncCamera(p);
       })
       .on(RoomEvent.TrackUnpublished, (pub, p) => {
         if (pub.source === TrackSource.SOURCE_SCREENSHARE) stopWatching(p.identity);
+        if (pub.source === TrackSource.SOURCE_CAMERA) stopCamera(p.identity);
       })
       .on(RoomEvent.ParticipantAttributesChanged, (changed, p) => {
-        if (!(TRANSCRIBE_ATTR in changed || SHARED_ATTR in changed || SCREEN_ATTR in changed) || p.identity === ctx.room.localParticipant?.identity) return;
+        if (!(TRANSCRIBE_ATTR in changed || SHARED_ATTR in changed || SCREEN_ATTR in changed || CAMERA_ATTR in changed) || p.identity === ctx.room.localParticipant?.identity) return;
         const rp = ctx.room.remoteParticipants.get(p.identity);
         if (!rp) return;
         if (SCREEN_ATTR in changed || TRANSCRIBE_ATTR in changed) syncScreen(rp);
+        if (CAMERA_ATTR in changed || TRANSCRIBE_ATTR in changed) syncCamera(rp);
         if (!(TRANSCRIBE_ATTR in changed || SHARED_ATTR in changed)) return;
         if (SHARED_ATTR in changed) voices.forget(rp.identity);
         if (transcribeAllowed(rp)) relisten(rp); // also switches diarization on/off
         else stopListening(rp.identity);
       })
       .on(RoomEvent.RoomMetadataChanged, (metadata) => applyRoomSettings(metadata))
+      .on(RoomEvent.Reconnecting, () => logger.warn('room connection lost – reconnecting'))
+      .on(RoomEvent.Reconnected, () => {
+        logger.info('room connection restored');
+        voiceMeter.note('room_reconnected');
+        void sendInsights(analyzer.insights);
+      })
       .on(RoomEvent.DataReceived, (_payload, participant, _kind, topic) => {
         // The server (no participant) tells us a draft changed in the panel: reload it.
         if (topic === 'aumeet.issue' && !participant) void desk?.reload().catch(() => {});
@@ -1054,6 +1273,7 @@ export default defineAgent<ProcData>({
       .on(RoomEvent.TrackUnsubscribed, (_track, pub, p) => {
         if (pub.source === TrackSource.SOURCE_MICROPHONE) stopListening(p.identity);
         if (pub.source === TrackSource.SOURCE_SCREENSHARE) stopWatching(p.identity);
+        if (pub.source === TrackSource.SOURCE_CAMERA) stopCamera(p.identity);
       })
       .on(RoomEvent.ParticipantConnected, (p) => {
         if (emptyTimer) clearTimeout(emptyTimer);
@@ -1068,6 +1288,7 @@ export default defineAgent<ProcData>({
       .on(RoomEvent.ParticipantDisconnected, (p) => {
         stopListening(p.identity);
         stopWatching(p.identity);
+        stopCamera(p.identity);
         moderator.participantLeft(p.identity);
         turnGate.forget(p.identity);
         languageBy.delete(p.identity);
@@ -1086,6 +1307,7 @@ export default defineAgent<ProcData>({
       moderator.stop();
       for (const l of listeners.values()) l.close();
       for (const id of [...screenWatchers.keys()]) stopWatching(id);
+      for (const id of [...cameraWatchers.keys()]) stopCamera(id);
       listeners.clear();
       // Final notes + summary for the dashboard.
       try {
@@ -1093,6 +1315,12 @@ export default defineAgent<ProcData>({
         if (final.analyzedThrough > 0) await store?.save(final, [...people.values()], { ended: true });
       } catch (err) {
         logger.warn({ err }, 'final analysis failed');
+      }
+      await transcriptSink?.drain();
+      if (transcriptSink) {
+        for (let i = 0; i < transcriptSink.stats.retried; i++) voiceMeter.note('transcript_save_retried');
+        for (let i = 0; i < transcriptSink.stats.failed; i++) voiceMeter.note('transcript_save_failed');
+        await saveVoiceMetrics();
       }
       await usage.close();
       await mongo?.close();
@@ -1116,6 +1344,7 @@ export default defineAgent<ProcData>({
     for (const p of ctx.room.remoteParticipants.values()) {
       remember(p);
       syncScreen(p);
+      syncCamera(p);
       for (const pub of p.trackPublications.values()) {
         if (pub.track && !listeners.has(p.identity)) listen(pub.track as RemoteTrack, pub as RemoteTrackPublication, p);
       }

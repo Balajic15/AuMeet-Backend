@@ -13,6 +13,8 @@
 export interface TurnGateOptions {
   /** How long a trailing-off silence lasts before it counts as the end of the turn. */
   pauseMs: () => number;
+  /** The longest a reply waits in total (e.g. voice activity never reports the end): then it goes ahead. */
+  maxWaitMs?: () => number;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -23,6 +25,7 @@ interface Person {
   lastText: string;
   pending: (() => void) | null;
   timer: unknown;
+  deadline: unknown;
 }
 
 /** A finished sentence: ends in . ? ! … (also full-width / Devanagari forms), optionally followed by quotes. */
@@ -41,7 +44,7 @@ export class TurnGate {
   private get(id: string): Person {
     let p = this.people.get(id);
     if (!p) {
-      p = { speaking: false, lastText: '', pending: null, timer: null };
+      p = { speaking: false, lastText: '', pending: null, timer: null, deadline: null };
       this.people.set(id, p);
     }
     return p;
@@ -55,6 +58,8 @@ export class TurnGate {
   private run(id: string): void {
     const p = this.get(id);
     this.cancelTimer(p);
+    if (p.deadline !== null) this.clearTimer(p.deadline);
+    p.deadline = null;
     const fn = p.pending;
     p.pending = null;
     fn?.();
@@ -96,14 +101,25 @@ export class TurnGate {
 
   /** Answer this person once their turn is over (a newer request replaces an older one). */
   request(id: string, fn: () => void): void {
-    this.get(id).pending = fn;
+    const p = this.get(id);
+    p.pending = fn;
+    const max = this.o.maxWaitMs?.() ?? 0;
+    if (max > 0 && p.deadline === null) {
+      p.deadline = this.setTimer(() => {
+        p.deadline = null;
+        if (p.pending) this.run(id);
+      }, max);
+    }
     this.evaluate(id);
   }
 
   /** They left: drop what was waiting. */
   forget(id: string): void {
     const p = this.people.get(id);
-    if (p) this.cancelTimer(p);
+    if (p) {
+      this.cancelTimer(p);
+      if (p.deadline !== null) this.clearTimer(p.deadline);
+    }
     this.people.delete(id);
   }
 }

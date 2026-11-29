@@ -37,9 +37,9 @@ export class UsageMeter {
     this.timer.unref?.();
   }
 
-  add(u: UsageEvent): void {
+  add(u: UsageEvent & { provider?: string }): void {
     const day = new Date().toISOString().slice(0, 10);
-    const k = [day, u.task, u.model, u.keyId, this.hostId ?? ''].join('|');
+    const k = [day, u.task, u.model, u.keyId, this.hostId ?? '', u.provider ?? 'gemini'].join('|');
     const b = this.buckets.get(k) ?? { calls: 0, failures: 0, inputTokens: 0, outputTokens: 0, ms: 0, errors: {} };
     b.calls++;
     if (!u.ok) {
@@ -60,10 +60,10 @@ export class UsageMeter {
   }
 
   /** Totals collected since the last flush (for logs and tests). */
-  snapshot(): Array<{ day: string; task: string; model: string; keyId: number; hostId: string | null } & Bucket> {
+  snapshot(): Array<{ day: string; task: string; model: string; keyId: number; hostId: string | null; provider: string } & Bucket> {
     return [...this.buckets.entries()].map(([k, b]) => {
-      const [day, task, model, keyId, hostId] = k.split('|');
-      return { day: day!, task: task!, model: model!, keyId: Number(keyId), hostId: hostId || null, ...b };
+      const [day, task, model, keyId, hostId, provider] = k.split('|');
+      return { day: day!, task: task!, model: model!, keyId: Number(keyId), hostId: hostId || null, provider: provider || 'gemini', ...b };
     });
   }
 
@@ -75,7 +75,7 @@ export class UsageMeter {
       await this.db.collection('ai_usage').bulkWrite(
         rows.map((r) => ({
           updateOne: {
-            filter: { day: r.day, source: this.source, task: r.task, model: r.model, keyId: r.keyId, hostId: r.hostId },
+            filter: { day: r.day, source: this.source, provider: r.provider, task: r.task, model: r.model, keyId: r.keyId, hostId: r.hostId },
             update: {
               $inc: {
                 calls: r.calls, failures: r.failures, inputTokens: r.inputTokens, outputTokens: r.outputTokens, ms: r.ms,

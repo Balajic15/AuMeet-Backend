@@ -25,6 +25,8 @@ export const HAND_ATTR = 'aumeet.hand';
 export const TRANSCRIBE_ATTR = 'aumeet.transcribe';
 /** 'on' = I allow the AI to see my shared screen (asked when I start sharing). */
 export const SCREEN_ATTR = 'aumeet.screenAi';
+/** 'on' = this person allowed the AI to see their camera (off by default). */
+export const CAMERA_ATTR = 'aumeet.cameraAi';
 /** '1' = several people speak through this device (the AI separates their voices). */
 export const SHARED_ATTR = 'aumeet.shared';
 
@@ -44,6 +46,8 @@ export interface ParticipantView {
   transcribed: boolean;
   /** Allowed the AI to see their shared screen. */
   screenAi: boolean;
+  /** The AI may look at this person's camera (they allowed it). */
+  cameraAi: boolean;
   sharedDevice: boolean;
   camera?: VideoTrack;
   screen?: VideoTrack;
@@ -128,6 +132,7 @@ function toView(p: Participant, isLocal: boolean, hostIdentity: string | null): 
     handRaised: p.attributes?.[HAND_ATTR] === '1',
     transcribed: p.attributes?.[TRANSCRIBE_ATTR] !== 'off',
     screenAi: p.attributes?.[SCREEN_ATTR] === 'on',
+    cameraAi: p.attributes?.[CAMERA_ATTR] === 'on',
     sharedDevice: p.attributes?.[SHARED_ATTR] === '1',
     camera: cam?.track && !cam.isMuted ? (cam.track as VideoTrack) : undefined,
     screen: screen?.track && !screen.isMuted ? (screen.track as VideoTrack) : undefined,
@@ -146,6 +151,8 @@ export class RoomService implements OnDestroy {
   readonly messages = signal<ChatMessage[]>([]);
   readonly unread = signal(0);
   readonly audioBlocked = signal(false);
+  /** The AI could not answer or cannot transcribe (from the agent's status messages). */
+  readonly aiProblem = signal<{ reason: string; at: number } | null>(null);
   readonly endReason = signal<EndReason | null>(null);
   /** Latest AI meeting notes (decisions, tasks, questions), pushed by the agent. */
   readonly insights = signal<Insights | null>(null);
@@ -219,6 +226,16 @@ export class RoomService implements OnDestroy {
       .on(RoomEvent.ConnectionStateChanged, (s) => this.connection.set(s))
       .on(RoomEvent.AudioPlaybackStatusChanged, () => this.audioBlocked.set(!r.canPlaybackAudio))
       .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+        // The AI tells the room when a reply failed or it cannot hear someone (never fail silently).
+        if (topic === 'aumeet.ai-status' && participant?.isAgent) {
+          try {
+            const st = JSON.parse(new TextDecoder().decode(payload)) as { state?: string; reason?: string; at?: number };
+            if (st.state === 'error' && typeof st.reason === 'string') this.aiProblem.set({ reason: st.reason, at: Date.now() });
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
         if (topic !== REACTION_TOPIC || !participant) return;
         try {
           const { emoji } = JSON.parse(new TextDecoder().decode(payload)) as { emoji?: string };
@@ -334,6 +351,27 @@ export class RoomService implements OnDestroy {
   }
 
   /** Throws if the user cancels the browser's share picker – callers can ignore that. */
+  /** What the AI may look at right now (published by the agent): camera mode and whose cameras / screens. */
+  readonly aiVision = computed(() => {
+    this.participants(); // re-evaluated whenever participants or their attributes change
+    const agent = [...this.room.remoteParticipants.values()].find((p) => p.isAgent);
+    try {
+      const v = JSON.parse(agent?.attributes?.['aumeet.vision'] ?? 'null') as { camera: 'off' | 'continuous' | 'on_request'; cameras: string[]; screen: string[] } | null;
+      return v && (v.cameras.length || v.screen.length) ? v : null;
+    } catch {
+      return null;
+    }
+  });
+
+  /** Whether I allowed the AI to look at my camera (when asked "what is X doing?" – or on changes if the host enabled it). */
+  readonly cameraAiAllowed = signal(false);
+
+  async setCameraAi(on: boolean): Promise<void> {
+    this.cameraAiAllowed.set(on);
+    await this.room.localParticipant.setAttributes({ [CAMERA_ATTR]: on ? 'on' : 'off' });
+    this.refresh();
+  }
+
   /** Whether I allowed the AI to look at my shared screen. */
   readonly screenAiAllowed = signal(false);
 

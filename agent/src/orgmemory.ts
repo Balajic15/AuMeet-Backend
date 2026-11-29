@@ -16,7 +16,7 @@ import { fence } from './untrusted.js';
 
 export interface OrgThread {
   threadId: string;
-  kind: 'decision' | 'commitment' | 'update' | 'dependency' | 'issue';
+  kind: 'decision' | 'commitment' | 'update' | 'dependency' | 'issue' | 'explanation';
   project: string;
   title: string;
   state: string;
@@ -102,7 +102,7 @@ export class OrgMemory {
     const seen = new Set(existing.map((d) => d.text.trim().toLowerCase()));
     const out: EarlierItemRef[] = [];
     for (const t of this.threads) {
-      if (!t.flags.open || t.kind === 'decision' || t.kind === 'update' || seen.has(t.statement.trim().toLowerCase())) continue;
+      if (!t.flags.open || t.kind === 'decision' || t.kind === 'update' || t.kind === 'explanation' || seen.has(t.statement.trim().toLowerCase())) continue;
       seen.add(t.statement.trim().toLowerCase());
       out.push({
         ref: `E${existing.length + out.length + 1}`, kind: t.kind === 'commitment' ? 'task' : 'risk', text: t.statement, owner: t.owner, dueDate: t.dueDate,
@@ -125,14 +125,20 @@ export class OrgMemory {
     });
     return fence(
       'ORGANISATIONAL MEMORY (knowledge from earlier meetings everyone here may see; say which meeting and date)',
-      `When the discussion touches one of these, connect it – especially when someone contradicts an agreed decision, plans against an open dependency, or a commitment is overdue. For details, use ask_organisation_memory.\n${lines.join('\n')}`,
+      `When the discussion touches one of these, connect it – especially when someone contradicts an agreed decision, plans against an open dependency, or a commitment is overdue. For details or anything not listed here, use answer_from_past_meetings.\n${lines.join('\n')}`,
     );
   }
 
   /** A question asked in the room, answered from what everyone present may see, with sources. */
-  async ask(question: string): Promise<{ found: boolean; answer: string; sources: Array<{ ref: string; meetingTitle: string; date: string | null; speaker: string | null; excerpt: string }> }> {
-    const r = await this.o.internal('/memory/ask', { ...this.room(), question: question.slice(0, 500) });
-    if (r.status !== 200) return { found: false, answer: '', sources: [] };
-    return r.body as never;
+  async ask(question: string): Promise<{ found: boolean; answer: string; error?: string; sources: Array<{ ref: string; meetingTitle: string; date: string | null; speaker: string | null; excerpt: string }> }> {
+    // One retry: a question someone asked out loud deserves a second attempt before "can't reach memory".
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await this.o.internal('/memory/ask', { ...this.room(), question: question.slice(0, 500) });
+      if (r.status === 200) return { found: !!r.body['found'], answer: String(r.body['answer'] ?? ''), sources: (r.body['sources'] as never) ?? [] };
+      if (r.status > 0 && r.status < 500) return { found: false, answer: '', sources: [], error: `status ${r.status}` };
+      if (attempt === 0) await new Promise((res) => setTimeout(res, 600));
+      else return { found: false, answer: '', sources: [], error: r.status ? `status ${r.status}` : 'unreachable' };
+    }
+    return { found: false, answer: '', sources: [], error: 'unreachable' };
   }
 }

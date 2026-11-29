@@ -6,7 +6,8 @@ import { tokenFrom } from './session.js';
 import { createApp } from '../src/app.js';
 import { signInternal } from '../src/routes/internal.js';
 import { encryptSecret } from '../src/services/secrets.js';
-import { descriptionAdf } from '../src/integrations/jiraIssues.js';
+import { adfAddLinks, adfRemoveUrl, adfReplaceUrl, adfSetSection, adfToText, descriptionAdf } from "../src/integrations/jiraIssues.js";
+import { checkEvidenceFile } from '../src/services/evidenceFiles.js';
 
 vi.mock('../src/services/livekit.js', async (orig) => ({
   ...(await orig<typeof import('../src/services/livekit.js')>()),
@@ -42,7 +43,7 @@ beforeEach(async () => {
     const r = routes.find(([re]) => re.test(url));
     if (!r) return new Response(JSON.stringify({ errorMessages: ['unexpected ' + url] }), { status: 500 });
     const out = r[1](url, init);
-    return new Response(out.body === undefined ? '' : JSON.stringify(out.body), { status: out.status ?? 200 });
+    return new Response(out.status === 204 || out.body === undefined ? null : JSON.stringify(out.body), { status: out.status ?? 200 });
   });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -94,7 +95,7 @@ describe('creating Jira issues from meeting drafts', () => {
     expect(r.body.draft).toMatchObject({ status: 'created', jira: { key: 'SHOP-42', url: 'https://acme.atlassian.net/browse/SHOP-42' } });
     const create = calls.find((c) => /\/rest\/api\/3\/issue$/.test(c.url))!;
     const fields = JSON.parse(String(create.body)).fields;
-    expect(fields).toMatchObject({ project: { key: 'SHOP' }, issuetype: { name: 'Bug' }, priority: { name: 'High' }, assignee: { accountId: 'acc-ravi' }, labels: ['aumeet'] });
+    expect(fields).toMatchObject({ project: { key: 'SHOP' }, issuetype: { name: 'Bug' }, priority: { name: 'High' }, assignee: { accountId: 'acc-ravi' }, labels: ['aumeet', `aumeet-ref-${draftId}`] });
     expect(JSON.stringify(fields.description)).toContain('Steps to reproduce');
     const attach = calls.find((c) => /attachments/.test(c.url))!;
     expect(attach.headers['X-Atlassian-Token']).toBe('no-check');
@@ -164,5 +165,421 @@ describe('creating Jira issues from meeting drafts', () => {
     const adf = JSON.stringify(descriptionAdf('story', { userRole: 'a returning customer', goal: 'save my cart', benefit: 'I can buy later', acceptanceCriteria: ['Cart persists 30 days'] }));
     expect(adf).toContain('As a returning customer, I want save my cart, so that I can buy later.');
     expect(adf).toContain('Acceptance criteria');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Existing issues, links vs attachments, retries
+// ---------------------------------------------------------------------------------------------------------------
+
+const ISSUE_42 = {
+  id: '10042', key: 'SHOP-42',
+  fields: {
+    summary: 'Checkout fails with a card error', status: { name: 'In Progress' }, issuetype: { name: 'Bug' }, priority: { name: 'Medium' }, assignee: null, labels: ['web'],
+    created: '2026-11-26T11:00:00.000+0000', updated: '2026-11-27T09:00:00.000+0000',
+    description: {
+      type: 'doc', version: 1,
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Paying by card fails.' }] },
+        { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'Expected result' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Order is placed' }] },
+        { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'Links' }] },
+        { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Staging', marks: [{ type: 'link', attrs: { href: 'https://old.acme.dev/x' } }] }] }] }] },
+      ],
+    },
+    attachment: [{ id: '900', filename: 'old-screenshot.png', mimeType: 'image/png', size: 10, created: '2026-11-26T11:00:00.000+0000' }],
+  },
+};
+
+async function editDraft() {
+  const { host, code, draftId } = await setup();
+  const ins = await db().collection('issue_drafts').insertOne({
+    meetingCode: code, sessionId: 's1', hostId: host.id, requestedBy: { identity: 'guest:ravi', name: 'Ravi', userId: null }, type: 'bug', status: 'drafting', mode: 'edit',
+    fields: {}, missing: [], evidence: { decision: 'undecided', attachments: [] }, createdAt: new Date(), updatedAt: new Date(),
+  });
+  return { host, code, createDraftId: draftId, id: String(ins.insertedId) };
+}
+
+const jiraEdit = (): Array<[RegExp, Handler]> => [
+  [/issue\/SHOP-42\?fields=/, () => ({ body: ISSUE_42 })],
+  [/issue\/SHOP-42\/attachments/, () => ({ body: [{ id: '901', filename: 'screen.png' }] })],
+  [/\/rest\/api\/3\/issue\/SHOP-42$/, () => ({ status: 204 })],
+  [/\/rest\/api\/3\/attachment\/900$/, () => ({ status: 204 })],
+  [/search\/jql/, () => ({ body: { issues: [ISSUE_42, { ...ISSUE_42, key: 'SHOP-41', id: '10041', fields: { ...ISSUE_42.fields, summary: 'Checkout button misaligned' } }] } })],
+];
+const editRow = async () => (await db().collection('issue_drafts').findOne({ mode: 'edit' }))!;
+
+describe('editing existing Jira issues', () => {
+  it('finds candidates (several → nothing changes until one is chosen) and loads the chosen one', async () => {
+    const { id, code, host } = await editDraft();
+    routes = jiraEdit();
+    const found = await internal(`/issues/${id}/find`, { text: 'the checkout bug', createdWithinDays: 4 });
+    expect(found.status).toBe(200);
+    expect(found.body.candidates.map((c: { key: string }) => c.key)).toEqual(['SHOP-42', 'SHOP-41']);
+    const jql = JSON.parse(String(calls.find((c) => /search\/jql/.test(c.url))!.body)).jql as string;
+    expect(jql).toContain('project = "SHOP"');
+    expect(jql).toContain('created >= -4d');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    // The panel may only pick one of the suggestions.
+    expect((await request(app).post(`/api/meetings/${code}/issues/${id}/select`).set(host.auth).send({ key: 'SHOP-99' })).status).toBe(400);
+    const sel = await request(app).post(`/api/meetings/${code}/issues/${id}/select`).set(host.auth).send({ key: 'SHOP-42' });
+    expect(sel.status).toBe(200);
+    expect(sel.body.draft).toMatchObject({ mode: 'edit', target: { key: 'SHOP-42' }, original: { summary: 'Checkout fails with a card error', priority: 'Medium' } });
+    expect(sel.body.draft.original.attachments).toEqual([expect.objectContaining({ id: '900', filename: 'old-screenshot.png' })]);
+  });
+
+  it('updates only the requested fields and description section, keeps the rest, and never creates a new issue', async () => {
+    const { id } = await editDraft();
+    routes = jiraEdit();
+    await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
+    await db().collection('issue_drafts').updateOne({ mode: 'edit' }, { $set: { 'changes.priority': 'high', 'changes.sections.expected': 'Order is placed and a receipt is emailed' } });
+    // An edit draft is never turned into a new issue.
+    expect((await internal(`/issues/${id}/create`, { approver: { identity: 'guest:ravi' } })).status).toBe(409);
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi', name: 'Ravi' } });
+    expect(r.status).toBe(200);
+    expect(r.body.draft.status).toBe('applied');
+    const put = calls.find((c) => c.method === 'PUT')!;
+    const fields = JSON.parse(String(put.body)).fields;
+    expect(Object.keys(fields).sort()).toEqual(['description', 'priority']);
+    expect(fields.priority).toEqual({ name: 'High' });
+    const text = adfToText(fields.description);
+    expect(text).toContain('Paying by card fails.'); // untouched
+    expect(text).toContain('Order is placed and a receipt is emailed');
+    expect(text).toContain('https://old.acme.dev/x'); // links untouched
+    expect(calls.some((c) => /\/rest\/api\/3\/issue$/.test(c.url))).toBe(false);
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    // Applying again changes nothing more.
+    const n = calls.length;
+    expect((await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } })).body.draft.status).toBe('applied');
+    expect(calls.length).toBe(n);
+  });
+
+  it('only the requester or the host may apply an edit', async () => {
+    const { id } = await editDraft();
+    routes = jiraEdit();
+    await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
+    await db().collection('issue_drafts').updateOne({ mode: 'edit' }, { $set: { 'changes.summary': 'x' } });
+    expect((await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:mallory' } })).status).toBe(403);
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('changes a link without touching images, and replaces an attachment (upload first, then remove the old one) once', async () => {
+    const { id } = await editDraft();
+    routes = jiraEdit();
+    await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
+    await db().collection('issue_attachments').insertOne({ _id: 'new1' as never, draftId: id, meetingCode: 'x', name: 'screen.png', mime: 'image/png', size: 4, data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) });
+    await db().collection('issue_drafts').updateOne(
+      { mode: 'edit' },
+      { $set: { linkOps: [{ op: 'replace', oldUrl: 'https://old.acme.dev/x', url: 'https://new.acme.dev/x', done: false }], attachmentOps: [{ op: 'replace', localId: 'new1', filename: 'screen.png', jiraAttachmentId: '900', done: false }] } },
+    );
+    // Removing the old file fails the first time: the retry must not upload the new one again.
+    let failDelete = true;
+    routes = [[/\/rest\/api\/3\/attachment\/900$/, () => (failDelete ? ((failDelete = false), { status: 400, body: { errorMessages: ['busy'] } }) : { status: 204 })], ...jiraEdit()];
+    const first = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(first.status).toBeGreaterThanOrEqual(400);
+    expect((await editRow())['status']).toBe('failed');
+    const second = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(second.status).toBe(200);
+    expect(second.body.draft.status).toBe('applied');
+    expect(calls.filter((c) => /issue\/SHOP-42\/attachments/.test(c.url))).toHaveLength(1); // uploaded once
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(2); // failed once, then removed
+    const puts = calls.filter((c) => c.method === 'PUT');
+    expect(puts).toHaveLength(1); // the link change was saved once, not again on retry
+    const doc = JSON.stringify(JSON.parse(String(puts[0]!.body)).fields.description);
+    expect(doc).toContain('https://new.acme.dev/x');
+    expect(doc).not.toContain('https://old.acme.dev/x');
+    expect(doc).not.toContain('screen.png'); // the image is an attachment, never a URL in the description
+  });
+
+  it('refuses to change a link that is not in the issue (nothing invented)', async () => {
+    const { id } = await editDraft();
+    routes = jiraEdit();
+    await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
+    await db().collection('issue_drafts').updateOne({ mode: 'edit' }, { $set: { linkOps: [{ op: 'replace', oldUrl: 'https://nowhere.dev', url: 'https://new.acme.dev', done: false }] } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBe(422);
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('an upload while editing is added (existing files stay), or replaces the file asked for', async () => {
+    const { id, code, host } = await editDraft();
+    const add = await request(app).post(`/api/meetings/${code}/issues/${id}/attachments`).set(host.auth).attach('file', Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]), 'new.png');
+    expect(add.status).toBe(201);
+    await db().collection('issue_drafts').updateOne({ mode: 'edit' }, { $set: { pendingReplace: '900' } });
+    await request(app).post(`/api/meetings/${code}/issues/${id}/attachments`).set(host.auth).attach('file', Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'replacement.jpg');
+    const d = await editRow();
+    expect(d['attachmentOps']).toEqual([
+      expect.objectContaining({ op: 'add', filename: 'new.png' }),
+      expect.objectContaining({ op: 'replace', filename: 'replacement.jpg', jiraAttachmentId: '900' }),
+    ]);
+    expect(d['pendingReplace']).toBeUndefined();
+  });
+});
+
+describe('attachments and retries', () => {
+  it('identifies evidence files by content and refuses the rest', async () => {
+    expect(checkEvidenceFile('a.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]))).toEqual({ mime: 'image/png', kind: 'image' });
+    expect(checkEvidenceFile('clip.webm', Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0]))).toMatchObject({ kind: 'video' });
+    expect(checkEvidenceFile('run.log', Buffer.from('ERROR at line 4\n'))).toMatchObject({ kind: 'text', mime: 'text/plain' });
+    expect(checkEvidenceFile('evil.png', Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03]))).toHaveProperty('error'); // an .exe named .png
+    expect(checkEvidenceFile('macro.docx', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0]))).toHaveProperty('error');
+    const { draftId, host, code } = await setup();
+    const exe = await request(app).post(`/api/meetings/${code}/issues/${draftId}/attachments`).set(host.auth).attach('file', Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03]), 'shot.png');
+    expect(exe.status).toBe(415);
+  });
+
+  it('a create that failed unclearly is not repeated when Jira had created the issue after all', async () => {
+    const { draftId } = await setup();
+    let created = false;
+    routes = [
+      [/\/rest\/api\/3\/issue$/, () => ((created = true), { status: 504, body: { errorMessages: ['gateway timeout'] } })],
+      [/search\/jql/, (_u, init) => (String(init.body).includes('aumeet-ref-') && created ? { body: { issues: [{ key: 'SHOP-50', id: '10050', fields: { summary: 'x' } }] } } : { body: { issues: [] } })],
+      ...jiraOk(),
+    ];
+    const first = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    expect(first.status).toBeGreaterThanOrEqual(400);
+    const creates = calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url)).length;
+    const retry = await internal(`/issues/${draftId}/create`, { approver: { identity: 'guest:ravi' } });
+    expect(retry.body.draft.jira.key).toBe('SHOP-50');
+    expect(calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url)).length).toBe(creates); // no second create
+  });
+
+  it('description helpers change only what they are asked to', () => {
+    const doc = ISSUE_42.fields.description as never;
+    expect(adfToText(adfSetSection(doc, 'environment', 'staging, Chrome 131'))).toMatch(/Paying by card fails[\s\S]*Environment[\s\S]*staging, Chrome 131/);
+    expect(adfReplaceUrl(doc, 'https://nope.dev', 'https://x.dev').replaced).toBe(0);
+    expect(adfRemoveUrl(doc, 'https://old.acme.dev/x').removed).toBe(1);
+    const added = adfToText(adfAddLinks(doc, [{ url: 'https://a.dev/1' }, { url: 'javascript:alert(1)' }]));
+    expect(added).toContain('https://a.dev/1');
+    expect(added).not.toContain('javascript');
+    expect(adfToText(doc)).not.toContain('https://a.dev/1'); // the original is not modified
+  });
+
+  it('writes requested links into a new issue and nothing else', () => {
+    const adf = JSON.stringify(descriptionAdf('bug', { summary: 'x', actual: 'y', links: [{ url: 'https://ok.dev/a', label: 'Logs' }, { url: 'ftp://no.dev' }] }));
+    expect(adf).toContain('https://ok.dev/a');
+    expect(adf).not.toContain('ftp://no.dev');
+  });
+});
+
+describe('natural-language Jira operations, validated against Jira', () => {
+  const people = [
+    { accountId: '5b10a2844c20165700ede21g', displayName: 'Ravi Kumar', emailAddress: 'ravi@acme.dev' },
+    { accountId: '5b10ac8d82e05b22cc7d4ef5', displayName: 'Ravi Shankar', emailAddress: 'ravi.s@acme.dev' },
+    { accountId: '12345', displayName: 'Mia Chen' },
+  ];
+  const versions = [
+    { id: '1', name: 'Release 1.4', released: true },
+    { id: '2', name: 'Release 2.0', released: false },
+    { id: '3', name: 'Release 2.1', released: false },
+    { id: '9', name: 'Old', released: true, archived: true },
+  ];
+  const ops = (): Array<[RegExp, Handler]> => [
+    [/user\/assignable\/search/, (u) => {
+      const q = new URL(u).searchParams;
+      if (q.get('accountId')) return { body: people.filter((p) => p.accountId === q.get('accountId')) };
+      const w = (q.get('query') ?? '').toLowerCase();
+      return { body: people.filter((p) => p.displayName.toLowerCase().includes(w) || p.emailAddress?.includes(w)) };
+    }],
+    [/project\/SHOP\/versions/, () => ({ body: versions })],
+    [/project\/SHOP\/components/, () => ({ body: [{ id: '10', name: 'Checkout' }, { id: '11', name: 'Payments' }] })],
+    [/issue\/SHOP-42\/transitions/, (_u, init) => (init.method === 'POST' ? { status: 204 } : { body: { transitions: [{ id: '31', name: 'Start review', to: { name: 'In Review' } }, { id: '41', name: 'Done', to: { name: 'Done' } }] } })],
+    [/issue\/SHOP-42\/comment/, () => ({ status: 201, body: { id: '777' } })],
+    [/\/rest\/api\/3\/project\/SHOP$/, () => ({ body: { id: '10000', key: 'SHOP' } })],
+    [/\/rest\/api\/3\/version$/, (_u, init) => ({ status: 201, body: { id: '50', name: JSON.parse(String(init.body)).name } })],
+    ...jiraEdit(),
+  ];
+  const loaded = async (changes: Record<string, unknown>) => {
+    // A second draft in the same test reuses the host and meeting.
+    const first = await db().collection('issue_drafts').findOne({ mode: 'edit' });
+    const id = first
+      ? String((await db().collection('issue_drafts').insertOne({ ...first, _id: new mongoose.Types.ObjectId(), changes: {}, status: 'drafting', progress: {}, problems: [] })).insertedId)
+      : (await editDraft()).id;
+    routes = ops();
+    await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
+    await db().collection('issue_drafts').updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: Object.fromEntries(Object.entries(changes).map(([k, v]) => [`changes.${k}`, v])) });
+    return id;
+  };
+  const setChange = (id: string, k: string, v: unknown) => db().collection('issue_drafts').updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: { [`changes.${k}`]: v } });
+  const putFields = () => JSON.parse(String(calls.find((c) => c.method === 'PUT')!.body)).fields;
+
+  it('loads the project versions and workflow so "the next version" can be understood', async () => {
+    await loaded({});
+    const o = (await editRow())['original'];
+    expect(o.projectVersions.map((v: { name: string }) => v.name)).toEqual(['Release 2.0', 'Release 2.1', 'Release 1.4']);
+    expect(o.statusesAvailable).toEqual(['In Review', 'Done']);
+  });
+
+  it('assigns by name only when exactly one assignable person matches; several -> a question with the options', async () => {
+    const id = await loaded({ assignee: 'Ravi' });
+    const v = await internal(`/issues/${id}/validate`, {});
+    expect(v.body.problems).toEqual([expect.objectContaining({ field: 'assignee', options: ['Ravi Kumar <ravi@acme.dev>', 'Ravi Shankar <ravi.s@acme.dev>'] })]);
+    // Saving is refused while it is unclear.
+    const blocked = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(blocked.status).toBe(422);
+    expect(blocked.body.details.problems).toHaveLength(1);
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    await setChange(id, 'assignee', 'ravi@acme.dev');
+    const ok = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(ok.status).toBe(200);
+    expect(putFields()).toEqual({ assignee: { accountId: '5b10a2844c20165700ede21g' } }); // nothing else touched
+    expect(ok.body.changes).toContain('assignee: "unassigned" → "Ravi Kumar"');
+  });
+
+  it('assigns by Jira account id after checking it is assignable, and reports an unknown one', async () => {
+    const id = await loaded({ assignee: '12345' });
+    expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
+    await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(putFields()).toEqual({ assignee: { accountId: '12345' } });
+    const assignCheck = calls.find((c) => /assignable\/search/.test(c.url))!.url;
+    expect(assignCheck).toContain('issueKey=SHOP-42');
+    expect(assignCheck).toContain('accountId=12345');
+    const id2 = await loaded({ assignee: '99999' });
+    expect((await internal(`/issues/${id2}/validate`, {})).body.problems[0]).toMatchObject({ field: 'assignee' });
+  });
+
+  it('keeps Fix Version and Affects Version apart and only uses versions that exist', async () => {
+    const id = await loaded({ fixVersions: { op: 'set', names: ['release 2.0'] }, affectedVersions: { op: 'add', names: ['1.4'] } });
+    expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBe(200);
+    expect(putFields()).toEqual({ fixVersions: [{ id: '2' }], versions: [{ id: '1' }] });
+  });
+
+  it('an ambiguous or missing version is asked about; a confirmed new version is created once', async () => {
+    const id = await loaded({ fixVersions: { op: 'set', names: ['Release 2'] } });
+    expect((await internal(`/issues/${id}/validate`, {})).body.problems[0]).toMatchObject({ field: 'fixVersions', options: ['Release 2.0', 'Release 2.1'] });
+    await setChange(id, 'fixVersions', { op: 'set', names: ['Release 3.0'] });
+    const missing = (await internal(`/issues/${id}/validate`, {})).body.problems[0];
+    expect(missing.message).toContain('There is no version "Release 3.0" in project SHOP');
+    expect(calls.some((c) => /\/rest\/api\/3\/version$/.test(c.url))).toBe(false); // never created without being asked
+    await setChange(id, 'createVersions', ['Release 3.0']);
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBe(200);
+    expect(calls.filter((c) => /\/rest\/api\/3\/version$/.test(c.url))).toHaveLength(1);
+    expect(JSON.parse(String(calls.find((c) => /\/rest\/api\/3\/version$/.test(c.url))!.body))).toEqual({ name: 'Release 3.0', projectId: 10000 });
+    expect(putFields()).toEqual({ fixVersions: [{ id: '50' }] });
+  });
+
+  it('moves the issue through the workflow and comments once, and returns the issue as Jira has it now', async () => {
+    const id = await loaded({ status: 'in review', comment: 'Fixed in build 512, please verify.', components: { op: 'add', names: ['payments'] } });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBe(200);
+    expect(putFields()).toEqual({ components: [{ id: '11' }] });
+    const move = calls.find((c) => /transitions/.test(c.url) && c.method === 'POST')!;
+    expect(JSON.parse(String(move.body))).toEqual({ transition: { id: '31' } });
+    expect(calls.filter((c) => /issue\/SHOP-42\/comment/.test(c.url))).toHaveLength(1);
+    expect(r.body.draft.result).toMatchObject({ summary: 'Checkout fails with a card error' });
+    const none = await loaded({ status: 'Released' });
+    expect((await internal(`/issues/${none}/validate`, {})).body.problems[0]).toMatchObject({ field: 'status', options: ['In Review', 'Done'] });
+  });
+});
+
+describe('sprints, priorities and due dates (Jira Software Agile API)', () => {
+  const boards = { values: [{ id: 7, name: 'SHOP board', type: 'scrum' }] };
+  const sprints = { values: [
+    { id: 101, name: 'Sprint 12', state: 'active', originBoardId: 7, startDate: '2026-11-20T00:00:00Z' },
+    { id: 102, name: 'Sprint 13', state: 'future', originBoardId: 7 },
+    { id: 103, name: 'Sprint 13b', state: 'future', originBoardId: 7 },
+  ] };
+  const agile = (o: { boards?: unknown; moveStatus?: number } = {}): Array<[RegExp, Handler]> => [
+    [/agile\/1\.0\/board\?projectKeyOrId=SHOP/, () => ({ body: o.boards ?? boards })],
+    [/agile\/1\.0\/board\/7\/sprint/, () => ({ body: sprints })],
+    [/agile\/1\.0\/issue\/SHOP-42/, () => ({ body: { fields: { sprint: { id: 101, name: 'Sprint 12', state: 'active' } } } })],
+    [/agile\/1\.0\/sprint\/\d+\/issue/, () => (o.moveStatus && o.moveStatus >= 400 ? { status: o.moveStatus, body: { errorMessages: ['You do not have permission to edit sprints'] } } : { status: 204 })],
+    [/agile\/1\.0\/backlog\/issue/, () => ({ status: 204 })],
+    [/priority\/search/, () => ({ body: { values: [{ id: '1', name: 'Highest' }, { id: '2', name: 'High' }, { id: '3', name: 'Medium' }, { id: '4', name: 'Low' }] } })],
+    ...jiraEdit(),
+  ];
+  const draftWith = async (routesNow: Array<[RegExp, Handler]>, changes: Record<string, unknown>) => {
+    const first = await db().collection('issue_drafts').findOne({ mode: 'edit' });
+    const id = first
+      ? String((await db().collection('issue_drafts').insertOne({ ...first, _id: new mongoose.Types.ObjectId(), changes: {}, status: 'drafting', progress: {}, problems: [], original: null })).insertedId)
+      : (await editDraft()).id;
+    routes = routesNow;
+    await internal(`/issues/${id}/load`, { key: 'SHOP-42' });
+    await db().collection('issue_drafts').updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: Object.fromEntries(Object.entries(changes).map(([k, v]) => [`changes.${k}`, v])) });
+    return id;
+  };
+
+  it('loads the current sprint and the sprints it can move to', async () => {
+    await draftWith(agile(), {});
+    const o = (await editRow())['original'];
+    expect(o.sprint).toEqual({ name: 'Sprint 12', state: 'active' });
+    expect(o.sprintsAvailable.map((s: { name: string }) => s.name)).toEqual(['Sprint 12', 'Sprint 13', 'Sprint 13b']);
+    expect(o.sprintsUnavailable).toBeNull();
+  });
+
+  it('moves the issue to an existing sprint once, through the Agile API', async () => {
+    const id = await draftWith(agile(), { sprint: 'sprint 13' });
+    expect((await internal(`/issues/${id}/validate`, {})).body.problems).toEqual([]);
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBe(200);
+    const move = calls.filter((c) => /agile\/1\.0\/sprint\/102\/issue/.test(c.url));
+    expect(move).toHaveLength(1);
+    expect(JSON.parse(String(move[0]!.body))).toEqual({ issues: ['SHOP-42'] });
+    expect(r.body.changes).toContain('sprint: "Sprint 12" → "Sprint 13"');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false); // nothing else changed
+  });
+
+  it('"backlog" takes it out of its sprint', async () => {
+    const id = await draftWith(agile(), { sprint: 'backlog' });
+    expect((await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } })).status).toBe(200);
+    expect(calls.filter((c) => /agile\/1\.0\/backlog\/issue/.test(c.url))).toHaveLength(1);
+  });
+
+  it('explains why there is no sprint: Kanban-only project, or a sprint that does not exist / is ambiguous', async () => {
+    const kanban = await draftWith(agile({ boards: { values: [{ id: 8, name: 'Flow', type: 'kanban' }] } }), { sprint: 'Sprint 13' });
+    const p1 = (await internal(`/issues/${kanban}/validate`, {})).body.problems[0];
+    expect(p1.message).toContain('Kanban boards do not use sprints');
+    expect((await db().collection('issue_drafts').findOne({ _id: new mongoose.Types.ObjectId(kanban) }))!['original'].sprintsUnavailable).toContain('Kanban');
+    const nf = await draftWith(agile(), { sprint: 'Sprint 99' });
+    const p2 = (await internal(`/issues/${nf}/validate`, {})).body.problems[0];
+    expect(p2.message).toContain('There is no active or future sprint "Sprint 99"');
+    expect(p2.options).toEqual(['Sprint 12 (active)', 'Sprint 13 (future)', 'Sprint 13b (future)']);
+  });
+
+  it('a permission failure is reported exactly, nothing is claimed, and a retry does not repeat finished steps', async () => {
+    const id = await draftWith(agile({ moveStatus: 403 }), { sprint: 'Sprint 13', priority: 'critical' });
+    const r = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(r.body.message).toMatch(/403.*permission to edit sprints/);
+    const row = (await db().collection('issue_drafts').findOne({ _id: new mongoose.Types.ObjectId(id) }))!;
+    expect(row['status']).toBe('failed');
+    expect(row['progress']).toMatchObject({ fieldsSaved: true });
+    // Priority "critical" → Jira's "Highest", by id.
+    expect(JSON.parse(String(calls.find((c) => c.method === 'PUT')!.body)).fields).toEqual({ priority: { id: '1' } });
+    routes = agile();
+    const again = await internal(`/issues/${id}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(again.status).toBe(200);
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1); // fields were not saved twice
+  });
+
+  it('rejects a priority Jira does not have, and an invalid due date', async () => {
+    const id = await draftWith(agile(), { priority: 'super urgent now', dueDate: 'next friday' });
+    const problems = (await internal(`/issues/${id}/validate`, {})).body.problems;
+    expect(problems.map((p: { field: string }) => p.field).sort()).toEqual(['dueDate', 'priority']);
+    const ok = await draftWith(agile(), { dueDate: '2026-12-12' });
+    await internal(`/issues/${ok}/apply`, { approver: { identity: 'guest:ravi' } });
+    expect(JSON.parse(String(calls.filter((c) => c.method === 'PUT').at(-1)!.body)).fields).toEqual({ duedate: '2026-12-12' });
+  });
+});
+
+describe('diagnostics', () => {
+  it('reports the Jira account, its project permissions and sprint support, plus AI and cache state', async () => {
+    const { host } = await setup();
+    routes = [
+      [/rest\/api\/3\/myself/, () => ({ body: { accountId: 'acc-h', displayName: 'Hana' } })],
+      [/mypermissions\?projectKey=SHOP/, () => ({ body: { permissions: { BROWSE_PROJECTS: { havePermission: true }, EDIT_ISSUES: { havePermission: true }, SCHEDULE_ISSUES: { havePermission: false } } } })],
+      [/agile\/1\.0\/board\?projectKeyOrId=SHOP/, () => ({ body: { values: [{ id: 3, name: 'Flow', type: 'kanban' }] } })],
+    ];
+    const r = await request(app).get('/api/health/details').set(host.auth);
+    expect(r.status).toBe(200);
+    expect(r.body.jira).toMatchObject({ ok: true, projectKey: 'SHOP', account: { displayName: 'Hana' }, permissions: { EDIT_ISSUES: true, SCHEDULE_ISSUES: false, CREATE_ISSUES: false } });
+    expect(r.body.jira.sprints.problem).toContain('Kanban');
+    expect(r.body).toHaveProperty('memoryCache.hitRate');
+    expect(r.body).toHaveProperty('ai.providers');
+    expect(JSON.stringify(r.body)).not.toContain('tok-123456'); // never the Jira token
+    expect((await request(app).get('/api/health/details')).status).toBe(401);
   });
 });

@@ -99,6 +99,25 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
   the meeting panel. Needs Jira connected in Account → Follow-through → Integrations (project chosen). Screen
   recordings need the recording bucket (`RECORDING_S3_*`).
 
+## Several AI providers, diagnostics and evaluation
+
+- **Providers:** Gemini plus any OpenAI-compatible API (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODELS`, see the
+  `.env.example` files). Each task is routed (`AI_PROVIDERS`, `AI_ROUTE_<TASK>`); a provider that fails hands the call
+  to the next one, and three failures in a row take it out for a minute (circuit breaker). Spoken replies and (with
+  `OPENAI_STT_MODEL`) transcription can fall back as well. Embeddings stay on Gemini. Usage per provider/model/task
+  is recorded in `ai_usage`.
+- **Diagnostics:** `GET /api/health/details` (signed in) – provider health (calls, failures, latency, open circuit,
+  last error, route per task), memory-cache hit rate, database stores, and a live check of your Jira connection
+  (account, project permissions, sprint support). Per meeting, the voice metrics record what happened to every line
+  (`pipeline`: utterance, not_addressed, answered, moment_passed, reply_timeout, stt_restarted …).
+- **Memory cache:** answers about earlier meetings, the meeting catalog and meeting evidence are cached per exact
+  access set and data version (any change to the meetings or knowledge behind them invalidates) – `memory/cache.ts`.
+- **Evaluation** (`eval/`, results in `eval-results/`, `node eval/summary.mjs` → `SUMMARY.md`; LIVE = real APIs):
+  server `npx tsx eval/providers-live.ts`, `eval/history-check.ts`, `eval/jira-live.ts` (needs `JIRA_TEST_SITE`,
+  `JIRA_TEST_EMAIL`, `JIRA_TEST_TOKEN`, `JIRA_TEST_PROJECT`, optional `JIRA_TEST_ASSIGNEE`, `JIRA_TEST_VERSION`,
+  `JIRA_TEST_SPRINT`, `JIRA_TEST_CLEANUP=1` – use a test project, it creates real issues); agent
+  `npx tsx eval/video-livekit.ts`, `eval/meeting-live.ts`, `eval/clarify-live.ts`, `eval/camera-check.ts`.
+
 ## Architecture
 
 ```

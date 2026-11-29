@@ -168,6 +168,17 @@ export class MeetingPage implements OnDestroy {
     effect(() => {
       if (this.rs.mutedByHost() > 0) untracked(() => this.toast.show('The host muted your microphone'));
     });
+    // A reply that failed or never started, or speech that cannot be transcribed, is shown – never silent.
+    effect(() => {
+      const prob = this.rs.aiProblem();
+      if (!prob) return;
+      const name = untracked(() => this.rs.agentName());
+      const msg =
+        prob.reason === 'transcription_failed'
+          ? `${name} can't hear the meeting right now – speech isn't being transcribed. Rejoining usually fixes it.`
+          : `${name} couldn't answer that – please ask again.`;
+      untracked(() => this.toast.error(msg));
+    });
     // Everyone is told when recording starts or stops.
     let wasRecording = false;
     effect(() => {
@@ -447,6 +458,15 @@ export class MeetingPage implements OnDestroy {
     } catch (e) {
       this.toast.error(deviceError(e, 'camera'));
     }
+  }
+
+  /** "Let the AI see your camera?" (off unless the person allows it). */
+  protected readonly cameraConsent = signal(false);
+
+  protected async answerCameraConsent(allow: boolean): Promise<void> {
+    this.cameraConsent.set(false);
+    await this.rs.setCameraAi(allow);
+    this.toast.show(allow ? `${this.rs.agentName()} may now look at your camera` : 'Your camera stays private from the AI');
   }
 
   /** "Let the AI see your screen?" after starting to share. */

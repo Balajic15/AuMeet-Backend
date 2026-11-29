@@ -40,6 +40,11 @@ export interface VoiceMetrics {
   talkedOver: number;
   abandoned: number;
   agentSpeakingMs: number;
+  /**
+   * What happened to every line and reply (diagnostics): utterance, not_addressed, answer_requested, answered,
+   * moment_passed, busy_skipped, route_failed, reply_timeout, reply_failed, stt_restarted, audio_restarted …
+   */
+  pipeline: Record<string, number>;
   /** The latest samples (for detail views). */
   samples: VoiceSample[];
   updatedAt: string;
@@ -82,6 +87,14 @@ export class VoiceMeter {
   private agentSpeakingMs = 0;
   private dirty = false;
   private slowCount = 0;
+  private counters: Record<string, number> = {};
+  private lastSample: VoiceSample | null = null;
+
+  /** Count a pipeline event (see VoiceMetrics.pipeline). */
+  note(kind: string): void {
+    this.counters[kind] = (this.counters[kind] ?? 0) + 1;
+    this.dirty = true;
+  }
   private readonly now: () => number;
   private readonly maxSamples: number;
 
@@ -96,8 +109,16 @@ export class VoiceMeter {
 
   /** The model's time to first token / the voice's time to first audio for the reply being produced. */
   stage(kind: 'llm' | 'tts', ms: number): void {
+    if (!Number.isFinite(ms) || ms < 0) return;
     const p = this.pending;
-    if (!p || !Number.isFinite(ms) || ms < 0) return;
+    if (!p) {
+      // Reported after the voice started (the voice's metrics come at the end): belongs to the last reply.
+      const last = this.lastSample;
+      if (last && kind === 'tts' && last.ttsMs === null) last.ttsMs = Math.round(ms);
+      if (last && kind === 'llm' && last.llmMs === null) last.llmMs = Math.round(ms);
+      this.dirty = true;
+      return;
+    }
     if (kind === 'llm' && p.llmMs === null) p.llmMs = Math.round(ms);
     if (kind === 'tts' && p.ttsMs === null) p.ttsMs = Math.round(ms);
   }
@@ -151,6 +172,7 @@ export class VoiceMeter {
       const decideMs = Math.max(0, p.requestedAt - p.speechEndAt);
       const sample: VoiceSample = { totalMs: t - p.speechEndAt, decideMs, speakMs: t - Math.max(p.requestedAt, p.speechEndAt), llmMs: p.llmMs, ttsMs: p.ttsMs, trigger: p.trigger, at: t };
       this.samples.push(sample);
+      this.lastSample = sample;
       if (this.samples.length > this.maxSamples) this.samples.shift();
       const limit = this.opts.slowMs?.() ?? null;
       if (limit && sample.totalMs > limit) {
@@ -201,6 +223,7 @@ export class VoiceMeter {
       llmP50Ms: pct(this.samples.filter((s) => s.llmMs !== null).map((s) => s.llmMs!), 50),
       ttsP50Ms: pct(this.samples.filter((s) => s.ttsMs !== null).map((s) => s.ttsMs!), 50),
       slow: this.slowCount,
+      pipeline: { ...this.counters },
       interrupted: this.interruptedAfter.length,
       interruptedAfterP50Ms: pct(this.interruptedAfter, 50),
       talkedOver: this.talkedOver,

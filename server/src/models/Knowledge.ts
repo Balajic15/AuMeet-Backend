@@ -12,11 +12,12 @@ import { connectionFor } from '../db/stores.js';
  * so a meeting someone was not in never shapes what they are told – not even that something changed.
  */
 
-export const KNOWLEDGE_KINDS = ['decision', 'commitment', 'update', 'dependency', 'issue'] as const;
+/** explanation = how something works as someone explained it (architecture, a concept, a process, a root cause). */
+export const KNOWLEDGE_KINDS = ['decision', 'commitment', 'update', 'dependency', 'issue', 'explanation'] as const;
 export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
 
 /** decision: agreed/proposed/disputed/rejected/reversed · commitment: open/done/blocked/postponed/dropped ·
- *  dependency: waiting/resolved · issue: open/resolved · update: current. Plus "outdated" (marked by a person). */
+ *  dependency: waiting/resolved · issue: open/resolved · update / explanation: current. Plus "outdated" (marked by a person). */
 export const KNOWLEDGE_STATES = [
   'agreed', 'proposed', 'disputed', 'rejected', 'reversed',
   'open', 'done', 'blocked', 'postponed', 'dropped',

@@ -23,9 +23,19 @@
     "changeThreshold": 0.08,
     "maxSide": 1280
   },
+  "camera": {
+    "enabled": true,
+    "continuous": false,
+    "minIntervalSeconds": 30,
+    "maxPerTenMinutes": 10,
+    "changeThreshold": 0.12,
+    "maxSide": 960
+  },
   "voice": {
     "slowReplyMs": 2500,
-    "alertSlow": true
+    "alertSlow": true,
+    "replyTimeoutMs": 15000,
+    "maxTurnWaitMs": 8000
   },
   "copilot": {
     "enabled": true,
@@ -39,7 +49,8 @@
       "commitment": 30,
       "update": 30,
       "dependency": 21,
-      "issue": 45
+      "issue": 45,
+      "explanation": 365
     },
     "candidateThreads": 150,
     "liveItems": 20,

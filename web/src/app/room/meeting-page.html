@@ -65,6 +65,15 @@
   @case ('room') {
     <div class="room" [class.with-panel]="panel()">
       <div class="stage">
+        @if (rs.aiVision(); as v) {
+          @if (v.cameras.length && v.camera !== 'off') {
+            <div class="vision-chip" [title]="v.camera === 'continuous' ? 'The AI looks at these cameras when the picture changes meaningfully (and when asked)' : 'The AI looks at these cameras only when someone asks'">
+              <app-icon name="eye" [size]="13" />
+              {{ rs.agentName() }} {{ v.camera === 'continuous' ? 'is watching' : 'may look at' }} {{ v.cameras.join(', ') }}'s camera{{ v.cameras.length > 1 ? 's' : '' }}
+              {{ v.camera === 'continuous' ? '(live visual understanding)' : '(only when asked)' }}
+            </div>
+          }
+        }
         @if (rs.audioBlocked()) {
           <button type="button" class="banner action" (click)="rs.startAudio()">
             <app-icon name="mic" [size]="16" /> Click to enable meeting audio
@@ -166,6 +175,13 @@
                   [title]="(rs.camOn() ? 'Turn off camera' : 'Turn on camera') + ' (Ctrl+E)'">
             <app-icon [name]="rs.camOn() ? 'video' : 'video-off'" />
           </button>
+          @if (rs.hasAgent() && rs.camOn()) {
+            <button type="button" class="ctl" [class.on]="rs.cameraAiAllowed()" (click)="rs.cameraAiAllowed() ? answerCameraConsent(false) : cameraConsent.set(true)"
+                    [attr.aria-label]="rs.cameraAiAllowed() ? 'Hide my camera from the AI' : 'Let the AI see my camera'"
+                    [title]="rs.cameraAiAllowed() ? 'The AI may see your camera – click to hide it' : 'Let the AI see your camera'">
+              <app-icon [name]="rs.cameraAiAllowed() ? 'eye' : 'eye-off'" />
+            </button>
+          }
           <button type="button" class="ctl" [class.on]="rs.screenOn()" (click)="toggleScreen()"
                   [attr.aria-label]="rs.screenOn() ? 'Stop presenting' : 'Present your screen'"
                   [title]="rs.screenOn() ? 'Stop presenting' : 'Present your screen'">
@@ -235,6 +251,21 @@
         <div class="dlg-actions">
           <button type="button" class="btn btn-outline" (click)="removing.set(null)">Cancel</button>
           <button type="button" class="btn btn-danger" (click)="confirmRemove()">Remove</button>
+        </div>
+      </app-modal>
+    }
+
+    @if (cameraConsent()) {
+      <app-modal heading="Let the AI see your camera?" (closed)="answerCameraConsent(false)">
+        <p class="dlg-text">
+          {{ rs.agentName() }} can look at your camera to understand what you show – a whiteboard sketch, a document or a
+          device you hold up – mainly when someone asks ("what are you showing?"). It describes only what is
+          visible, never who you are, your appearance or your mood. Everyone sees an indicator while it may look, and you
+          can turn it off at any time.
+        </p>
+        <div class="dlg-actions">
+          <button type="button" class="btn btn-outline" (click)="answerCameraConsent(false)">Not now</button>
+          <button type="button" class="btn btn-primary" (click)="answerCameraConsent(true)">Allow</button>
         </div>
       </app-modal>
     }

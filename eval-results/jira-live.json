@@ -1,0 +1,66 @@
+{
+  "at": "2026-11-29T06:21:04.661Z",
+  "kind": "LIVE Jira",
+  "rows": [
+    {
+      "step": "connection + permissions",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "create bug with fields",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "attach screenshot (once)",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "retry create (no duplicate)",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "find the issue without its key",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "edit summary/priority only",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "assignee by name / account id",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "fix version + affects version",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "unknown version is refused",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "sprint move",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "status transition + comment",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    },
+    {
+      "step": "failure recovery (no duplicate update)",
+      "status": "BLOCKED",
+      "detail": "needs JIRA_TEST_SITE, JIRA_TEST_EMAIL, JIRA_TEST_TOKEN, JIRA_TEST_PROJECT"
+    }
+  ]
+}

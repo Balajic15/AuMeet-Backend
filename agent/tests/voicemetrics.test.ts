@@ -101,3 +101,21 @@ describe('per-step timing and slow replies', () => {
     expect(m.summary().samples[0]).toMatchObject({ llmMs: 700, ttsMs: 150 });
   });
 });
+
+describe('pipeline diagnostics', () => {
+  it('counts what happened to lines and replies, and attaches late voice timing to the last reply', () => {
+    const c = clock();
+    const m = new VoiceMeter({ now: c.now });
+    m.note('utterance');
+    m.note('utterance');
+    m.note('not_addressed');
+    c.at(0); m.humanSpeechEnd('a');
+    c.at(100); m.replyRequested('answer', 'a');
+    c.at(900); m.agentSpeaking();
+    m.stage('tts', 240); // arrives after the audio started
+    const s = m.summary();
+    expect(s.pipeline).toEqual({ utterance: 2, not_addressed: 1 });
+    expect(s.samples[0]!.ttsMs).toBe(240);
+    expect(s.ttsP50Ms).toBe(240);
+  });
+});

@@ -18,6 +18,7 @@
     "@livekit/agents-plugin-cartesia": "1.10.1",
     "@livekit/agents-plugin-deepgram": "1.10.1",
     "@livekit/agents-plugin-google": "1.10.1",
+    "@livekit/agents-plugin-openai": "1.10.1",
     "@livekit/agents-plugin-silero": "1.10.1",
     "@livekit/rtc-node": "^1.2.3",
     "dotenv": "^18.0.10",

@@ -104,6 +104,22 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
     </section>
 
     <section class="sec">
+      <h3>Camera understanding</h3>
+      <p class="hint">Only for participants who allow it in the meeting. The AI looks at their camera when someone asks what they are doing or showing; it describes what is visible, never who someone is or how they feel.</p>
+      <label class="check"><input type="checkbox" [checked]="camera().enabled" (change)="setCamera({ enabled: $any($event.target).checked })" /> Allow camera understanding</label>
+      @if (camera().enabled) {
+        <label class="check"><input type="checkbox" [checked]="camera().continuous" (change)="setCamera({ continuous: $any($event.target).checked })" /> Live visual understanding: also look when the picture changes meaningfully</label>
+        <p class="hint">Cost: only changed, settled pictures are analysed – never every frame. Measured: about $0.00014 per look with a Flash-Lite vision model (≈ 1,100 tokens). At the limit below that is at most {{ camera().maxPerTenMinutes * 6 }} looks per hour (≈ {{ '$' + (camera().maxPerTenMinutes * 6 * 0.00014).toFixed(3) }}/hour) for the whole meeting. Everyone sees an indicator while the AI may look.</p>
+        @if (camera().continuous) {
+          <div class="grid">
+            <label>Look at most every <input class="input num" type="number" min="5" max="600" [value]="camera().minIntervalSeconds" (change)="setCamera({ minIntervalSeconds: clampInt($event, 5, 600) })" /> s</label>
+            <label>At most <input class="input num" type="number" min="1" max="60" [value]="camera().maxPerTenMinutes" (change)="setCamera({ maxPerTenMinutes: clampInt($event, 1, 60) })" /> looks per 10 min</label>
+          </div>
+        }
+      }
+    </section>
+
+    <section class="sec">
       <h3>Voice speed</h3>
       <p class="hint">Every spoken reply is timed from the moment someone stops talking to the AI's voice starting, step by step. See it in a meeting's analytics.</p>
       <div class="grid">
@@ -229,6 +245,14 @@ export class BehaviourEditor {
 
   protected setReview(key: keyof MemorySettings['reviewAfterDays'], days: number): void {
     this.setMemory({ reviewAfterDays: { ...this.memory().reviewAfterDays, [key]: days } });
+  }
+
+  protected camera(): NonNullable<Behaviour['camera']> {
+    return this.value().camera ?? { enabled: true, continuous: false, minIntervalSeconds: 30, maxPerTenMinutes: 10, changeThreshold: 0.12, maxSide: 960 };
+  }
+
+  protected setCamera(patch: Partial<NonNullable<Behaviour['camera']>>): void {
+    this.set({ camera: { ...this.camera(), ...patch } });
   }
 
   protected setScreen(patch: Partial<Behaviour['screen']>): void {

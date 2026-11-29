@@ -9,6 +9,7 @@ import { normalizeVector, setAiForTests, type AiClient } from '../src/ai/gemini.
 import { buildChunks } from '../src/memory/chunks.js';
 import { findSessionsToProcess, processSession } from '../src/memory/process.js';
 import { MemoryChunkModel } from '../src/models/MemoryChunk.js';
+import { memoryCache } from '../src/memory/cache.js';
 
 /** Deterministic "embedding": hashed bag of words, so texts sharing words are similar. */
 function fakeEmbed(text: string): number[] {
@@ -26,7 +27,9 @@ const calls: string[] = [];
 const fakeAi: AiClient = {
   async structured<T>(schema: z.ZodType<T>, opts: { prompt: string }) {
     calls.push(opts.prompt);
-    if (opts.prompt.startsWith('QUESTION:')) {
+    // Which meetings a question is about (memory/answer.ts): none in particular here.
+    if (opts.prompt.includes('CATALOG (oldest first)')) return schema.parse({ meetings: [] });
+    if (opts.prompt.includes('QUESTION:')) {
       return schema.parse({ found: true, answer: 'The team chose PostgreSQL in Sprint planning [X1].', citations: ['X1', 'X99'] });
     }
     return schema.parse({
@@ -55,6 +58,7 @@ afterAll(async () => {
   await mongo.stop();
 });
 beforeEach(async () => {
+  memoryCache.clear();
   await mongoose.connection.db!.dropDatabase();
   await mongoose.connection.syncIndexes();
   calls.length = 0;

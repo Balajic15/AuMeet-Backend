@@ -1,0 +1,107 @@
+{
+  "at": "2026-11-29T06:31:20.585Z",
+  "kind": "LIVE",
+  "model": "gemini-3.5-flash-lite",
+  "rows": [
+    {
+      "name": "gemini native: structured",
+      "status": "PASS",
+      "ms": 1222,
+      "detail": {
+        "capital": "Canberra",
+        "confidence": 1
+      }
+    },
+    {
+      "name": "gemini native: vision",
+      "status": "PASS",
+      "ms": 1720,
+      "detail": {
+        "leftColor": "red",
+        "rightColor": "blue"
+      }
+    },
+    {
+      "name": "openai-compatible client → Google endpoint: structured",
+      "status": "PASS",
+      "ms": 981,
+      "detail": {
+        "capital": "Canberra",
+        "confidence": 1
+      }
+    },
+    {
+      "name": "openai-compatible client → Google endpoint: vision",
+      "status": "PASS",
+      "ms": 1270,
+      "detail": {
+        "leftColor": "red",
+        "rightColor": "blue"
+      }
+    },
+    {
+      "name": "OpenAI (api.openai.com or other OPENAI_BASE_URL)",
+      "status": "BLOCKED",
+      "detail": "Set OPENAI_API_KEY and OPENAI_MODELS (e.g. gpt-4o-mini) in server/.env to run"
+    },
+    {
+      "name": "fallback: invalid-key provider → gemini (real calls)",
+      "status": "PASS",
+      "ms": 1223,
+      "detail": {
+        "capital": "Canberra",
+        "confidence": 1
+      }
+    }
+  ],
+  "usage": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "calls": 3,
+      "failures": 0,
+      "inputTokens": 1144,
+      "outputTokens": 63,
+      "avgMs": 1317,
+      "usd": 0.000501
+    },
+    {
+      "provider": "google-openai-compat",
+      "model": "gemini-3.5-flash-lite",
+      "calls": 2,
+      "failures": 0,
+      "inputTokens": 1126,
+      "outputTokens": 42,
+      "avgMs": 1125,
+      "usd": 0.000443
+    }
+  ],
+  "health": [
+    {
+      "provider": "broken",
+      "calls": 1,
+      "failures": 1,
+      "consecutiveFailures": 1,
+      "openUntil": 0,
+      "avgMs": 0,
+      "lastOkAt": null,
+      "lastError": {
+        "at": "2026-11-29T06:31:19.567Z",
+        "kind": "auth",
+        "message": "broken-key answered 400: [{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Please pass a valid API key\",\n    \"status\": \"INVALID_ARGUMENT\"\n  }\n}\n]"
+      },
+      "fallbacksServed": 0
+    },
+    {
+      "provider": "gemini",
+      "calls": 1,
+      "failures": 0,
+      "consecutiveFailures": 0,
+      "openUntil": 0,
+      "avgMs": 1014,
+      "lastOkAt": "2026-11-29T06:31:20.583Z",
+      "lastError": null,
+      "fallbacksServed": 1
+    }
+  ]
+}

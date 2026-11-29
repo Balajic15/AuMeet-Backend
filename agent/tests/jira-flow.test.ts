@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { MongoClient, ObjectId, type Db } from 'mongodb';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { describeChanges, IssueDesk, type IssueFlowOutput } from '../src/jira/flow.js';
+import type { Utterance } from '../src/transcript.js';
+
+/*
+ * The conversational Jira workflow (agent/src/jira/flow.ts) with a scripted model and a fake AuMeet server:
+ * editing an existing issue (find → choose → only the requested changes → preview → approval), links kept apart
+ * from images, attachment replacement only after confirmation, and "no screenshot needed".
+ */
+
+let mongo: MongoMemoryServer;
+let client: MongoClient;
+let db: Db;
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create();
+  client = await MongoClient.connect(mongo.getUri());
+  db = client.db('t');
+});
+afterAll(async () => {
+  await client.close();
+  await mongo.stop();
+});
+
+const blank = (): IssueFlowOutput => ({
+  action: 'none', issueType: '',
+  fields: { summary: '', description: '', priority: '', severity: '', component: '', environment: '', assignee: '', labels: [], acceptanceCriteria: [], stepsToReproduce: [], expected: '', actual: '', userRole: '', goal: '', benefit: '' },
+  missing: [], evidenceDecision: '', say: '',
+  existing: { key: '', searchText: '', createdWithinDays: 0 },
+  edit: { summary: '', priority: '', assignee: '', description: '', labels: [], sections: [], fixVersions: { op: '', names: [] }, affectedVersions: { op: '', names: [] }, components: { op: '', names: [] }, createVersions: [], status: '', comment: '', sprint: '', dueDate: '' },
+  links: [], attachment: { intent: '', existingId: '' },
+});
+const step = (o: Partial<IssueFlowOutput> & { edit?: Partial<IssueFlowOutput['edit']>; fields?: Partial<IssueFlowOutput['fields']> }): IssueFlowOutput => {
+  const b = blank();
+  return { ...b, ...o, fields: { ...b.fields, ...(o.fields ?? {}) }, edit: { ...b.edit, ...(o.edit ?? {}) }, existing: { ...b.existing, ...(o.existing ?? {}) }, attachment: { ...b.attachment, ...(o.attachment ?? {}) } } as IssueFlowOutput;
+};
+
+let script: IssueFlowOutput[] = [];
+const posts: Array<{ path: string; body: Record<string, unknown> }> = [];
+let candidates: Array<{ key: string; summary: string; status: string; created: string; url: string }> = [];
+let applyAnswer: { status: number; body: Record<string, unknown> } = { status: 200, body: {} };
+let shot: { name: string; data: Buffer } | null = null;
+let validateAnswer: { status: number; body: Record<string, unknown> } = { status: 200, body: { problems: [] } };
+
+const internal = async (path: string, body: unknown) => {
+  posts.push({ path, body: body as Record<string, unknown> });
+  const id = /\/issues\/([a-f0-9]+)\//.exec(path)?.[1];
+  if (path.endsWith('/find')) {
+    await db.collection('issue_drafts').updateOne({ _id: new ObjectId(id) }, { $set: { mode: 'edit', candidates } });
+    return { status: 200, body: { candidates } };
+  }
+  if (path.endsWith('/load')) {
+    const key = (body as { key: string }).key;
+    const c = candidates.find((x) => x.key === key)!;
+    await db.collection('issue_drafts').updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { target: { key, url: c.url, summary: c.summary }, original: { summary: c.summary, priority: 'Medium', labels: ['web'], attachments: [{ id: '900', filename: 'old-screenshot.png' }] }, candidates: [], status: 'drafting' } },
+    );
+    return { status: 200, body: { draft: { target: { key, summary: c.summary } } } };
+  }
+  if (path.endsWith('/apply')) return applyAnswer;
+  if (path.endsWith('/validate')) return validateAnswer;
+  return { status: 404, body: { message: 'unexpected' } };
+};
+
+function desk() {
+  return new IssueDesk({
+    db, meetingCode: 'abc-defg-hij', sessionId: 's1', hostId: () => 'host1', transcript: () => [], screen: () => null, internal,
+    screenshot: async () => shot, screenTrack: () => null, onChange: () => {},
+    call: (async (_schema: unknown, opts: { system: string; prompt: string }) => {
+      // Outcomes are phrased by the model: echo the situation so the test can read it.
+      if (opts.system.startsWith('You are the meeting assistant.')) return { say: `PHRASE: ${/Situation: (.*)$/s.exec(opts.prompt)?.[1] ?? ''}` };
+      const next = script.shift();
+      if (!next) throw new Error('no scripted step');
+      return next;
+    }) as never,
+  });
+}
+
+let n = 0;
+const line = (text: string): Utterance => ({ id: ++n, speakerId: 'guest:ravi', speakerName: 'Ravi', userId: null, isAgent: false, channel: 'voice', text, language: 'en', at: Date.now() }) as Utterance;
+const ravi = { identity: 'guest:ravi', name: 'Ravi', userId: null };
+const draftRow = async () => (await db.collection('issue_drafts').find().sort({ createdAt: -1 }).limit(1).toArray())[0]!;
+
+beforeEach(async () => {
+  await db.dropDatabase();
+  script = [];
+  posts.length = 0;
+  shot = null;
+  validateAnswer = { status: 200, body: { problems: [] } };
+  candidates = [
+    { key: 'SHOP-41', summary: 'Checkout button misaligned', status: 'To Do', created: '2026-11-26T10:00:00Z', url: 'https://acme.atlassian.net/browse/SHOP-41' },
+    { key: 'SHOP-42', summary: 'Checkout fails with a card error', status: 'In Progress', created: '2026-11-26T11:00:00Z', url: 'https://acme.atlassian.net/browse/SHOP-42' },
+  ];
+  applyAnswer = { status: 200, body: { draft: { status: 'applied', target: { key: 'SHOP-42', url: 'https://acme.atlassian.net/browse/SHOP-42' } }, changes: ['priority: "Medium" → "High"'] } };
+});
+
+describe('editing an existing Jira issue from the conversation', () => {
+  it('asks which issue when several match, changes nothing before the choice, then records only the requested fields', async () => {
+    const d = desk();
+    script.push(step({ action: 'find_existing', existing: { key: '', searchText: 'checkout bug', createdWithinDays: 4 }, edit: { priority: 'high' } }));
+    let r = await d.handle(line('Update the checkout ticket we created three days ago – make it high priority'), ravi, 'update the checkout ticket');
+    expect(r.say).toContain('Several existing issues match');
+    expect(r.say).toContain('SHOP-41');
+    expect(posts.map((p) => p.path.split('/').pop())).toEqual(['find']);
+    expect(posts[0]!.body).toMatchObject({ text: 'checkout bug', createdWithinDays: 4 });
+    // Not created as a new issue, and nothing changed yet.
+    let row = await draftRow();
+    expect(row['mode']).toBe('edit');
+    expect(row['changes'] ?? {}).toEqual({});
+
+    script.push(step({ action: 'select_issue', existing: { key: 'SHOP-42', searchText: '', createdWithinDays: 0 }, edit: { priority: 'high' } }));
+    r = await d.handle(line('The card error one, 42'), ravi);
+    expect(r.say).toContain('Opened SHOP-42');
+    row = await draftRow();
+    expect(row['target'].key).toBe('SHOP-42');
+    expect(row['changes']).toEqual({ priority: 'high' }); // only what was asked
+    expect(describeChanges(d.active!)).toEqual(['priority: "Medium" -> "high"']);
+  });
+
+  it('never saves before the preview, and reports success only when the server confirms', async () => {
+    candidates = candidates.slice(1);
+    const d = desk();
+    script.push(step({ action: 'find_existing', existing: { key: 'SHOP-42', searchText: '', createdWithinDays: 0 }, edit: { summary: 'Checkout fails for Visa cards' } }));
+    await d.handle(line('Edit SHOP-42, call it "Checkout fails for Visa cards"'), ravi, 'edit SHOP-42');
+    // An approval without a preview first: read back, don't save.
+    script.push(step({ action: 'apply_changes' }));
+    let r = await d.handle(line('save it'), ravi);
+    expect(posts.some((p) => p.path.endsWith('/apply'))).toBe(false);
+    expect(r.say).toContain('read back the changes to SHOP-42');
+    expect((await draftRow())['status']).toBe('ready');
+
+    applyAnswer = { status: 502, body: { message: 'Jira answered 503' } };
+    script.push(step({ action: 'apply_changes' }));
+    r = await d.handle(line('yes, save it'), ravi);
+    expect(r.say).toContain('were not saved in Jira: Jira answered 503');
+
+    applyAnswer = { status: 200, body: { draft: { status: 'applied', target: { key: 'SHOP-42', url: 'https://acme.atlassian.net/browse/SHOP-42' } }, changes: ['summary changed'] } };
+    await db.collection('issue_drafts').updateOne({}, { $set: { status: 'ready' } });
+    script.push(step({ action: 'apply_changes' }));
+    r = await d.handle(line('yes, save it'), ravi);
+    expect(r.say).toContain('Jira confirmed the update of SHOP-42');
+    expect(posts.filter((p) => p.path.endsWith('/apply')).at(-1)!.body).toEqual({ approver: ravi });
+  });
+
+  it('replaces a screenshot only through a confirmed replace operation and keeps links separate', async () => {
+    candidates = candidates.slice(1);
+    const d = desk();
+    script.push(step({ action: 'find_existing', existing: { key: 'SHOP-42', searchText: '', createdWithinDays: 0 } }));
+    await d.handle(line('Change the screenshot in SHOP-42'), ravi, 'change the screenshot in SHOP-42');
+    script.push(step({ action: 'update', attachment: { intent: 'replace', existingId: '900' }, links: [{ op: 'add', url: 'https://status.acme.dev/incident/7', oldUrl: '', label: 'Incident' }, { op: 'add', url: 'javascript:alert(1)', oldUrl: '', label: '' }] }));
+    await d.handle(line('Replace the old screenshot, and add the incident link https://status.acme.dev/incident/7'), ravi);
+    let row = await draftRow();
+    expect(row['pendingReplace']).toBe('900');
+    // Only the http(s) link, exactly as given; no image URL anywhere.
+    expect(row['linkOps']).toEqual([{ op: 'add', url: 'https://status.acme.dev/incident/7', label: 'Incident', done: false }]);
+    expect(row['attachmentOps'] ?? []).toEqual([]);
+
+    shot = { name: 'screen.png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) };
+    script.push(step({ action: 'capture_screenshot' }));
+    await d.handle(line('ok take the screenshot now'), ravi);
+    row = await draftRow();
+    expect(row['attachmentOps']).toEqual([expect.objectContaining({ op: 'replace', jiraAttachmentId: '900', filename: 'screen.png', done: false })]);
+    expect(row['pendingReplace']).toBeUndefined();
+    expect(await db.collection('issue_attachments').countDocuments()).toBe(1);
+    expect(describeChanges(d.active!)).toEqual(['add link https://status.acme.dev/incident/7', 'replace attachment 900 with screen.png']);
+  });
+});
+
+describe('creating an issue: links, attachments and "no screenshot needed"', () => {
+  it('stores requested links in the fields (never invented), and skips evidence when declined', async () => {
+    const d = desk();
+    script.push(step({ action: 'start', issueType: 'bug', fields: { summary: 'Login fails on staging' }, links: [{ op: 'add', url: 'https://staging.acme.dev/login', oldUrl: '', label: '' }] }));
+    await d.handle(line('Create a Jira bug: login fails on staging, add the link https://staging.acme.dev/login'), ravi, 'create a bug');
+    script.push(step({ action: 'no_attachment' }));
+    await d.handle(line('No screenshot is required'), ravi);
+    const row = await draftRow();
+    expect(row['mode']).toBe('create');
+    expect(row['fields'].links).toEqual([{ url: 'https://staging.acme.dev/login' }]);
+    expect(row['evidence'].decision).toBe('none');
+    expect(row['evidence'].attachments).toEqual([]);
+    expect(posts).toEqual([]);
+  });
+
+  it('a screenshot request without a visible shared screen captures nothing', async () => {
+    const d = desk();
+    script.push(step({ action: 'start', issueType: 'bug', fields: { summary: 'Cart empties' } }));
+    await d.handle(line('Create a bug, the cart empties'), ravi, 'create a bug');
+    script.push(step({ action: 'capture_screenshot' }));
+    const r = await d.handle(line('I will show you the bug, take a screenshot'), ravi);
+    expect(r.say).toContain('nobody is sharing a screen');
+    expect(await db.collection('issue_attachments').countDocuments()).toBe(0);
+  });
+});
+
+describe('Jira operations that must be checked first', () => {
+  it('an assignee or version Jira cannot match becomes a question, and nothing is saved', async () => {
+    candidates = candidates.slice(1);
+    const d = desk();
+    validateAnswer = { status: 200, body: { problems: [{ field: 'assignee', message: 'Several people match "Ravi".', options: ['Ravi Kumar <ravi@acme.dev>', 'Ravi Shankar <ravi.s@acme.dev>'] }] } };
+    script.push(step({ action: 'find_existing', existing: { key: 'SHOP-42', searchText: '', createdWithinDays: 0 }, edit: { assignee: 'Ravi', fixVersions: { op: 'set', names: ['Release 2.0'] } } }));
+    const r = await d.handle(line('Assign SHOP-42 to Ravi and set the fix version to Release 2.0'), ravi, 'assign SHOP-42');
+    expect(r.say).toContain('Several people match');
+    expect(r.say).toContain('Ravi Shankar');
+    const row = await draftRow();
+    expect(row['changes']).toMatchObject({ assignee: 'Ravi', fixVersions: { op: 'set', names: ['Release 2.0'] } });
+    expect(posts.map((p) => p.path.split('/').pop())).toEqual(['find', 'load', 'validate']);
+
+    // The answer is used at once, checked again, and nothing is saved before the approval.
+    validateAnswer = { status: 200, body: { problems: [] } };
+    script.push(step({ action: 'show_preview', edit: { assignee: 'ravi@acme.dev' }, say: 'Assign to Ravi Kumar and set fix version Release 2.0 – shall I save?' }));
+    const r2 = await d.handle(line('Ravi Kumar, the one with ravi@acme.dev'), ravi);
+    expect(r2.say).toContain('shall I save');
+    expect((await draftRow())['status']).toBe('ready');
+    expect(posts.some((p) => p.path.endsWith('/apply'))).toBe(false);
+  });
+});

@@ -5,6 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import type { z } from 'zod';
 import { tokenFrom } from './session.js';
 import type { AiClient } from '../src/ai/gemini.js';
+import { memoryCache } from '../src/memory/cache.js';
 
 /** Deterministic stand-ins for the model: bag-of-words embeddings and scripted structured answers. */
 const answers: unknown[] = [];
@@ -22,6 +23,8 @@ const embedText = (t: string) => {
 const fakeAi: AiClient = {
   async structured<T>(schema: z.ZodType<T>, opts: { prompt: string }) {
     prompts.push(opts.prompt);
+    // Which meetings a question is about (memory/answer.ts): none in particular in these scripts.
+    if (opts.prompt.includes('CATALOG (oldest first)')) return schema.parse({ meetings: [] });
     const next = answers.shift();
     if (next === undefined) throw new Error('no scripted answer');
     return schema.parse(typeof next === 'function' ? next(opts.prompt) : next);
@@ -55,6 +58,7 @@ afterAll(async () => {
   await mongo.stop();
 });
 beforeEach(async () => {
+  memoryCache.clear();
   await mongoose.connection.db!.dropDatabase();
   await mongoose.connection.syncIndexes();
   answers.length = 0;
@@ -173,7 +177,7 @@ describe('organisational memory', () => {
     expect(r.body.sources[0]).toMatchObject({ ref: 'K1', meetingTitle: 'Session sA', line: 2, speaker: 'Hana', thread: { title: 'Primary database' } });
     // A claimed answer with no valid citation is withheld.
     answers.push({ found: true, answer: 'It is Oracle.', citations: ['K7'] });
-    const bad = await request(app).post('/api/memory/ask').set(u.auth).send({ question: 'Which database does the shop use?' });
+    const bad = await request(app).post('/api/memory/ask').set(u.auth).send({ question: 'Which database engine is the shop on?' });
     expect(bad.body.found).toBe(false);
     expect(bad.body.answer).not.toContain('Oracle');
   });

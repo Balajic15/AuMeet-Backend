@@ -51,8 +51,8 @@ export async function earlierSessionsBrief(db: Db, meetingCode: string | string[
   }
   if (parts.length === 0) return '';
 
-  return `EARLIER SESSIONS OF THIS MEETING (and of the meeting it follows up on), oldest first. Use this when people refer to "last time",
-follow up on open tasks, or revisit unresolved decisions. Say which session something came from.
+  return `THE MOST RECENT SESSIONS OF THIS MEETING (and of the meeting it follows up on) – background only, oldest first; it is NOT
+the full history. For any question about an earlier meeting, call answer_from_past_meetings instead of answering from this.
 ${parts.join('\n')}`;
 }
 

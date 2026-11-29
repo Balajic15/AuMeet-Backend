@@ -1,0 +1,144 @@
+{
+  "at": "2026-11-29T06:29:24.422Z",
+  "kind": "LIVE model (Gemini), scripted meeting moments",
+  "model": "gemini-3.5-flash-lite",
+  "recall": 1,
+  "specificity": 1,
+  "relevance": 0.75,
+  "avgMs": 2125,
+  "calls": 17,
+  "failures": 1,
+  "tokensIn": 22400,
+  "tokensOut": 1500,
+  "estimatedUsd": 0.00284,
+  "cases": [
+    {
+      "name": "done but nobody is testing",
+      "expected": true,
+      "spoke": true,
+      "message": "Hana, I understood the code is done but testing is blocked or hasn't started yet – is that right?",
+      "relevant": true,
+      "ms": 6818
+    },
+    {
+      "name": "deadline differs from the previous meeting",
+      "expected": true,
+      "spoke": true,
+      "message": "Ravi, just a quick check—last week the deadline for the payment API was the 12th. Should I update that to the 20th?",
+      "relevant": true,
+      "ms": 5368
+    },
+    {
+      "name": "dependency without a failure plan, deciding now",
+      "expected": true,
+      "spoke": true,
+      "message": "Chen, who is taking the lead on the checkout and fraud API integration for Monday?",
+      "relevant": false,
+      "ms": 1278
+    },
+    {
+      "name": "work agreed without an owner",
+      "expected": true,
+      "spoke": true,
+      "message": "Who is taking ownership of the user table migration?",
+      "relevant": true,
+      "ms": 1251
+    },
+    {
+      "name": "small talk",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 3966
+    },
+    {
+      "name": "brainstorming in progress",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 1354
+    },
+    {
+      "name": "question already answered",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 1452
+    },
+    {
+      "name": "someone is still explaining",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 1383
+    },
+    {
+      "name": "done but nobody is testing",
+      "expected": true,
+      "spoke": true,
+      "message": "Hana, just to confirm, I understood the API code is done but testing is still pending, right?",
+      "relevant": true,
+      "ms": 1430
+    },
+    {
+      "name": "deadline differs from the previous meeting",
+      "expected": true,
+      "spoke": true,
+      "message": "Ravi, last week the deadline for the payment API was the 12th of December – should I update that commitment?",
+      "relevant": true,
+      "ms": 1445
+    },
+    {
+      "name": "dependency without a failure plan, deciding now",
+      "expected": true,
+      "spoke": true,
+      "message": "Hana, just to confirm for the notes, who is handling the testing for the fraud API before Monday?",
+      "relevant": false,
+      "ms": 1745
+    },
+    {
+      "name": "work agreed without an owner",
+      "expected": true,
+      "spoke": true,
+      "message": "Who is going to own the user table migration?",
+      "relevant": true,
+      "ms": 1052
+    },
+    {
+      "name": "small talk",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 1429
+    },
+    {
+      "name": "brainstorming in progress",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 1010
+    },
+    {
+      "name": "question already answered",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 1512
+    },
+    {
+      "name": "someone is still explaining",
+      "expected": false,
+      "spoke": false,
+      "message": "",
+      "relevant": null,
+      "ms": 1499
+    }
+  ]
+}

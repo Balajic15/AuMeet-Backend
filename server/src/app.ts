@@ -17,7 +17,7 @@ import analyticsRoutes from './routes/analytics.js';
 import integrationRoutes from './routes/integrations.js';
 import internalRoutes from './routes/internal.js';
 import livekitWebhook from './routes/livekitWebhook.js';
-import { csrfGuard } from './middleware/auth.js';
+import { csrfGuard, requireAuth } from './middleware/auth.js';
 import { auditMutations } from './services/audit.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 
@@ -69,6 +69,19 @@ export function createApp() {
     const stores = storeHealth();
     const db = Object.values(stores).every(Boolean);
     res.status(db ? 200 : 503).json({ ok: db, db: db ? 'connected' : 'disconnected', stores });
+  });
+
+  /**
+   * Diagnostics for a signed-in user: AI providers (calls, failures, latency, open circuits, last error, routes per
+   * task), memory-cache hit rate and latency, database stores, and a live check of the user's own Jira connection
+   * (account, project permissions, sprint support). No secrets or hostnames.
+   */
+  app.get('/api/health/details', requireAuth, async (req, res) => {
+    const { aiProviderStatus } = await import('./ai/gemini.js');
+    const { memoryCache } = await import('./memory/cache.js');
+    const { jiraHealth } = await import('./integrations/jiraIssues.js');
+    const jira = await jiraHealth(req.auth!.sub).catch((err: Error) => ({ ok: false, error: err.message.slice(0, 200) }));
+    res.json({ at: new Date().toISOString(), stores: storeHealth(), ai: aiProviderStatus(), memoryCache: memoryCache.stats(), jira });
   });
 
   // Brute-force protection where credentials or emails are involved.

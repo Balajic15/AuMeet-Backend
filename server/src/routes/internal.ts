@@ -4,11 +4,12 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { meetingLinkFor } from '../utils/links.js';
 import { IssueDraftModel } from '../models/IssueDraft.js';
-import { createIssueFromDraft, IssueFlowError, startScreenRecording, stopScreenRecording } from '../services/issues.js';
+import { applyEditDraft, createIssueFromDraft, findIssuesToEdit, IssueFlowError, loadIssueForEdit, resolveEditChanges, startScreenRecording, stopScreenRecording } from '../services/issues.js';
 import { audit } from '../services/audit.js';
 import { unauthorized } from '../utils/httpError.js';
 import { getAi } from '../ai/gemini.js';
-import { citedAnswer, liveScope, memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
+import { liveScope, memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
+import { answerFromMeetings } from '../memory/answer.js';
 import { searchMemory } from '../memory/search.js';
 import { MeetingModel } from '../models/Meeting.js';
 import { setUsageHost } from '../ai/usageContext.js';
@@ -72,6 +73,43 @@ router.post('/issues/:id/recording/start', async (req, res) => {
   const body = z.object({ trackSid: z.string().min(2).max(80), by: z.string().max(120) }).parse(req.body);
   try {
     res.json(await startScreenRecording(String(req.params.id), body.trackSid, body.by));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// ---------- editing existing issues (the agent never holds Jira credentials) ----------
+router.post('/issues/:id/find', async (req, res) => {
+  const body = z.object({ text: z.string().max(500), key: z.string().max(40).optional(), createdWithinDays: z.number().int().min(1).max(365).optional() }).parse(req.body);
+  try {
+    res.json(await findIssuesToEdit(String(req.params.id), body));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+router.post('/issues/:id/load', async (req, res) => {
+  const body = z.object({ key: z.string().regex(/^[A-Z][A-Z0-9_]+-\d+$/) }).parse(req.body);
+  try {
+    res.json({ draft: await loadIssueForEdit(String(req.params.id), body.key) });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// Check the requested changes against Jira (people, versions, components, workflow) – problems are asked about.
+router.post('/issues/:id/validate', async (req, res) => {
+  try {
+    res.json(await resolveEditChanges(String(req.params.id)));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+router.post('/issues/:id/apply', async (req, res) => {
+  const body = z.object({ approver: Approver }).parse(req.body);
+  try {
+    res.json(await applyEditDraft(String(req.params.id), body.approver));
   } catch (err) {
     sendError(res, err);
   }
@@ -158,14 +196,14 @@ router.post('/memory/ask', async (req, res) => {
   const ai = getAi();
   const scope = await liveScope(body.meetingCode, body.sessionId, body.userIds, body.guests);
   const sources = !body.guests && body.userIds.length ? await sourcesFor(body.userIds) : [];
-  const [threads, hits, external] = await Promise.all([
-    relatedThreads(ai, scope, body.question, 10),
-    searchMemory(ai, scope, body.question, 5),
-    sources.length ? federatedSearch(ai, sources, body.question).catch(() => ({ records: [], unavailable: [], queried: 0 })) : Promise.resolve({ records: [], unavailable: [], queried: 0 }),
-  ]);
-  if (!threads.length && !hits.length && !external.records.length) return res.json({ found: false, answer: '', sources: [] });
-  const out = await citedAnswer(ai, body.question, threads, hits, [], external.records);
-  res.json({ ...out, sources: out.sources.map((s) => ({ ref: s.ref, meetingTitle: s.meetingTitle, date: s.meetingDate?.slice(0, 10) ?? null, speaker: s.speaker, excerpt: s.excerpt })) });
+  const external = sources.length ? await federatedSearch(ai, sources, body.question).catch(() => ({ records: [], unavailable: [], queried: 0 })) : { records: [], unavailable: [], queried: 0 };
+  // Same pipeline as Ask: the room's meeting catalog ("our first meeting" = this series), the meeting(s) asked
+  // about, knowledge, task ledger and search – limited to what everyone present may see.
+  const out = await answerFromMeetings(ai, scope, body.question, { currentCode: body.meetingCode, external: external.records });
+  res.json({
+    ...out,
+    sources: out.sources.map((s) => ({ ref: s.ref, meetingTitle: s.meetingTitle, date: s.meetingDate?.slice(0, 10) ?? null, speaker: s.speaker, excerpt: s.excerpt, line: s.line })),
+  });
 });
 
 export default router;
