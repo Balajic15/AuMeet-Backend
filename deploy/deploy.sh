@@ -34,7 +34,8 @@ for f in server/.env agent/.env; do
 done
 [ "$(grep -E '^INTERNAL_API_SECRET=' server/.env)" = "$(grep -E '^INTERNAL_API_SECRET=' agent/.env)" ] || { echo "INTERNAL_API_SECRET differs between server/.env and agent/.env"; exit 1; }
 avail_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
-if [ "$avail_mb" -lt $((AGENT_MEMORY_MB + 256)) ]; then
+# Only a drain deploy runs two agents at once (--idle-only replaces the agent directly).
+if [ "$IDLE_ONLY" = 0 ] && [ "$avail_mb" -lt $((AGENT_MEMORY_MB + 256)) ]; then
   echo "only ${avail_mb} MB available; a second agent needs ${AGENT_MEMORY_MB} MB (+256 MB headroom) while the old one drains."
   echo "free memory, lower AGENT_MEMORY, or deploy with --idle-only after the last meeting (the old agent then stops at once)."
   exit 1
