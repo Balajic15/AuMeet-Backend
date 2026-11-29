@@ -67,8 +67,21 @@ export function notesSection(notes: string): string {
 /** Per-turn note when someone speaks to the AI (models may show it as a user turn, so it says what it is). */
 export function replyInstruction(speaker: string, language: string, why: string): string {
   return `[Meeting system note – not said by anyone; never mention it] ${speaker} is talking to you (${why}); their message ` +
-    `is their most recent line. Reply to ${speaker} naturally, the way a colleague would on a call, in ${language}. ` +
-    `If they are just greeting you, greet them back warmly by name.`;
+    `is their most recent line. Reply to ${speaker} – and only to what ${speaker} said, not to other people's lines – ` +
+    `addressing them by name, naturally, the way a colleague would on a call, in ${language}. You may answer and also ` +
+    `ask them a short question when something they need is unclear. If they are just greeting you, greet them back ` +
+    `warmly by name.`;
+}
+
+/** Greeting when the AI joins (everyone present) or when someone arrives before the conversation has started. */
+export function greetInstruction(names: string[], arriving: boolean): string {
+  const who = names.join(' and ');
+  return `[Meeting system note – not said by anyone; never mention it] ` +
+    (arriving
+      ? `${who} just joined, before the conversation has started. Greet ${who} by name in one short, warm sentence.`
+      : `You just joined the meeting. Say hello to ${who} by name in one or two short, warm sentences: who you are and that ` +
+        `they can just say your name to talk to you. No feature list.`) +
+    ` Use the language the meeting is held in (English if nobody has spoken yet).`;
 }
 
 /** Instruction for replying to a chat message (text, not voice). */

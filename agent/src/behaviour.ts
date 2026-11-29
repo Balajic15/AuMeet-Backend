@@ -66,6 +66,9 @@ export const Behaviour = z.object({
       alertSlow: z.boolean(),
       replyTimeoutMs: z.number().int().min(3000).max(120_000).optional(),
       maxTurnWaitMs: z.number().int().min(1000).max(60_000).optional(),
+      noWordsPauseMs: z.number().int().min(300).max(10_000).optional(),
+      interruptMinWords: z.number().int().min(1).max(10).optional(),
+      greet: z.boolean().optional(),
     })
     .optional(),
   /** Organisational memory (server/src/memory/knowledge.ts): how much related knowledge the live AI gets, how often. */

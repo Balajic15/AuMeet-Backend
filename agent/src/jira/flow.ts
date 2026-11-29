@@ -100,7 +100,13 @@ export const IssueFlowOutput = z.object({
     .describe('Attachment changes on an existing issue'),
   issueType: z.enum(['bug', 'story', 'task', '']).describe('For start (or when the type changes); "" otherwise'),
   fields: IssueFields.describe('Every field: the value learned or changed in this turn, or "" / [] when unchanged or unknown. acceptanceCriteria and stepsToReproduce are lists – one item per condition / step'),
-  missing: z.array(S).describe('Mandatory information still missing after this turn, in plain words'),
+  clear: z
+    .array(z.enum(['summary', 'description', 'priority', 'severity', 'component', 'environment', 'assignee', 'labels', 'acceptanceCriteria', 'stepsToReproduce', 'expected', 'actual', 'userRole', 'goal', 'benefit', 'links']))
+    .describe('Fields of the draft to REMOVE because they said to leave them out ("don\'t include the environment", "remove the priority"); [] otherwise'),
+  declined: z
+    .array(S)
+    .describe('Things they said NO to in this turn, in plain words ("business value", "acceptance criteria", "screenshot", "assignee") – never asked again; [] otherwise'),
+  missing: z.array(S).describe('Information still missing after this turn that they have NOT declined, in plain words'),
   evidenceDecision: z
     .enum(['', 'none', 'later'])
     .describe('Set whenever the latest line decides attachments: "none" (no attachment needed) or "later" (will attach later); "" otherwise'),
@@ -108,20 +114,33 @@ export const IssueFlowOutput = z.object({
 });
 export type IssueFlowOutput = z.infer<typeof IssueFlowOutput>;
 
-export const ISSUE_FLOW_SYSTEM = `You help a team turn a live meeting conversation into a complete Jira issue. You see the conversation, what
-is on the shared screen, the current draft (if any) and the issues this meeting already has. Decide the next move.
+export const ISSUE_FLOW_SYSTEM = `You help a team turn a live meeting conversation into a Jira issue. You see the conversation, what is on the
+shared screen, the current draft (if any) and the issues this meeting already has. Decide the next move.
+
+THE PARTICIPANTS DECIDE – do exactly what they say, nothing else:
+- "No" means no: when they decline something you asked or offered (a field, a screenshot, a recording, an
+  assignee …), put it in declined, never ask for it again, and move on. DECLINED in the draft lists what they already
+  refused – never ask for any of it.
+- "Don't include X" / "leave X out" / "remove X" means X is not in the issue: put X in clear (it is removed from the
+  draft) and in declined; never fill it again from the conversation.
+- "Do it" / "yes" / "create it" means do it now – no extra questions first (Jira only needs a summary, plus for a
+  bug what happens and for a story the goal – or a short description instead).
+- Only what they said or showed goes into the issue. Never add a field, label, assignee, priority or text they did
+  not give, and never re-add something they removed.
+- When they want to skip questions ("just create it", "that's enough"), stop asking and go to the preview / creation.
 
 Moves:
 - "none": the latest line has nothing to do with a Jira issue (or no draft is open and nobody asked for one).
 - "start": someone asks for a ticket (bug, user story or task). Fill every field you can from the conversation AND
   the screen (an error on screen is the actual result; the URL is the environment; what they did is the steps).
 - "update": new or corrected information for the open draft (also "change the priority to high", "assign it to Ravi").
-- Ask for what is mandatory and still missing with "update" and a question in say – reuse everything already said
-  or visible, never ask for something that was answered. Mandatory: bug → summary, steps to reproduce, expected and
-  actual result, environment, severity; story → user role, goal, business value, acceptance criteria;
-  task → summary and what "done" means. Ask one (at most two related) questions at a time.
-- Evidence, once the essentials are known and before the preview (unless already decided): ask whether to attach
-  a screenshot, a screen recording or a file. Then:
+- You may ask for useful information that is still missing (and not declined) with "update" and a question in say –
+  reuse everything already said or visible, never ask for something that was answered or declined. Useful: bug →
+  summary, steps to reproduce, expected and actual result, environment, severity; story → user role, goal, business
+  value, acceptance criteria; task → summary and what "done" means. Required is only what Jira needs (see above);
+  everything else is optional – one question (at most two related) at a time, and none once they said to go ahead.
+- Evidence, once the essentials are known and before the preview (unless already decided or declined): ask ONCE
+  whether to attach a screenshot, a screen recording or a file. "No" → "no_attachment". Then:
   "capture_screenshot" when someone asks for a screenshot ("take a screenshot", "capture this") – best at the moment
   the issue is visible; "start_recording" / "stop_recording" for "record this" / "stop recording";
   "no_attachment" for "leave it, no attachment"; "attach_later" for "I'll attach it later".
@@ -196,6 +215,8 @@ export interface DraftView {
   problems: Array<{ field: string; message: string; options: string[] }>;
   /** Fingerprint of the draft when its preview was last read out (approvals are only valid for exactly that). */
   previewHash: string | null;
+  /** What they said no to / told to leave out – never asked again, never filled again. */
+  declined: string[];
 }
 
 export interface Speaker {
@@ -264,6 +285,7 @@ export class IssueDesk {
       pendingReplace: d['pendingReplace'] ?? null,
       problems: d['problems'] ?? [],
       previewHash: d['preview']?.hash ?? null,
+      declined: d['declined'] ?? [],
     }));
     this.o.onChange(this.drafts);
     return this.drafts;
@@ -289,7 +311,7 @@ export class IssueDesk {
                 evidence: active.evidence,
               }),
             )
-          : fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence }))
+          : fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence, DECLINED: active.declined }))
         : 'OPEN DRAFT: none',
       created.length
         ? fence('ISSUES THIS MEETING ALREADY CREATED OR EDITED', created.map((d) => (d.jira ? `${d.jira.key}: ${d.fields.summary ?? ''}` : `${d.target!.key}: ${d.target!.summary} (edited)`)).join('\n'))
@@ -326,11 +348,18 @@ export class IssueDesk {
     const col = this.o.db.collection('issue_drafts');
     const _id = new ObjectId(draft.id);
     const set: Record<string, unknown> = { missing: out.missing.map((m) => m.trim()).filter(Boolean).slice(0, 10), updatedAt: new Date() };
+    // What they told us to leave out is removed, and never filled again (also not from the same turn's fields).
+    const cleared = new Set<string>([...(out.clear ?? []), ...draft.declined.filter((x) => x in IssueFields.shape)]);
     for (const [k, v] of Object.entries(out.fields ?? {})) {
+      if (cleared.has(k)) continue;
       if (Array.isArray(v) ? v.some((x) => x.trim()) : typeof v === 'string' && v.trim()) set[`fields.${k}`] = Array.isArray(v) ? v.map((x) => x.trim()).filter(Boolean) : v.trim();
     }
+    const unset: Record<string, 1> = {};
+    for (const k of out.clear ?? []) unset[`fields.${k}`] = 1;
+    const declined = [...new Set([...draft.declined, ...(out.clear ?? []), ...(out.declined ?? []).map((x) => x.trim()).filter(Boolean)])].slice(0, 30);
+    if (declined.length !== draft.declined.length) set['declined'] = declined;
     if (out.issueType && out.action !== 'start') set['type'] = out.issueType;
-    if (out.links?.length) {
+    if (out.links?.length && !cleared.has('links')) {
       let links = [...(draft.fields.links ?? [])];
       for (const l of out.links) {
         if (l.op === 'add' && safeUrl(l.url) && !links.some((x) => x.url === l.url.trim())) links.push({ url: l.url.trim(), ...(l.label.trim() ? { label: l.label.trim() } : {}) });
@@ -386,7 +415,7 @@ export class IssueDesk {
         break;
     }
     if (out.evidenceDecision && !('evidence.decision' in set)) set['evidence.decision'] = out.evidenceDecision;
-    await col.updateOne({ _id }, { $set: set });
+    await col.updateOne({ _id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) });
     if (out.action === 'show_preview') await this.markPreview(draft.id);
 
     if (out.action === 'create' || out.action === 'create_anyway') {

@@ -68,6 +68,12 @@ const Voice = z.object({
   replyTimeoutMs: z.number().int().min(3000).max(120_000),
   /** The longest a reply waits for the person to finish their turn. */
   maxTurnWaitMs: z.number().int().min(1000).max(60_000),
+  /** Voice activity without any recognised words for this long is noise, not someone still talking. */
+  noWordsPauseMs: z.number().int().min(300).max(10_000).optional(),
+  /** Words someone must say before the AI stops talking for them (sound alone never interrupts it). */
+  interruptMinWords: z.number().int().min(1).max(10).optional(),
+  /** Greet when the AI joins, and people who arrive before the conversation has started (never later). */
+  greet: z.boolean().optional(),
 });
 
 const Days = z.number().int().min(0).max(3650);

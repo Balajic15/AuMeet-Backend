@@ -3,7 +3,10 @@
  * so answering the first piece makes the AI talk over the person – measured: replies starting with "Ya," and
  * being cut off, and a reply language guessed from the lone name. A requested reply therefore waits until the
  * person has finished their turn:
- *  - while their voice is active, it waits;
+ *  - while their voice is active, it waits – but only while WORDS keep coming: voice activity without any new words
+ *    for the configured time (AI settings → voice.noWordsPauseMs) is background noise, typing or breathing, not a
+ *    turn still going on (measured: replies waiting the full maxTurnWaitMs because a noisy microphone never went
+ *    quiet);
  *  - when the latest text is a finished sentence (. ? ! …) and they are silent, it runs at once (no added delay);
  *  - when the text trails off ("Maaya," / no closing punctuation), it waits up to the configured pause
  *    (AI settings → limits.pauseMs) for them to continue; more speech restarts the wait.
@@ -15,6 +18,8 @@ export interface TurnGateOptions {
   pauseMs: () => number;
   /** The longest a reply waits in total (e.g. voice activity never reports the end): then it goes ahead. */
   maxWaitMs?: () => number;
+  /** Voice activity without new words for this long no longer counts as speaking (0 = always trust it). */
+  noWordsMs?: () => number;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -22,6 +27,8 @@ export interface TurnGateOptions {
 
 interface Person {
   speaking: boolean;
+  /** When the last words (partial or final transcript) arrived. */
+  wordsAt: number;
   lastText: string;
   pending: (() => void) | null;
   timer: unknown;
@@ -36,7 +43,10 @@ export class TurnGate {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
 
+  private readonly now: () => number;
+
   constructor(private readonly o: TurnGateOptions) {
+    this.now = o.now ?? Date.now;
     this.setTimer = o.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = o.clearTimer ?? ((t) => clearTimeout(t as NodeJS.Timeout));
   }
@@ -44,7 +54,7 @@ export class TurnGate {
   private get(id: string): Person {
     let p = this.people.get(id);
     if (!p) {
-      p = { speaking: false, lastText: '', pending: null, timer: null, deadline: null };
+      p = { speaking: false, wordsAt: 0, lastText: '', pending: null, timer: null, deadline: null };
       this.people.set(id, p);
     }
     return p;
@@ -69,18 +79,45 @@ export class TurnGate {
     const p = this.get(id);
     if (!p.pending) return;
     this.cancelTimer(p);
-    if (p.speaking) return; // speechEnd re-evaluates
+    if (p.speaking) {
+      // Sound, but are there words? Re-check once no words have come for noWordsMs (speechEnd also re-evaluates).
+      const quiet = this.o.noWordsMs?.() ?? 0;
+      if (quiet <= 0) return;
+      const left = p.wordsAt + quiet - this.now();
+      if (left > 0) {
+        p.timer = this.setTimer(() => {
+          p.timer = null;
+          this.evaluate(id);
+        }, left);
+        return;
+      }
+      // Only noise since the last words: the turn is over (a finished sentence at once, else after the pause).
+    }
     if (finishedSentence(p.lastText)) return this.run(id);
     p.timer = this.setTimer(() => {
       p.timer = null;
-      if (!p.speaking) this.run(id);
+      if (!p.speaking || this.wordless(p)) this.run(id);
     }, Math.max(0, this.o.pauseMs()));
+  }
+
+  private wordless(p: Person): boolean {
+    const quiet = this.o.noWordsMs?.() ?? 0;
+    return quiet > 0 && this.now() - p.wordsAt >= quiet;
   }
 
   speechStart(id: string): void {
     const p = this.get(id);
     p.speaking = true;
-    this.cancelTimer(p);
+    // Words may follow; until then this counts from now (noise only would end the wait after noWordsMs).
+    p.wordsAt = Math.max(p.wordsAt, this.now());
+    this.evaluate(id);
+  }
+
+  /** Words are being recognised (a partial transcript): the person is really talking. */
+  words(id: string): void {
+    const p = this.get(id);
+    p.wordsAt = this.now();
+    if (p.pending) this.evaluate(id);
   }
 
   speechEnd(id: string): void {
@@ -90,7 +127,9 @@ export class TurnGate {
 
   /** A transcribed piece of what they said (call before request()). */
   utterance(id: string, text: string): void {
-    this.get(id).lastText = text;
+    const p = this.get(id);
+    p.lastText = text;
+    p.wordsAt = this.now();
     this.evaluate(id);
   }
 

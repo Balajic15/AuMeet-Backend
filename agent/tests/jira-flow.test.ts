@@ -27,7 +27,7 @@ afterAll(async () => {
 const blank = (): IssueFlowOutput => ({
   action: 'none', issueType: '',
   fields: { summary: '', description: '', priority: '', severity: '', component: '', environment: '', assignee: '', labels: [], acceptanceCriteria: [], stepsToReproduce: [], expected: '', actual: '', userRole: '', goal: '', benefit: '' },
-  missing: [], evidenceDecision: '', say: '',
+  clear: [], declined: [], missing: [], evidenceDecision: '', say: '',
   existing: { key: '', searchText: '', createdWithinDays: 0 },
   edit: { summary: '', priority: '', assignee: '', description: '', labels: [], sections: [], fixVersions: { op: '', names: [] }, affectedVersions: { op: '', names: [] }, components: { op: '', names: [] }, createVersions: [], status: '', comment: '', sprint: '', dueDate: '', sprintEdit: { sprint: '', name: '', startDate: '', endDate: '', goal: '', state: '' }, createSprint: { name: '', startDate: '', endDate: '', goal: '', board: '' } },
   links: [], attachment: { intent: '', existingId: '' },
@@ -238,5 +238,47 @@ describe('Jira operations that must be checked first', () => {
     expect(r2.say).toContain('shall I save');
     expect((await draftRow())['status']).toBe('ready');
     expect(posts.some((p) => p.path.endsWith('/apply'))).toBe(false);
+  });
+});
+
+describe('the participants decide what goes into the ticket', () => {
+  it('"don\'t include the environment" removes it and it is never filled or asked for again; "no" to a screenshot is final', async () => {
+    const d = desk();
+    script.push(step({ action: 'start', issueType: 'bug', fields: { summary: 'Dropdown overlaps the page', environment: 'staging, Chrome', actual: 'The menu covers the page' }, say: 'Which browser?' }));
+    await d.handle(line('Create a bug: the dropdown overlaps the page on staging in Chrome'), ravi, 'create a bug');
+    expect((await draftRow())['fields']['environment']).toBe('staging, Chrome');
+
+    script.push(step({ action: 'update', clear: ['environment'], declined: ['environment'], say: 'Okay, no environment.' }));
+    await d.handle(line("Don't include the environment"), ravi);
+    let row = await draftRow();
+    expect(row['fields']['environment']).toBeUndefined();
+    expect(row['declined']).toEqual(['environment']);
+
+    // A later turn where the model fills it again from the conversation: ignored.
+    script.push(step({ action: 'update', fields: { environment: 'staging', severity: 'major' }, declined: ['screenshot'], evidenceDecision: 'none', say: 'No screenshot then.' }));
+    await d.handle(line('No screenshot, it is major'), ravi);
+    row = await draftRow();
+    expect(row['fields']['environment']).toBeUndefined();
+    expect(row['fields']['severity']).toBe('major');
+    expect(row['declined']).toEqual(['environment', 'screenshot']);
+    expect(row['evidence'].decision).toBe('none');
+  });
+
+  it('the model is told what was declined (never ask for it again)', async () => {
+    const d = desk();
+    let prompt = '';
+    script.push(step({ action: 'start', issueType: 'story', fields: { summary: 'Price filter' }, declined: ['business value'], say: 'Got it.' }));
+    await d.handle(line('Create a story for a price filter, no business value needed'), ravi, 'create a story');
+    const d2 = new IssueDesk({
+      db, meetingCode: 'abc-defg-hij', sessionId: 's1', hostId: () => 'host1', transcript: () => [], screen: () => null, internal,
+      screenshot: async () => null, screenTrack: () => null, onChange: () => {},
+      call: (async (_s: unknown, o: { system: string; prompt: string }) => {
+        if (!o.system.startsWith('You are the meeting assistant.')) prompt = o.prompt;
+        return step({ action: 'none' });
+      }) as never,
+    });
+    await d2.reload();
+    await d2.handle(line('okay'), ravi);
+    expect(prompt).toContain('"DECLINED":["business value"]');
   });
 });

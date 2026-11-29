@@ -35,7 +35,10 @@
     "slowReplyMs": 2500,
     "alertSlow": true,
     "replyTimeoutMs": 15000,
-    "maxTurnWaitMs": 8000
+    "maxTurnWaitMs": 8000,
+    "noWordsPauseMs": 1500,
+    "interruptMinWords": 2,
+    "greet": true
   },
   "copilot": {
     "enabled": true,

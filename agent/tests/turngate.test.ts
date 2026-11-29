@@ -82,3 +82,67 @@ describe('never waiting forever', () => {
     expect(answered).toBe(1);
   });
 });
+
+describe('noise is not someone still talking', () => {
+  // A clock and timers the test moves by hand.
+  function clocked(noWordsMs = 1500, pauseMs = 1800) {
+    let now = 0;
+    const timers: Array<{ fn: () => void; at: number; on: boolean }> = [];
+    const gate = new TurnGate({
+      pauseMs: () => pauseMs,
+      noWordsMs: () => noWordsMs,
+      maxWaitMs: () => 8000,
+      now: () => now,
+      setTimer: (fn, ms) => {
+        const t = { fn, at: now + ms, on: true };
+        timers.push(t);
+        return t;
+      },
+      clearTimer: (t) => void ((t as { on: boolean }).on = false),
+    });
+    const advance = (ms: number) => {
+      const until = now + ms;
+      for (;;) {
+        const next = timers.filter((t) => t.on && t.at <= until).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        now = next.at;
+        next.on = false;
+        next.fn();
+      }
+      now = until;
+    };
+    return { gate, advance };
+  }
+
+  it('voice activity with no words (a noisy microphone) ends the wait after noWordsPauseMs, not after the 8 s cap', () => {
+    const { gate, advance } = clocked();
+    let answeredAt = -1;
+    let t = 0;
+    gate.utterance('ravi', 'Maaya, what is the goal of this meeting?');
+    gate.speechStart('ravi'); // noise keeps the voice-activity detector "speaking"
+    gate.request('ravi', () => (answeredAt = t));
+    for (let i = 0; i < 80; i++) {
+      advance(100);
+      t += 100;
+      if (answeredAt >= 0) break;
+    }
+    expect(answeredAt).toBeGreaterThanOrEqual(1400);
+    expect(answeredAt).toBeLessThanOrEqual(1600);
+  });
+
+  it('while words keep coming, it keeps waiting', () => {
+    const { gate, advance } = clocked();
+    let answered = 0;
+    gate.utterance('ravi', 'Maaya, so the plan is');
+    gate.speechStart('ravi');
+    gate.request('ravi', () => answered++);
+    for (let i = 0; i < 6; i++) {
+      advance(1000);
+      gate.words('ravi'); // still talking
+    }
+    expect(answered).toBe(0);
+    gate.utterance('ravi', 'to ship it on Friday.');
+    gate.speechEnd('ravi');
+    expect(answered).toBe(1);
+  });
+});

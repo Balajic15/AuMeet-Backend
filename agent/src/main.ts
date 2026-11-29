@@ -53,7 +53,9 @@ import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
 import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction, type MeetingInfo } from './prompts.js';
-import { getAssistantName, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink } from './transcript.js';
+import { greetInstruction } from './prompts.js';
+import { ReplyQueue } from './replyqueue.js';
+import { getAssistantName, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink, type Utterance } from './transcript.js';
 import { SharedDeviceVoices } from './voices.js';
 import { SpeakerEmbedder } from './speakerembed.js';
 import { emptyPrep, loadPrep, renderPrep, type MeetingPrep } from './prep.js';
@@ -112,6 +114,16 @@ const userIdOf = (p: RemoteParticipant): string | null => who(p).userId;
 const isHuman = (p: RemoteParticipant) => p.kind !== ParticipantKind.AGENT;
 const transcribeAllowed = (p: RemoteParticipant) => p.attributes?.[TRANSCRIBE_ATTR] !== 'off';
 const isSharedDevice = (p: RemoteParticipant) => p.attributes?.[SHARED_ATTR] === '1';
+
+/**
+ * Trimming the chat context can cut a tool call off while keeping its output; the model then sees an answer to a
+ * question it never asked ("function output missing the corresponding function call"). Orphaned outputs are dropped.
+ */
+function pairedToolCalls<T extends { items: Array<{ type: string; callId?: string }> }>(chat: T): T {
+  const calls = new Set(chat.items.filter((i) => i.type === 'function_call').map((i) => i.callId));
+  chat.items = chat.items.filter((i) => i.type !== 'function_call_output' || calls.has(i.callId));
+  return chat;
+}
 /** Participant attribute: 'on' = this person allowed the AI to see their shared screen (asked when they share). */
 const SCREEN_ATTR = 'aumeet.screenAi';
 const screenAllowed = (p: RemoteParticipant) => p.attributes?.[SCREEN_ATTR] === 'on' && transcribeAllowed(p);
@@ -437,7 +449,7 @@ export default defineAgent<ProcData>({
     }
     tools['look_at_screen'] = llm.tool({
       description:
-        'Look at the screen someone is sharing right now (only works when they allowed it). Use when someone asks you to look ' +
+        'Look at the SCREEN someone is sharing right now (not a camera – that is look_at_participant; only works when they allowed it). Use when someone asks you to look ' +
         'at something, refers to what is on screen ("this error", "this button"), or wants your view on what they show.',
       parameters: z.object({}),
       execute: async () => {
@@ -451,7 +463,7 @@ export default defineAgent<ProcData>({
     });
     tools['look_at_participant'] = llm.tool({
       description:
-        "Look at a participant's camera right now (only people who allowed the AI to see their camera). Use when someone asks " +
+        "Look at a participant's CAMERA video right now (not their shared screen – that is look_at_screen; only people who allowed the AI to see their camera). Use when someone asks " +
         'what a person is doing or showing ("what is Ravi doing?", "can you see my whiteboard?", "look at what I am holding up"). ' +
         'Answer from the returned evidence: say what is observed, and present any interpretation as a guess. Never comment on ' +
         "someone's looks, identity, emotions or intentions.",
@@ -466,9 +478,9 @@ export default defineAgent<ProcData>({
           (wanted ? undefined : [...cameraWatchers.entries()].find(([id]) => id === lastSpeaker?.identity));
         if (!target) {
           const known = [...ctx.room.remoteParticipants.values()].find((p) => isHuman(p) && nameOf(p).toLowerCase().startsWith(wanted || '\u0000'));
-          if (known && !cameraAllowed(known)) return `${nameOf(known)} has not allowed you to see their camera, so you cannot tell. Say so; they can allow it in the meeting.`;
+          if (known && !cameraAllowed(known)) return `${nameOf(known)} has not allowed you to see their camera, so you cannot tell. Say so, and that they can allow it with the eye button ("Let the AI see my camera") in the meeting controls – their camera video, which is separate from sharing their screen.`;
           if (known && cameraAllowed(known)) return `${nameOf(known)}'s camera is off or no picture has arrived yet.`;
-          return cameraWatchers.size ? `Cameras you may see: ${[...cameraWatchers.values()].map((w) => w.name).join(', ')}. Ask whom they mean.` : 'Nobody has allowed you to see their camera.';
+          return cameraWatchers.size ? `Cameras you may see: ${[...cameraWatchers.values()].map((w) => w.name).join(', ')}. Ask whom they mean.` : 'Nobody has allowed you to see their camera. Say so: anyone can allow it with the eye button ("Let the AI see my camera") in the meeting controls (camera video – separate from screen sharing, which is look_at_screen).';
         }
         const [identity, w] = target;
         if (!w.watcher.latest || Date.now() - w.watcher.latestAt > 10_000) return `No current picture from ${w.name}'s camera (it may be off or frozen).`;
@@ -488,7 +500,13 @@ export default defineAgent<ProcData>({
       execute: async ({ request }) => {
         if (!desk || !lastSpeaker) return 'Jira issues are not available in this meeting.';
         const line = [...transcript.all].reverse().find((u) => !u.isAgent && u.speakerId.startsWith(lastSpeaker!.identity)) ?? transcript.all.at(-1)!;
-        const r = await desk.handle(line, lastSpeaker, request);
+        // The workflow already took this line: don't run it twice (that asked the same question twice).
+        const done = deskByLine.get(line.id);
+        if (done) {
+          const r = await done.catch(() => ({ acted: false, say: '' }));
+          if (r.acted) return 'The ticket workflow has already answered this. Say nothing more about the ticket.';
+        }
+        const r = await runDesk(line, lastSpeaker, request);
         return r.say ? `Say this to them: ${r.say}` : 'Nothing to say about the ticket right now.';
       },
     });
@@ -503,6 +521,7 @@ export default defineAgent<ProcData>({
         return mode === 'quiet' ? 'Now quiet: answering only when asked.' : 'Speaking up again when it helps.';
       },
     });
+    const presentNames = () => [...ctx.room.remoteParticipants.values()].filter(isHuman).map(nameOf);
     const composeBase = () =>
       [
         meetingInstructions(info, behaviour),
@@ -510,6 +529,8 @@ export default defineAgent<ProcData>({
         continuity.carryover ? fence('LEFT OPEN AT THE PREVIOUS MEETING', renderCarryover(continuity.carryover)) : '',
         earlier ? fence('EARLIER SESSIONS OF THIS MEETING', earlier) : '',
         memoryOn() ? org.render() : '',
+        // Who is here right now (the AI must never claim it cannot see who is in the meeting).
+        `PEOPLE IN THE MEETING NOW (besides you): ${presentNames().join(', ') || 'nobody yet'}`,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -665,7 +686,6 @@ export default defineAgent<ProcData>({
     // ---------- adaptive intervention ----------
     let lastLanguage = 'en';
     const agentIdle = () => session.agentState === 'listening' || session.agentState === 'idle';
-    const presentNames = () => [...ctx.room.remoteParticipants.values()].filter(isHuman).map(nameOf);
 
     // ---------- shared screens (consent-based) ----------
     const screenPolicy = (): ScreenPolicy => ({
@@ -966,7 +986,7 @@ export default defineAgent<ProcData>({
         .then(async () => {
           const chat = assistant.chatCtx.copy();
           chat.addMessage({ role, content });
-          await assistant.updateChatCtx(chat.truncate(MAX_CONTEXT_ITEMS));
+          await assistant.updateChatCtx(pairedToolCalls(chat.truncate(MAX_CONTEXT_ITEMS)));
         })
         .catch((err) => logger.warn({ err }, 'could not update chat context'));
       return ctxQueue;
@@ -977,6 +997,7 @@ export default defineAgent<ProcData>({
     const turnGate = new TurnGate({
       pauseMs: () => (behaviour as Behaviour | null)?.limits.pauseMs ?? 1800,
       maxWaitMs: () => (behaviour as Behaviour | null)?.voice?.maxTurnWaitMs ?? 8000,
+      noWordsMs: () => (behaviour as Behaviour | null)?.voice?.noWordsPauseMs ?? 1500,
     });
     /** Resolves when the AI is free (listening/idle) or after `ms`; true if it became free. */
     const waitUntilIdle = (ms: number) =>
@@ -996,13 +1017,37 @@ export default defineAgent<ProcData>({
       });
     /** The language of each person's latest words (a reply uses the language of the whole turn). */
     const languageBy = new Map<string, string>();
+
+    // Spoken replies, one at a time, each to its person by name (replyqueue.ts).
+    const replies = new ReplyQueue({ idle: agentIdle, waitUntilIdle, onError: (err) => logger.warn({ err }, 'queued reply failed') });
+    const queueReply = (identity: string, start: () => voice.SpeechHandle | null | undefined) => replies.add(identity, start);
+
+    /** The issue workflow, one step at a time in the order people spoke; results kept per line (see jira_issue). */
+    let deskChain: Promise<unknown> = Promise.resolve();
+    const deskByLine = new Map<number, Promise<{ acted: boolean; say: string }>>();
+    const runDesk = (ln: Utterance, who: { identity: string; name: string; userId: string | null }, request?: string, addressed = false) => {
+      const job = deskChain.then(() => desk!.handle(ln, who, request, addressed));
+      deskChain = job.catch(() => {});
+      deskByLine.set(ln.id, job);
+      if (deskByLine.size > 50) deskByLine.delete(deskByLine.keys().next().value!);
+      return job;
+    };
     const onSpeechStart = (p: RemoteParticipant) => {
       turnGate.speechStart(p.identity);
       voiceMeter.humanSpeechStart(p.identity);
       moderator.humanSpeechStarted(p.identity);
-      // Full duplex: anyone starting to talk stops the AI immediately.
+    };
+    /**
+     * Words are being recognised. Someone really talking stops the AI (full duplex) – but only words do: sound alone
+     * (noise, a cough, the AI's own echo) cut replies off before their first word (measured), so it takes
+     * voice.interruptMinWords recognised words.
+     */
+    const onWords = (p: RemoteParticipant, text: string) => {
+      turnGate.words(p.identity);
+      const words = text.trim().split(/\s+/).filter(Boolean).length;
+      if (words < ((behaviour as Behaviour | null)?.voice?.interruptMinWords ?? 2)) return;
       if (session.agentState === 'speaking' || session.agentState === 'thinking') {
-        logger.debug({ who: p.identity }, 'interrupted by participant');
+        logger.debug({ who: p.identity, words }, 'interrupted by participant');
         try {
           session.interrupt().await.catch(() => {});
         } catch {
@@ -1055,98 +1100,109 @@ export default defineAgent<ProcData>({
       }
       turnGate.utterance(p.identity, text);
 
-      const answer = (why: string) => {
+      const speaker = { identity: p.identity, name: who, userId: voice === null ? userIdOf(p) : null };
+      /** Answer this person (by name) once their turn is over; replies to several people are said one after another. */
+      const answer = (why: string, ln: Utterance, turnOver = false) => {
         lastAddressedBy = speakerKey;
         lastAddressedName = who;
-        lastSpeaker = { identity: p.identity, name: who, userId: voice === null ? userIdOf(p) : null };
-        turnGate.request(p.identity, () => {
-          const lang = languageBy.get(p.identity) || language;
-          voiceOut.updateOptions({ language: voiceLanguage(lang) });
-          voiceMeter.replyRequested('answer', p.identity);
-          voiceMeter.note('answer_requested');
-          logger.info({ line: line.id, who, why }, 'answering');
-          watchReply('answer');
-          try {
-            session.generateReply({ instructions: replyInstruction(who, languageName(lang), why), allowInterruptions: true });
-          } catch (err) {
-            replyStarted();
-            voiceMeter.note('reply_failed');
-            logger.error({ err, line: line.id }, 'could not start a reply');
-            notifyStatus('error', 'reply_failed');
-          }
-        });
+        lastSpeaker = speaker;
+        const reply = () =>
+          queueReply(p.identity, () => {
+            const lang = languageBy.get(p.identity) || language;
+            voiceOut.updateOptions({ language: voiceLanguage(lang) });
+            voiceMeter.replyRequested('answer', p.identity);
+            voiceMeter.note('answer_requested');
+            logger.info({ line: ln.id, who, why }, 'answering');
+            watchReply('answer');
+            try {
+              return session.generateReply({ instructions: replyInstruction(who, languageName(lang), why), allowInterruptions: true });
+            } catch (err) {
+              replyStarted();
+              voiceMeter.note('reply_failed');
+              logger.error({ err, line: ln.id }, 'could not start a reply');
+              notifyStatus('error', 'reply_failed');
+              return null;
+            }
+          });
+        if (turnOver) reply();
+        else turnGate.request(p.identity, reply);
       };
 
-      // A Jira draft is open: answers about it go to the issue workflow (without needing the AI's name).
-      if (desk?.active) {
-        try {
-          const r = await desk.handle(line, { identity: p.identity, name: who, userId: voice === null ? userIdOf(p) : null });
-          if (r.acted) {
-            if (r.say && (agentIdle() || (await waitUntilIdle(8000)))) {
-              voiceOut.updateOptions({ language: voiceLanguage(language) });
-              voiceMeter.replyRequested('jira', p.identity);
-              watchReply('jira');
-              session.say(r.say, { allowInterruptions: true });
-            } else if (r.say) {
-              voiceMeter.note('busy_skipped');
-              logger.warn({ line: line.id }, 'issue reply not spoken: the AI stayed busy');
-            }
-            return;
-          }
-        } catch (err) {
-          logger.warn({ err }, 'issue workflow failed');
-        }
-      }
-
-      // Fast path: the configured name (or one of its spellings) was said.
-      if (isWake(text)) return answer('they addressed you by name');
-      if (!behaviour) return;
-
-      // Otherwise the model judges from context: follow-up, misheard name, question to the room.
-      const routeArgs = () => ({
-        line,
-        recent: transcript.all.slice(-12),
-        behaviour: behaviour as Behaviour,
-        answerRoomQuestions: prep.replyMode === 'any',
-        lastAnswer:
-          lastAgentReplyAt !== null && lastAddressedName
-            ? { to: lastAddressedName, text: lastAgentText, secondsAgo: Math.round((Date.now() - lastAgentReplyAt) / 1000) }
-            : null,
-        participants: [...people.values()].map((x) => x.name),
-        peoplePresent: presentNames().length,
-      });
-      let d: Awaited<ReturnType<typeof route>>;
-      try {
-        d = await route(routeArgs());
-      } catch (first) {
-        // One retry: a failed decision must not silently swallow a question.
+      /** Should the AI answer this line (said to it, a follow-up, a question it can answer)? Then answer. */
+      const routeAndAnswer = async (ln: Utterance, turnOver: boolean) => {
+        // Fast path: the configured name (or one of its spellings) was said.
+        if (isWake(ln.text)) return answer('they addressed you by name', ln, turnOver);
+        if (!behaviour) return;
+        // Otherwise the model judges from context: follow-up, misheard name, question to the room.
+        const routeArgs = () => ({
+          line: ln,
+          recent: transcript.all.slice(-12),
+          behaviour: behaviour as Behaviour,
+          answerRoomQuestions: prep.replyMode === 'any',
+          lastAnswer:
+            lastAgentReplyAt !== null && lastAddressedName
+              ? { to: lastAddressedName, text: lastAgentText, secondsAgo: Math.round((Date.now() - lastAgentReplyAt) / 1000) }
+              : null,
+          participants: [...people.values()].map((x) => x.name),
+          peoplePresent: presentNames().length,
+        });
+        let d: Awaited<ReturnType<typeof route>>;
         try {
           d = await route(routeArgs());
-        } catch (err) {
-          voiceMeter.note('route_failed');
-          logger.warn({ err, firstErr: String((first as Error)?.message ?? first).slice(0, 160), line: line.id }, 'could not decide whether to answer');
+        } catch (first) {
+          // One retry: a failed decision must not silently swallow a question.
+          try {
+            d = await route(routeArgs());
+          } catch (err) {
+            voiceMeter.note('route_failed');
+            logger.warn({ err, firstErr: String((first as Error)?.message ?? first).slice(0, 160), line: ln.id }, 'could not decide whether to answer');
+            return;
+          }
+        }
+        logger.info({ line: ln.id, respond: d.respond, kind: d.kind, reason: d.reason }, 'line routed');
+        if (!d.respond) {
+          voiceMeter.note('not_addressed');
           return;
         }
-      }
-      logger.info({ line: line.id, respond: d.respond, kind: d.kind, reason: d.reason }, 'line routed');
-      if (!d.respond) {
-        voiceMeter.note('not_addressed');
+        // Someone ELSE spoke since: an implicit follow-up has lost its moment. Someone talking TO the AI is always
+        // answered (by name, after whatever it is saying now).
+        const otherSince = transcript.all.some((u) => !u.isAgent && u.id > ln.id && u.speakerId !== ln.speakerId);
+        if (otherSince && d.kind !== 'direct') {
+          voiceMeter.note('moment_passed');
+          logger.info({ line: ln.id }, 'not answering: someone else spoke in the meantime');
+          return;
+        }
+        answer(d.kind === 'follow_up' ? 'following up on your last answer' : d.kind === 'room_question' ? 'they asked the room a question you can answer' : 'they are talking to you', ln, turnOver);
+      };
+
+      // A Jira draft is open: the issue workflow owns this person's turn – one step per finished turn (not one per
+      // fragment), in order, and never answered a second time by the normal reply.
+      if (desk?.active) {
+        turnGate.request(p.identity, () => {
+          void (async () => {
+            const last = [...transcript.all].reverse().find((u) => u.speakerId === line.speakerId && !u.isAgent) ?? line;
+            try {
+              const r = await runDesk(last, speaker);
+              if (r.acted) {
+                if (r.say) {
+                  queueReply(p.identity, () => {
+                    voiceOut.updateOptions({ language: voiceLanguage(languageBy.get(p.identity) || language) });
+                    voiceMeter.replyRequested('jira', p.identity);
+                    watchReply('jira');
+                    return session.say(r.say, { allowInterruptions: true });
+                  });
+                }
+                return;
+              }
+            } catch (err) {
+              logger.warn({ err }, 'issue workflow failed');
+            }
+            await routeAndAnswer(last, true);
+          })();
+        });
         return;
       }
-      // Someone ELSE spoke since: the moment has passed. (The same person continuing is part of this turn.)
-      const otherSince = transcript.all.some((u) => !u.isAgent && u.id > line.id && u.speakerId !== line.speakerId);
-      if (otherSince) {
-        voiceMeter.note('moment_passed');
-        logger.info({ line: line.id }, 'not answering: someone else spoke in the meantime');
-        return;
-      }
-      // Busy speaking: wait for the AI to finish (briefly) rather than drop the question.
-      if (!agentIdle() && !(await waitUntilIdle(8000))) {
-        voiceMeter.note('busy_skipped');
-        logger.warn({ line: line.id }, 'not answering: the AI stayed busy');
-        return;
-      }
-      answer(d.kind === 'follow_up' ? 'following up on your last answer' : d.kind === 'room_question' ? 'they asked the room a question you can answer' : 'they are talking to you');
+      await routeAndAnswer(line, false);
     };
 
     // ---------- copilot feedback ----------
@@ -1286,11 +1342,33 @@ export default defineAgent<ProcData>({
 
     const humansPresent = () => [...ctx.room.remoteParticipants.values()].some(isHuman);
 
+    /**
+     * Greetings: when the AI joins it says hello to everyone present; someone who arrives before the conversation has
+     * started is greeted by name; once anyone has spoken, nobody is greeted any more (not even later arrivals).
+     * Each person at most once. The wording is the model's; AI settings → voice.greet turns it off.
+     */
+    const greetedPeople = new Set<string>();
+    const conversationStarted = () => transcript.all.some((u) => !u.isAgent);
+    const greet = (who: RemoteParticipant[], arriving: boolean) => {
+      const fresh = who.filter((x) => isHuman(x) && !greetedPeople.has(x.identity));
+      for (const x of fresh) greetedPeople.add(x.identity);
+      if (!fresh.length || (behaviour as Behaviour | null)?.voice?.greet === false || conversationStarted()) return;
+      queueReply(`greet:${fresh.map((x) => x.identity).join(',')}`, () => {
+        if (conversationStarted()) return null; // someone started talking meanwhile: no greeting now
+        logger.info({ who: fresh.map((x) => x.identity), arriving }, 'greeting');
+        voiceMeter.replyRequested('greeting');
+        return session.generateReply({ instructions: greetInstruction(fresh.map(nameOf), arriving), allowInterruptions: true });
+      });
+    };
+
+    /** The voice session runs (a greeting before that would fail and never be repeated). */
+    let sessionReady = false;
     const greetOnce = () => {
-      if (greeted || !humansPresent()) return;
+      if (greeted || !sessionReady || !humansPresent()) return;
       greeted = true;
       if (analyzer.insights.carryover) void sendInsights(analyzer.insights);
-      // Whether and how to introduce itself (or open the meeting as facilitator) is the brain's call.
+      greet(humans(), false);
+      // Opening the meeting as facilitator is the brain's call (the hello itself was said above).
       moderator.start();
     };
 
@@ -1334,7 +1412,10 @@ export default defineAgent<ProcData>({
             turnGate.speechEnd(p.identity);
             moderator.humanSpeechEnded(p.identity);
           },
-          onPartial: (text) => sendCaption(p, text, false),
+          onPartial: (text) => {
+            sendCaption(p, text, false);
+            onWords(p, text);
+          },
           onIssue: (issue) => {
             voiceMeter.note(issue.kind);
             const lvl = issue.kind === 'stt_gave_up' ? 'error' : issue.kind === 'duplicate_dropped' ? 'debug' : 'warn';
@@ -1448,7 +1529,11 @@ export default defineAgent<ProcData>({
         if (emptyTimer) clearTimeout(emptyTimer);
         emptyTimer = null;
         remember(p);
-        if (isHuman(p)) narrowRoom();
+        if (isHuman(p)) {
+          narrowRoom();
+          // Greeted only if the conversation has not started (a moment later, once their audio is up).
+          if (greeted) setTimeout(() => greet([p], true), 1500);
+        }
         // Late joiners get the notes so far right away.
         if (isHuman(p) && (analyzer.insights.analyzedThrough > 0 || analyzer.insights.carryover)) {
           void sendInsights(analyzer.insights, [p.identity]);
@@ -1463,6 +1548,8 @@ export default defineAgent<ProcData>({
         languageBy.delete(p.identity);
         refreshOrg();
         refreshScope(3000);
+        baseInstructions = composeBase(); // who is in the room
+        void refreshInstructions();
         if (!humansPresent() && !emptyTimer) {
           emptyTimer = setTimeout(() => {
             if (!humansPresent()) ctx.shutdown('everyone left');
@@ -1513,6 +1600,7 @@ export default defineAgent<ProcData>({
       inputOptions: { audioEnabled: false, textEnabled: false, closeOnDisconnect: false },
       outputOptions: { audioEnabled: true, transcriptionEnabled: true },
     });
+    sessionReady = true;
 
     applyRoomSettings(ctx.room.metadata);
     if (behaviour && ctx.room.localParticipant?.name !== tileName((behaviour as Behaviour).name)) {
