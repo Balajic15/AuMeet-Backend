@@ -122,7 +122,13 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
   server `npx tsx eval/providers-live.ts`, `eval/history-check.ts`, `eval/jira-live.ts` (needs `JIRA_TEST_SITE`,
   `JIRA_TEST_EMAIL`, `JIRA_TEST_TOKEN`, `JIRA_TEST_PROJECT`, optional `JIRA_TEST_ASSIGNEE`, `JIRA_TEST_VERSION`,
   `JIRA_TEST_SPRINT`, `JIRA_TEST_CLEANUP=1` – use a test project, it creates real issues); agent
-  `npx tsx eval/video-livekit.ts`, `eval/meeting-live.ts`, `eval/clarify-live.ts`, `eval/camera-check.ts`.
+  `npx tsx eval/video-livekit.ts`, `eval/meeting-live.ts`, `eval/clarify-live.ts`, `eval/camera-check.ts`,
+  `eval/room-live.ts` (real people join and leave a LiveKit room; the server's room-privacy and approval rules follow
+  LiveKit's presence, not the agent's report).
+- **Cross-user access** (`server/tests/cross-user-access.test.ts`): every API route, read from the source, is called
+  by a signed-in stranger with someone else's ids (meeting, session, notes items, draft, attachment, document,
+  recording, knowledge, action, data source, integration) after joining that meeting late; no response may contain
+  the owner's private marker and none of her data may change. New routes are covered automatically.
 
 - **Shared devices:** voices on one microphone are told apart by a speaker-embedding model (WeSpeaker ResNet34,
   VoxCeleb, CC-BY-4.0 – `agent/scripts/download-speaker-model.mjs`, downloaded in the Docker build;
@@ -254,6 +260,13 @@ Browser (Angular) ──/api──▶ Caddy ─▶ nginx ──▶ server (Expre
 
 ### Operations
 
+- **Restore drill:** `node dist/scripts/restore-drill.js [--day …]` restores a backup into separate
+  `<db>_restore_<day>` databases, checks every collection against the manifest (counts, id types) and drops them
+  again; exit code 0 = restorable. Run it after changing the backup code and periodically (it writes temporary
+  databases next to the live ones, so it is not scheduled automatically).
+- **Uptime from outside:** `.github/workflows/uptime.yml` checks every 10 minutes from GitHub's runners – API and every
+  database healthy, web app served, internal API blocked, certificate valid 14+ days – so a dead host is reported
+  (GitHub emails failed runs). `UPTIME_URL` repository variable to point it elsewhere.
 - **Backups and alerts:** see *Operations* above (nightly S3 backup of every store, restore script; alerts for API,
   stores, Redis, agent heartbeat, failed jobs, sessions that could not be turned into memory (`memory:stuck`), and
   the queue Redis evicting keys or above `REDIS_MEMORY_ALERT_RATIO` of its memory).

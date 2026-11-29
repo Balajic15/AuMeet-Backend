@@ -1,0 +1,42 @@
+name: Uptime
+
+# Checks the live site from OUTSIDE the server (GitHub's runners), so a dead host, a full disk or a stopped Docker is
+# noticed – the worker's own watchdog runs on the same host and cannot report that. A failed run is emailed by GitHub
+# (Settings → Notifications → Actions: failed workflows). Scheduled runs can start a few minutes late.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE: ${{ vars.UPTIME_URL || 'https://aumeet.duckdns.org' }}
+    steps:
+      - name: API healthy, every database connected
+        run: |
+          for attempt in 1 2 3; do
+            body=$(curl -fsS -m 20 "$SITE/api/health") && echo "$body" | jq -e '.ok == true and ([.stores[]] | all)' >/dev/null && { echo "ok: $body"; break; }
+            echo "attempt $attempt failed: ${body:-no answer}"
+            [ "$attempt" = 3 ] && exit 1
+            sleep 20
+          done
+      - name: Web app served
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$SITE/")" = 200
+      - name: Internal API not reachable from outside
+        run: |
+          for p in /api/internal/memory/scope /api/Internal/memory/scope; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 -X POST -H 'content-type: application/json' -d '{}' "$SITE$p")
+            echo "$p → $code"; test "$code" = 404
+          done
+      - name: Certificate valid for at least 14 more days
+        run: |
+          host=${SITE#https://}; host=${host%%/*}
+          end=$(echo | openssl s_client -servername "$host" -connect "$host:443" 2>/dev/null | openssl x509 -noout -enddate | cut -d= -f2)
+          echo "certificate valid until $end"
+          test $(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 )) -ge 14

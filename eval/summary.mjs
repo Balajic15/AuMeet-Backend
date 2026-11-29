@@ -62,6 +62,13 @@ if (cr) {
   for (const r of cr.rows) out.push(`- ${r.status} ${r.check}${r.detail ? ` – ${JSON.stringify(r.detail)}` : ''}`);
 } else out.push('', 'Not run (server: `npx tsx eval/cache-redis-live.ts`).');
 
+const rl = read('room-live.json');
+out.push('', '## Room privacy and Jira approval against real LiveKit presence (LIVE: LiveKit Cloud; in-memory MongoDB; Jira not called)');
+if (rl) {
+  out.push('', `${rl.passed}/${rl.total} checks passed (${rl.at}). The agent reported only the host each time; everything else came from LiveKit.`, '', '| Step | Result | Pass |', '|---|---|---|');
+  for (const r of rl.rows) out.push(`| ${r.step} | ${JSON.stringify(r.got).replace(/\|/g, '/')} | ${r.pass ? 'yes' : 'NO'} |`);
+} else out.push('', 'Not run (agent: `npx tsx eval/room-live.ts`).');
+
 const j = read('jira-live.json');
 out.push('', '## Live Jira');
 if (j) {

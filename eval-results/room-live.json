@@ -1,0 +1,125 @@
+{
+  "at": "2026-11-29T14:41:27.629Z",
+  "kind": "LIVE (LiveKit Cloud presence; in-memory MongoDB; Jira not called)",
+  "passed": 10,
+  "total": 10,
+  "ms": 19826,
+  "rows": [
+    {
+      "step": "host alone: everything the host may see",
+      "expected": {
+        "sessions": [
+          "p1",
+          "w1",
+          "w2"
+        ],
+        "withheld": 0,
+        "verified": true
+      },
+      "got": {
+        "sessions": [
+          "p1",
+          "w1",
+          "w2"
+        ],
+        "withheld": 0,
+        "verified": true
+      },
+      "pass": true
+    },
+    {
+      "step": "Uma joins (agent did not report her): only what both may see",
+      "expected": {
+        "sessions": [
+          "w1"
+        ],
+        "withheld": 1,
+        "verified": true
+      },
+      "got": {
+        "sessions": [
+          "w1"
+        ],
+        "withheld": 1,
+        "verified": true
+      },
+      "pass": true
+    },
+    {
+      "step": "Uma (requester, present) approves by voice",
+      "expected": "allowed",
+      "got": "allowed",
+      "pass": true
+    },
+    {
+      "step": "a guest joins: nothing from earlier meetings",
+      "expected": {
+        "sessions": [],
+        "withheld": 2,
+        "verified": true
+      },
+      "got": {
+        "sessions": [],
+        "withheld": 2,
+        "verified": true
+      },
+      "pass": true
+    },
+    {
+      "step": "the guest tries to approve",
+      "expected": "refused (guest)",
+      "got": "refused (guest)",
+      "pass": true
+    },
+    {
+      "step": "the guest leaves: back to what host and Uma share",
+      "expected": {
+        "sessions": [
+          "w1"
+        ],
+        "withheld": 1,
+        "verified": true
+      },
+      "got": {
+        "sessions": [
+          "w1"
+        ],
+        "withheld": 1,
+        "verified": true
+      },
+      "pass": true
+    },
+    {
+      "step": "Uma left: her approval no longer counts",
+      "expected": "refused (not_present)",
+      "got": "refused (not_present)",
+      "pass": true
+    },
+    {
+      "step": "host on a shared device: nothing from earlier meetings",
+      "expected": {
+        "sessions": [],
+        "withheld": 2,
+        "verified": true
+      },
+      "got": {
+        "sessions": [],
+        "withheld": 2,
+        "verified": true
+      },
+      "pass": true
+    },
+    {
+      "step": "host on a shared device approves by voice",
+      "expected": "refused (shared_device)",
+      "got": "refused (shared_device)",
+      "pass": true
+    },
+    {
+      "step": "host on a shared device approves in chat",
+      "expected": "allowed",
+      "got": "allowed",
+      "pass": true
+    }
+  ]
+}

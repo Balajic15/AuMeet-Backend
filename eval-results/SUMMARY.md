@@ -1,6 +1,6 @@
 # AuMeet evaluation results
 
-Generated 2026-11-29T09:27:11.170Z from `eval-results/*.json`.
+Generated 2026-11-29T14:48:10.048Z from `eval-results/*.json`.
 
 ## AI providers (LIVE)
 
@@ -103,6 +103,23 @@ With speaker embeddings: 100% of turns attributed correctly, voices distinct: tr
 - PASS value in Redis is encrypted (no plaintext) – {"keysUnderPrefix":1}
 - PASS an entry from an older data version is not used
 - PASS latency – {"buildMs":958,"sharedHitMs":89.4,"localHitMs":0.02}
+
+## Room privacy and Jira approval against real LiveKit presence (LIVE: LiveKit Cloud; in-memory MongoDB; Jira not called)
+
+10/10 checks passed (2026-11-29T14:41:27.629Z). The agent reported only the host each time; everything else came from LiveKit.
+
+| Step | Result | Pass |
+|---|---|---|
+| host alone: everything the host may see | {"sessions":["p1","w1","w2"],"withheld":0,"verified":true} | yes |
+| Uma joins (agent did not report her): only what both may see | {"sessions":["w1"],"withheld":1,"verified":true} | yes |
+| Uma (requester, present) approves by voice | "allowed" | yes |
+| a guest joins: nothing from earlier meetings | {"sessions":[],"withheld":2,"verified":true} | yes |
+| the guest tries to approve | "refused (guest)" | yes |
+| the guest leaves: back to what host and Uma share | {"sessions":["w1"],"withheld":1,"verified":true} | yes |
+| Uma left: her approval no longer counts | "refused (not_present)" | yes |
+| host on a shared device: nothing from earlier meetings | {"sessions":[],"withheld":2,"verified":true} | yes |
+| host on a shared device approves by voice | "refused (shared_device)" | yes |
+| host on a shared device approves in chat | "allowed" | yes |
 
 ## Live Jira
 
