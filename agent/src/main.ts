@@ -1,9 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { ServerOptions, cli, defineAgent, type JobContext, type JobProcess, type JobRequest, type VAD } from '@livekit/agents';
 import * as silero from '@livekit/agents-plugin-silero';
-import { hostname } from 'node:os';
 import { AGENT_DISPLAY_NAME, config, tileName } from './config.js';
-import { connectMongo } from './db.js';
+import { startHeartbeat } from './heartbeat.js';
 import { runMeeting } from './meeting.js';
 import { skipLocalTurnDetector } from './process-budget.js';
 import { LiveKitRoom } from './room/livekit.js';
@@ -36,26 +35,6 @@ export default defineAgent<ProcData>({
 const requestFunc = async (req: JobRequest) => {
   await req.accept(tileName(AGENT_DISPLAY_NAME));
 };
-
-/**
- * "The agent worker is alive" for the server's watchdog (alerts when it stops), written by the main worker process
- * whether or not a meeting is running.
- */
-async function startHeartbeat(uri: string | undefined, agentName: string): Promise<void> {
-  if (!uri) return;
-  try {
-    const mongo = await connectMongo(uri);
-    const beat = () =>
-      mongo.db
-        .collection<{ _id: string }>('service_heartbeats')
-        .updateOne({ _id: `agent:${agentName}` }, { $set: { at: new Date(), host: hostname(), pid: process.pid } }, { upsert: true })
-        .catch(() => {});
-    await beat();
-    setInterval(() => void beat(), 60_000).unref();
-  } catch {
-    /* the watchdog will notice the missing heartbeat */
-  }
-}
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cfg = config();

@@ -1,0 +1,262 @@
+import { describe, expect, it, vi, afterEach } from 'vitest';
+import { AudioFrame } from '@livekit/rtc-node';
+import { initializeLogger } from '@livekit/agents';
+import { decodeAudio, decodeSpeak, encodeAudio, encodeFrame, encodeJson, encodeSpeak, FrameReader, FrameType, MAX_FRAME_BYTES, type AudioChunk, type BotEvent } from '../src/zoom/protocol.js';
+import { joinConfig, type BotApi, type LiveState, type ZoomJob } from '../src/zoom/api.js';
+import type { NativeBot } from '../src/zoom/native.js';
+import { runZoomSession } from '../src/zoom/session.js';
+import { ZoomAudioOutput, ZoomRoom, ZOOM_SPEAK_RATE } from '../src/room/zoom.js';
+import type { MeetingRoom, Person, RoomHandlers } from '../src/room/types.js';
+
+// The bot initialises the framework's logger at start (zoom/main.ts); so do the tests.
+initializeLogger({ pretty: false, level: 'error' });
+afterEach(() => vi.useRealTimers());
+
+const pcm = (n: number, v = 1000) => new Int16Array(n).fill(v);
+
+describe('frames between the bot and the Zoom program', () => {
+  it('survive arbitrary pipe chunking', () => {
+    const audio: AudioChunk = { userId: 16778240, sampleRate: 32000, channels: 1, pcm: pcm(320, 7) };
+    const stream = Buffer.concat([encodeJson(FrameType.EVENT, { event: 'user_join', id: 16778240, name: 'Ravi' }), encodeAudio(audio), encodeFrame(FrameType.LEAVE)]);
+    const reader = new FrameReader();
+    const frames = [];
+    for (let i = 0; i < stream.length; i += 7) frames.push(...reader.push(stream.subarray(i, i + 7)));
+    expect(frames.map((f) => f.type)).toEqual([FrameType.EVENT, FrameType.AUDIO, FrameType.LEAVE]);
+    expect(JSON.parse(frames[0]!.payload.toString())).toEqual({ event: 'user_join', id: 16778240, name: 'Ravi' });
+    const back = decodeAudio(frames[1]!.payload);
+    expect(back).toMatchObject({ userId: 16778240, sampleRate: 32000, channels: 1 });
+    expect([...back.pcm]).toEqual([...audio.pcm]);
+    const speak = decodeSpeak(encodeSpeak(32000, pcm(640, -3)).subarray(5));
+    expect(speak.sampleRate).toBe(32000);
+    expect(speak.pcm.length).toBe(640);
+  });
+
+  it('refuse a broken stream instead of allocating without bound', () => {
+    const head = Buffer.alloc(5);
+    head.writeUInt8(FrameType.AUDIO, 0);
+    head.writeUInt32LE(MAX_FRAME_BYTES + 1, 1);
+    expect(() => new FrameReader().push(head)).toThrow(/out of sync/);
+  });
+
+  it('use the passcode the host typed, else the invite link pwd', () => {
+    const job = { signature: 's', meetingNumber: '1', passcode: '', linkPwd: 'pwd', obfToken: 'o', botName: 'Maaya' } as ZoomJob;
+    expect(joinConfig(job).passcode).toBe('pwd');
+    expect(joinConfig({ ...job, passcode: '4242' }).passcode).toBe('4242');
+  });
+});
+
+describe("Maaya's voice into Zoom", () => {
+  it('is paced in 20 ms frames and reports the segment as played', async () => {
+    const sent: number[] = [];
+    const out = new ZoomAudioOutput((p) => sent.push(p.length));
+    const finished: Array<{ playbackPosition: number; interrupted: boolean }> = [];
+    out.on('playbackFinished', (e) => finished.push(e));
+    await out.captureFrame(new AudioFrame(pcm(3200), ZOOM_SPEAK_RATE, 1, 3200)); // 100 ms
+    out.flush();
+    for (let i = 0; i < 6; i++) out.tick();
+    expect(sent).toEqual([640, 640, 640, 640, 640]);
+    expect(finished).toEqual([{ playbackPosition: 0.1, interrupted: false }]);
+    out.close();
+  });
+
+  it('stops at once when interrupted, reporting what was heard', async () => {
+    const sent: number[] = [];
+    const out = new ZoomAudioOutput((p) => sent.push(p.length));
+    const finished: Array<{ playbackPosition: number; interrupted: boolean }> = [];
+    out.on('playbackFinished', (e) => finished.push(e));
+    await out.captureFrame(new AudioFrame(pcm(6400), ZOOM_SPEAK_RATE, 1, 6400)); // 200 ms
+    out.flush();
+    out.tick();
+    out.tick();
+    out.clearBuffer();
+    out.tick();
+    expect(sent.length).toBe(2);
+    expect(finished).toEqual([{ playbackPosition: 0.04, interrupted: true }]);
+    out.close();
+  });
+
+  it('resamples voices at other rates (the TTS speaks 24 kHz)', async () => {
+    const sent: Int16Array[] = [];
+    const out = new ZoomAudioOutput((p, rate) => {
+      expect(rate).toBe(ZOOM_SPEAK_RATE);
+      sent.push(p);
+    });
+    for (let i = 0; i < 10; i++) await out.captureFrame(new AudioFrame(pcm(480), 24000, 1, 480)); // 10 × 20 ms
+    out.flush();
+    for (let i = 0; i < 20; i++) out.tick();
+    const samples = sent.reduce((n, p) => n + p.length, 0);
+    expect(samples).toBeGreaterThanOrEqual(5800); // ~200 ms at 32 kHz (resampler latency aside)
+    expect(sent.every((p) => p.length === 640)).toBe(true);
+    out.close();
+  });
+});
+
+/** The Zoom program as the session sees it. */
+function fakeNative() {
+  const events: Array<(e: BotEvent) => void> = [];
+  const audio: Array<(a: AudioChunk) => void> = [];
+  let exit!: (code: number | null) => void;
+  const n = {
+    spoken: 0,
+    chats: [] as string[],
+    leaves: 0,
+    killed: false,
+    exited: new Promise<number | null>((r) => (exit = r)),
+    onEvent: (cb: (e: BotEvent) => void) => events.push(cb),
+    onAudio: (cb: (a: AudioChunk) => void) => audio.push(cb),
+    speak: () => void n.spoken++,
+    chat: (t: string) => void n.chats.push(t),
+    leave: () => {
+      n.leaves++;
+    },
+    kill: () => {
+      n.killed = true;
+      exit(null);
+    },
+    emit: (e: BotEvent) => events.forEach((cb) => cb(e)),
+    sendAudio: (a: AudioChunk) => audio.forEach((cb) => cb(a)),
+    exit: (code: number) => exit(code),
+  };
+  return n;
+}
+
+function recorder() {
+  const log: string[] = [];
+  const h: RoomHandlers = {
+    join: (p) => log.push(`join ${p.identity} ${p.name}`),
+    leave: (p) => log.push(`leave ${p.identity}`),
+    changed: () => {},
+    audio: (p, open) => {
+      log.push(`audio ${p.identity}`);
+      void (async () => {
+        const reader = open().getReader();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          log.push(`frame ${value.sampleRate} ${value.samplesPerChannel}`);
+        }
+      })();
+    },
+    audioEnded: (id) => log.push(`audioEnded ${id}`),
+    video: () => {},
+    videoEnded: () => {},
+    chat: (p, t) => log.push(`chat ${p.name}: ${t}`),
+    copilot: () => {},
+    settings: (raw) => log.push(`settings ${raw}`),
+    issueChanged: () => log.push('issueChanged'),
+    reconnected: () => {},
+  };
+  return { log, h };
+}
+
+describe('a Zoom call as a meeting room', () => {
+  it('turns Zoom participants into people (never AuMeet accounts) with their own 16 kHz audio', async () => {
+    const native = fakeNative();
+    const room = new ZoomRoom({ info: { meetingCode: 'abc-defg-hij', title: 'Sync', proactive: true }, sessionId: 'ZM_1', native: native as unknown as NativeBot });
+    const { log, h } = recorder();
+    await room.connect(h);
+    native.emit({ event: 'user_join', id: 16778240, name: 'Ravi' });
+    // 500 ms of 32 kHz audio (the resampler keeps its first few milliseconds back).
+    for (let i = 0; i < 50; i++) native.sendAudio({ userId: 16778240, sampleRate: 32000, channels: 1, pcm: pcm(320) });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(room.people()).toEqual<Person[]>([{ identity: 'zoom:16778240', name: 'Ravi', userId: null, transcribe: true, shared: false, screenAi: false, cameraAi: false }]);
+    expect(log[0]).toBe('join zoom:16778240 Ravi');
+    expect(log[1]).toBe('audio zoom:16778240');
+    const frames = log.filter((l) => l.startsWith('frame '));
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.every((f) => f.startsWith('frame 16000 '))).toBe(true);
+
+    native.emit({ event: 'chat', from: 16778240, name: 'Ravi', text: 'Maaya, what did we decide?' });
+    await room.sendChat('We decided to ship on Friday.');
+    expect(log).toContain('chat Ravi: Maaya, what did we decide?');
+    expect(native.chats).toEqual(['We decided to ship on Friday.']);
+
+    native.emit({ event: 'user_left', id: 16778240 });
+    expect(log.slice(-2)).toEqual(['audioEnded zoom:16778240', 'leave zoom:16778240']);
+    expect(room.people()).toEqual([]);
+  });
+
+  it('passes on the host settings once, and Jira changes made in the panel', async () => {
+    const native = fakeNative();
+    const room = new ZoomRoom({ info: { meetingCode: 'abc-defg-hij', title: 'Sync', proactive: true }, sessionId: 'ZM_1', native: native as unknown as NativeBot });
+    const { log, h } = recorder();
+    await room.connect(h);
+    const live = (issuesAt: number): LiveState => ({ leave: false, settings: { aiProactive: false, aiReplyMode: 'any', aiFacilitator: false, prepVersion: 1 }, issuesAt });
+    room.applyLive(live(100));
+    room.applyLive(live(100));
+    room.applyLive(live(200));
+    expect(log.filter((l) => l.startsWith('settings')).length).toBe(1);
+    expect(log.filter((l) => l === 'issueChanged').length).toBe(1);
+  });
+});
+
+describe('a Zoom session', () => {
+  const job: ZoomJob = { code: 'abc-defg-hij', title: 'Sync', meetingNumber: '81234567890', passcode: '1', linkPwd: '', signature: 's', obfToken: 'o', botName: 'Maaya', proactive: true };
+
+  function fakeApi(answers: Array<LiveState | null> = []) {
+    const calls: Array<{ status: string; error?: string }> = [];
+    const api: BotApi = {
+      claim: async () => null,
+      status: async (_code, status, error) => {
+        calls.push({ status, ...(error ? { error } : {}) });
+        if (status === 'ended' || status === 'failed') return null;
+        return answers.shift() ?? { leave: false, issuesAt: 0 };
+      },
+    };
+    return { api, calls };
+  }
+
+  it('reports progress, leaves when the host asks, and finishes the meeting before reporting the end', async () => {
+    const native = fakeNative();
+    // waiting_permission, in_meeting, then a heartbeat that says the host pressed Leave.
+    const { api, calls } = fakeApi([{ leave: false, issuesAt: 0 }, { leave: false, issuesAt: 0 }, { leave: true, issuesAt: 0 }]);
+    let finished = false;
+    const s = runZoomSession(job, {
+      api,
+      vad: {} as never,
+      startNative: () => native as unknown as NativeBot,
+      runMeeting: async (room: MeetingRoom) => {
+        room.onShutdown(() => {
+          finished = true;
+        });
+      },
+      log: () => {},
+      heartbeatMs: 5,
+    });
+    native.emit({ event: 'status', status: 'waiting_permission' });
+    native.emit({ event: 'status', status: 'in_meeting' });
+    await vi.waitFor(() => expect(native.leaves).toBe(1));
+    native.emit({ event: 'status', status: 'ended' });
+    native.exit(0);
+    expect(await s.done).toEqual({ status: 'ended' });
+    expect(finished).toBe(true);
+    expect(calls.map((c) => c.status)).toEqual(['waiting_permission', 'in_meeting', 'in_meeting', 'ended']);
+  });
+
+  it('gives up with a readable reason when nobody lets Maaya in', async () => {
+    const native = fakeNative();
+    const { api, calls } = fakeApi();
+    const s = runZoomSession(job, { api, vad: {} as never, startNative: () => native as unknown as NativeBot, runMeeting: async () => {}, log: () => {}, joinTimeoutMs: 10, leaveGraceMs: 10 });
+    expect(await s.done).toMatchObject({ status: 'failed', error: expect.stringMatching(/not let into the Zoom call/) });
+    expect(native.leaves).toBe(1);
+    expect(native.killed).toBe(true);
+    expect(calls.at(-1)).toMatchObject({ status: 'failed' });
+  });
+
+  it('reports why Zoom refused the join', async () => {
+    const native = fakeNative();
+    const { api } = fakeApi();
+    const s = runZoomSession(job, { api, vad: {} as never, startNative: () => native as unknown as NativeBot, runMeeting: async () => {}, log: () => {} });
+    native.emit({ event: 'status', status: 'failed', reason: 'recording_denied' });
+    native.exit(0);
+    expect(await s.done).toEqual({ status: 'failed', error: 'The host did not allow Maaya to record, so she cannot hear the meeting' });
+  });
+
+  it('notices when the Zoom program dies', async () => {
+    const native = fakeNative();
+    const { api } = fakeApi();
+    const s = runZoomSession(job, { api, vad: {} as never, startNative: () => native as unknown as NativeBot, runMeeting: async () => {}, log: () => {} });
+    native.exit(139);
+    expect(await s.done).toEqual({ status: 'failed', error: 'The Zoom program stopped unexpectedly (exit 139)' });
+  });
+});

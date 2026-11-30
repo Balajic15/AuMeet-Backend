@@ -2,9 +2,15 @@ import 'dotenv/config';
 import { z } from 'zod';
 
 const Env = z.object({
-  LIVEKIT_URL: z.string().min(1, 'LIVEKIT_URL is required'),
-  LIVEKIT_API_KEY: z.string().min(1, 'LIVEKIT_API_KEY is required'),
-  LIVEKIT_API_SECRET: z.string().min(1, 'LIVEKIT_API_SECRET is required'),
+  /** Only for AuMeet's own LiveKit rooms (main.ts, being removed); Maaya in Zoom (zoom/main.ts) does not use LiveKit. */
+  LIVEKIT_URL: z.string().default(''),
+  LIVEKIT_API_KEY: z.string().default(''),
+  LIVEKIT_API_SECRET: z.string().default(''),
+  /** Zoom bot (zoom/main.ts): the native Zoom program, this bot's id, how often to ask for a meeting, how long to wait to be let in. */
+  ZOOM_NATIVE_BIN: z.string().default('/app/zoom-native/zoom-bot'),
+  ZOOM_BOT_ID: z.string().regex(/^[\w.-]{1,64}$/).optional(),
+  ZOOM_POLL_SECONDS: z.coerce.number().min(1).max(60).default(3),
+  ZOOM_JOIN_TIMEOUT_MINUTES: z.coerce.number().min(1).max(120).default(15),
   /** Signs calls to the server's internal API (optional; falls back to LIVEKIT_API_SECRET). Same value as the server. */
   INTERNAL_API_SECRET: z.union([z.literal(''), z.string().min(32)]).optional(),
   /**
