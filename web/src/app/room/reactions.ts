@@ -47,7 +47,7 @@ export class ReactionOverlay {
   `,
   styles: `
     .picker {
-      display: flex; gap: 2px; padding: 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); backdrop-filter: blur(28px) saturate(180%); -webkit-backdrop-filter: blur(28px) saturate(180%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 20px 50px -12px rgba(0, 0, 0, 0.8);
+      display: flex; gap: 2px; padding: 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); backdrop-filter: blur(28px) saturate(180%); -webkit-backdrop-filter: blur(28px) saturate(180%); box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.8);
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
     }
     button { width: 44px; height: 44px; font-size: 24px; background: none; border: none; cursor: pointer; border-radius: 6px; }

@@ -183,7 +183,7 @@ const CHANGE: Record<string, string> = {
     .attn button.hot b { color: #ffcf73; }
     .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 24px 0 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
     .tabs button { padding: 10px 12px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 14px; cursor: pointer; }
-    .tabs button.active { color: var(--text); border-bottom-color: var(--brand); }
+    .tabs button.active { color: var(--text); color: var(--brand); background: rgba(61, 242, 177, 0.09); }
     .mine { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--text-muted); font-size: 13.5px; cursor: pointer; }
     .filter { margin: 0 0 12px; font-size: 14px; color: var(--text-muted); }
     .link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font: inherit; }
@@ -201,10 +201,10 @@ const CHANGE: Record<string, string> = {
     .th.conflict { border-color: #4a3d1c; }
     .row1 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
     .kind { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #9db4ff; }
-    .proj { background: none; border: 1px solid rgba(255, 255, 255, 0.1); padding: 1px 7px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
-    .state { padding: 1px 7px; border: 1px solid #333; color: var(--text); }
-    .state[data-s='agreed'], .state[data-s='done'], .state[data-s='resolved'] { border-color: var(--brand); color: var(--brand); }
-    .state[data-s='blocked'], .state[data-s='disputed'], .state[data-s='waiting'] { border-color: #ffb020; color: #ffb020; }
+    .proj { background: none; background: color-mix(in srgb, currentColor 14%, transparent); padding: 1px 7px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
+    .state { padding: 1px 7px; background: color-mix(in srgb, currentColor 14%, transparent); color: var(--text); }
+    .state[data-s='agreed'], .state[data-s='done'], .state[data-s='resolved'] { color: var(--brand); }
+    .state[data-s='blocked'], .state[data-s='disputed'], .state[data-s='waiting'] { color: #ffb020; }
     .state[data-s='outdated'], .state[data-s='rejected'], .state[data-s='dropped'], .state[data-s='reversed'] { color: var(--text-muted); }
     .state.small { font-size: 11.5px; }
     .flag { display: inline-flex; gap: 4px; align-items: center; color: var(--text-muted); }

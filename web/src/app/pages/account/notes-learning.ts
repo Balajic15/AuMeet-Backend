@@ -136,9 +136,9 @@ const POLICY_FIELDS: Array<{ key: keyof LearningPolicy; label: string; step: num
     .sub-h { display: flex; align-items: center; gap: 8px; margin: 22px 0 10px; font-size: 15px; font-weight: 600; }
     .n { padding: 0 7px; border-radius: 99px; background: #2a2a2a; font-size: 11.5px; font-weight: 500; }
     .muted { color: var(--text-muted); font-weight: 400; font-size: 13px; }
-    .lesson { padding: 10px 12px; margin-bottom: 8px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; border-left: 3px solid var(--brand); }
-    .lesson.s-candidate { border-left-color: #666; }
-    .lesson.s-off { border-left-color: #333; opacity: 0.6; }
+    .lesson { padding: 10px 12px; margin-bottom: 8px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; --accent: var(--brand); box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .lesson.s-candidate { --accent: #666; }
+    .lesson.s-off { --accent: #333; opacity: 0.6; }
     .l-head { display: flex; justify-content: space-between; gap: 12px; }
     .l-text { font-size: 14.5px; line-height: 1.45; }
     .l-meta { margin: 6px 0 4px; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }

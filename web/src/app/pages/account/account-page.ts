@@ -217,7 +217,7 @@ import { ToastService } from '../../shared/toast';
     .tabs { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
     .tabs a { padding: 10px 12px 9px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted);
       font-size: 15px; font-weight: 500; white-space: nowrap; text-decoration: none; }
-    .tabs a.active { color: var(--text); border-bottom-color: var(--brand); }
+    .tabs a.active { color: var(--text); color: var(--brand); background: rgba(61, 242, 177, 0.09); }
     .sub-h.first { margin-top: 0; }
     .card { padding: 28px; margin-bottom: 16px; border-radius: 22px; }
     .card.danger { border-color: rgba(255, 107, 107, 0.35); }

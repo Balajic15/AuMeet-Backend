@@ -18,7 +18,7 @@ h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
     display: inline-flex; align-items: center; gap: 8px; padding: 12px 12px 10px; margin-bottom: -1px;
     background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted);
     font-size: 15px; font-weight: 500; cursor: pointer;
-    &.active { color: var(--text); border-bottom-color: var(--brand); }
+    &.active { color: var(--text); color: var(--brand); background: rgba(61, 242, 177, 0.09); }
   }
 }
 .count { padding: 1px 7px; border-radius: 99px; background: #2a2a2a; font-size: 12px; }
@@ -94,14 +94,14 @@ select.input, input[type='date'].input { font-size: 15px; height: 44px; }
 .goal-outcome {
   margin: 0 0 12px;
   padding: 8px 12px;
-  border-left: 3px solid #777;
+  --accent: #777; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent);
   background: var(--surface-sunken);
   font-size: 14.5px;
   line-height: 1.5;
 }
-.o-met { border-left-color: var(--brand); }
-.o-partly_met { border-left-color: #ffb020; }
-.o-not_met { border-left-color: var(--danger); }
+.o-met { --accent: var(--brand); }
+.o-partly_met { --accent: #ffb020; }
+.o-not_met { --accent: var(--danger); }
 
 .edit-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px;
   .edit-hint { margin: 0; } }

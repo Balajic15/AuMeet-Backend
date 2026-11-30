@@ -63,11 +63,11 @@ import { ToastService } from '../../shared/toast';
     .tasks, .decisions { list-style: none; margin: 0; padding: 0; }
     .tasks li { display: flex; gap: 14px; padding: 14px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
     .tick {
-      flex: none; width: 20px; height: 20px; margin-top: 1px; padding: 0; border: 1.5px solid #5a5a5a; border-radius: 4px;
-      background: none; display: grid; place-items: center; color: var(--brand-ink); cursor: pointer;
+      flex: none; width: 20px; height: 20px; margin-top: 1px; padding: 0;
+      background: rgba(255, 255, 255, 0.12); display: grid; place-items: center; color: var(--brand-ink); cursor: pointer;
       &:disabled { cursor: default; opacity: 0.5; }
     }
-    li.done .tick { background: var(--brand); border-color: var(--brand); opacity: 1; }
+    li.done .tick { background: var(--brand); opacity: 1; }
     li.done .task { text-decoration: line-through; color: var(--text-muted); }
     .body { min-width: 0; }
     .task { font-size: 15px; line-height: 1.4; }

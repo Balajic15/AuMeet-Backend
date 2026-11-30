@@ -45,8 +45,8 @@ export function initials(name: string | undefined | null): string {
     .avatar {
       width: 38px; height: 38px; border-radius: 50%; border: none; padding: 0; overflow: hidden; cursor: pointer;
       background: linear-gradient(160deg, #7df8cc, var(--brand) 60%, #1fc890); color: var(--brand-ink); font-weight: 600; font-size: 14px;
-      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08), 0 0 0 3px rgba(61, 242, 177, 0.25); transition: box-shadow 0.3s ease, transform 0.5s var(--spring);
-      &:hover { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.16), 0 0 0 4px rgba(61, 242, 177, 0.35), 0 0 20px -2px rgba(61, 242, 177, 0.5); }
+      box-shadow: none; transition: box-shadow 0.3s ease, transform 0.5s var(--spring);
+      &:hover { box-shadow: 0 0 20px -2px rgba(61, 242, 177, 0.5); }
       &:active { transform: scale(0.93); transition-duration: 0.08s; }
       img { width: 100%; height: 100%; object-fit: cover; display: block; }
     }

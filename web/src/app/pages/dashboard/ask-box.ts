@@ -69,7 +69,7 @@ const EXAMPLES = ['What did we decide about the database?', 'What tasks did I ta
     .answer > p { margin: 0; line-height: 1.55; font-size: 15px; }
     .sources { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.05); display: grid; gap: 12px; }
     .sources a { font-size: 14px; font-weight: 500; }
-    .ref { display: inline-block; min-width: 26px; margin-right: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--brand); border: 1px solid rgba(255, 255, 255, 0.1); text-align: center; }
+    .ref { display: inline-block; min-width: 26px; margin-right: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--brand); background: color-mix(in srgb, currentColor 14%, transparent); text-align: center; }
     .when { margin-left: 8px; color: var(--text-muted); font-size: 12.5px; }
     .excerpt { margin: 4px 0 0; color: #bdbdbd; font-size: 13px; line-height: 1.45; white-space: pre-line;
       display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

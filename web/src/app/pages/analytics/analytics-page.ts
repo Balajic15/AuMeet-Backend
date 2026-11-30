@@ -212,7 +212,7 @@ const TILES: Tile[] = [
     .muted { margin: 8px 0 0; color: var(--text-muted); font-size: 14px; }
     .ins { list-style: none; margin: 14px 0 0; padding: 0; }
     .ins li { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); p { margin: 4px 0 0; color: #dcdcdc; font-size: 14px; line-height: 1.5; } }
-    .badge { flex: none; height: fit-content; padding: 1px 8px; border: 1px solid currentColor; font-size: 11.5px; font-weight: 600; }
+    .badge { flex: none; height: fit-content; padding: 1px 8px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 11.5px; font-weight: 600; }
     .k-win .badge { color: var(--brand); }
     .k-issue .badge { color: #ffb020; }
     .k-suggestion .badge { color: #9db4ff; }
@@ -230,7 +230,7 @@ const TILES: Tile[] = [
     .fill { display: block; height: 100%; min-width: 2px; background: var(--brand); border-radius: 0 4px 4px 0; }
     .val { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    .chip { padding: 4px 10px; border: 1px solid var(--border); font-size: 13.5px; b { color: var(--text-muted); font-weight: 500; margin-left: 4px; } }
+    .chip { padding: 4px 10px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 13.5px; b { color: var(--text-muted); font-weight: 500; margin-left: 4px; } }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th { text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12.5px; padding: 8px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); white-space: nowrap; }

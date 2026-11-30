@@ -137,12 +137,12 @@ const FIELD_LABELS: Array<[string, string]> = [
   `,
   styles: `
     :host { display: block; margin-bottom: 18px; }
-    .ticket { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; border-left: 3px solid #2684ff; }
-    .ticket.s-created, .ticket.s-applied { border-left-color: var(--brand); }
-    .ticket.edit { border-left-color: #b38bff; }
+    .ticket { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; --accent: #2684ff; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .ticket.s-created, .ticket.s-applied { --accent: var(--brand); }
+    .ticket.edit { --accent: #b38bff; }
     .changes { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.45; li.done { color: var(--text-muted); text-decoration: line-through; } }
     .cands { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; .btn { justify-content: flex-start; text-align: left; } }
-    .ticket.s-failed { border-left-color: var(--danger); }
+    .ticket.s-failed { --accent: var(--danger); }
     .head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
     .type { font-weight: 600; color: #8fb8ff; text-transform: uppercase; letter-spacing: 0.04em; }
     .status { color: var(--text-muted); }

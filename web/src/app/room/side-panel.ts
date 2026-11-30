@@ -203,7 +203,7 @@ export type PanelTab = 'chat' | 'people' | 'insights';
     @media (prefers-reduced-motion: reduce) { :host { animation: none; } }
     header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 10px 10px; }
     /* segmented control */
-    .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 13px; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+    .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 13px; background: rgba(255, 255, 255, 0.04); box-shadow: none; }
     .tabs button {
       display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 10px;
       background: none; border: none; color: var(--text-muted); font-size: 14px; font-weight: 500; cursor: pointer;
@@ -211,7 +211,7 @@ export type PanelTab = 'chat' | 'people' | 'insights';
       &:hover { color: var(--text); }
       &.active {
         color: var(--text); background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(61, 242, 177, 0.4), 0 4px 14px -4px rgba(0, 0, 0, 0.6);
+        box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.6);
       }
     }
     .count { padding: 1px 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.1); font-size: 12px; }
@@ -234,7 +234,7 @@ export type PanelTab = 'chat' | 'people' | 'insights';
     .people li { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
     .pav {
       flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
-      background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12); font-size: 13px; font-weight: 600;
+      background: rgba(255, 255, 255, 0.1); box-shadow: none; font-size: 13px; font-weight: 600;
     }
     .pav.ai {
       display: flex; align-items: center; justify-content: center; gap: 3px; background: var(--brand);

@@ -6,7 +6,7 @@
   --bg: #030405;
   /* Surfaces are tinted glass over the backdrop (app-liquid-backdrop), not flat greys. */
   --surface: rgba(18, 21, 26, 0.78);            // menus, dialogs, panels (heavier: text sits on them)
-  --surface-sunken: rgba(255, 255, 255, 0.045); // inputs
+  --surface-sunken: rgba(255, 255, 255, 0.06);  // inputs (a fill is their only edge)
   --border: rgba(255, 255, 255, 0.12);
   --border-strong: rgba(255, 255, 255, 0.24);
   --text: #ededed;
@@ -92,11 +92,10 @@ input {
   &::placeholder { color: var(--text-placeholder); }
   &:focus {
     outline: none;
-    border-color: rgba(61, 242, 177, 0.45);
-    background: rgba(255, 255, 255, 0.06);
-    box-shadow: 0 0 0 4px rgba(61, 242, 177, 0.10), 0 0 24px -6px rgba(61, 242, 177, 0.35);
+    background: rgba(255, 255, 255, 0.09);
+    box-shadow: 0 0 28px -8px rgba(61, 242, 177, 0.45);
   }
-  &.invalid { border-color: var(--danger); }
+  &.invalid { background: rgba(255, 107, 107, 0.12); }
 }
 
 .field-error {
@@ -145,7 +144,7 @@ input {
   border: 1px solid var(--border);
   backdrop-filter: blur(12px) saturate(160%);
   -webkit-backdrop-filter: blur(12px) saturate(160%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: none;
   &:hover:not(:disabled) { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.07); }
 }
 
@@ -154,9 +153,9 @@ input {
   color: var(--primary-text);
   border: 1px solid rgba(255, 255, 255, 0.9);
   font-size: 16px;
-  box-shadow: inset 0 1px 0 #fff, 0 8px 24px -10px rgba(255, 255, 255, 0.35);
+  box-shadow: 0 8px 24px -10px rgba(255, 255, 255, 0.35);
   &::after { background: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgba(61, 242, 177, 0.22), transparent 70%); }
-  &:hover:not(:disabled) { box-shadow: inset 0 1px 0 #fff, 0 10px 32px -10px rgba(255, 255, 255, 0.5); }
+  &:hover:not(:disabled) { box-shadow: 0 10px 32px -10px rgba(255, 255, 255, 0.5); }
 }
 
 .btn-danger {
@@ -258,13 +257,12 @@ input {
   font-size: 14px;
 }
 
+/* A square sweep (no border, no rounding). */
 .spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
+  width: 16px;
+  height: 16px;
+  background: conic-gradient(currentColor 0 25%, transparent 25% 50%, color-mix(in srgb, currentColor 35%, transparent) 50% 75%, transparent 75%);
+  animation: spin 0.8s linear infinite;
 }
 
 @keyframes spin {
@@ -306,9 +304,9 @@ input {
   color: #04120c;
   border: 1px solid rgba(160, 255, 220, 0.8);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 28px -8px rgba(61, 242, 177, 0.55);
+  box-shadow: 0 8px 28px -8px rgba(61, 242, 177, 0.55);
   &::after { background: radial-gradient(140px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.5), transparent 70%); }
-  &:hover:not(:disabled) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 10px 36px -8px rgba(61, 242, 177, 0.75); }
+  &:hover:not(:disabled) { box-shadow: 0 10px 36px -8px rgba(61, 242, 177, 0.75); }
 }
 
 /* A page inside the app shell. */
@@ -445,4 +443,14 @@ input {
 /* Phones: lighter blur (cheaper on mobile GPUs). */
 @media (max-width: 760px) {
   :root { --glass-blur: 16px; --r-card: 16px; }
+}
+
+/* =====================================================================
+ * House rule: no borders and no rounded corners – anywhere. Shapes come from fill, blur and shadow alone;
+ * states that used to be drawn as borders are tints instead (see the components). Keyboard focus keeps its
+ * outline (not a border) so the app stays usable without a mouse.
+ * ===================================================================== */
+*, *::before, *::after {
+  border: 0 none !important;
+  border-radius: 0 !important;
 }

@@ -55,7 +55,7 @@ import type { ParticipantView } from './room.service';
       transition: box-shadow 0.35s var(--ease-out), border-color 0.35s var(--ease-out);
     }
     :host(.speaking) {
-      box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.5), 0 0 0 2px rgba(61, 242, 177, 0.55), 0 0 48px -6px rgba(61, 242, 177, 0.6);
+      box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.5), 0 0 48px -6px rgba(61, 242, 177, 0.6);
     }
     .center { position: absolute; inset: 0; display: grid; place-items: center; }
     .avatar {
@@ -77,8 +77,8 @@ import type { ParticipantView } from './room.service';
       background: #ffb020; border-radius: 10px; animation: wave 1s ease-in-out 2; box-shadow: 0 6px 18px -6px rgba(255, 176, 32, 0.7);
     }
     @keyframes wave { 50% { transform: rotate(-12deg); } }
-    .tag { flex: none; padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 6px; font-size: 10.5px; line-height: 16px; }
-    .tag.ai { border-color: var(--brand); color: var(--brand); }
+    .tag { flex: none; padding: 0 6px; background: color-mix(in srgb, currentColor 14%, transparent); border-radius: 6px; font-size: 10.5px; line-height: 16px; }
+    .tag.ai { color: var(--brand); }
 
     /*
      * AI participant: the logo's green circle as a liquid glass sphere (specular highlight, Fresnel rim, a slow
@@ -90,7 +90,7 @@ import type { ParticipantView } from './room.service';
       background:
         radial-gradient(60% 50% at 32% 24%, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 60%),
         radial-gradient(90% 90% at 50% 60%, #6bf7c6, var(--brand) 55%, #12a877 100%);
-      box-shadow: inset 0 -8px 18px rgba(4, 60, 40, 0.45), inset 0 0 0 1.5px rgba(255, 255, 255, 0.35),
+      box-shadow: inset 0 -8px 18px rgba(4, 60, 40, 0.45),
         0 0 0 0 rgba(61, 242, 177, 0.35), 0 16px 48px -10px rgba(61, 242, 177, 0.55);
       &::before {
         content: ''; position: absolute; inset: -30%;
@@ -108,7 +108,7 @@ import type { ParticipantView } from './room.service';
     }
     @keyframes bar { 0%, 100% { height: 22%; } 50% { height: 56%; } }
     @keyframes halo {
-      to { box-shadow: inset 0 -8px 18px rgba(4, 60, 40, 0.45), inset 0 0 0 1.5px rgba(255, 255, 255, 0.35), 0 0 0 22px rgba(61, 242, 177, 0), 0 16px 48px -10px rgba(61, 242, 177, 0.55); }
+      to { box-shadow: inset 0 -8px 18px rgba(4, 60, 40, 0.45), 0 0 0 22px rgba(61, 242, 177, 0), 0 16px 48px -10px rgba(61, 242, 177, 0.55); }
     }
     @keyframes blob {
       0%, 100% { border-radius: 50%; scale: 1; }

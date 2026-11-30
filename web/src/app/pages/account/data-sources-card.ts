@@ -168,9 +168,9 @@ const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
     .hint { margin: -6px 0 16px; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
     .src { padding: 14px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); }
     .src-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; strong { font-size: 15px; } }
-    .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--brand); color: var(--brand); font-size: 11.5px; }
-    .tag.warn { border-color: #ffb020; color: #ffb020; }
-    .tag.bad { border-color: var(--danger); color: var(--danger); }
+    .tag { margin-left: 8px; padding: 1px 8px; background: color-mix(in srgb, currentColor 14%, transparent); color: var(--brand); font-size: 11.5px; }
+    .tag.warn { color: #ffb020; }
+    .tag.bad { color: var(--danger); }
     .meta { margin: 6px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; word-break: break-word; }
     .muted { color: var(--text-muted); font-size: 12.5px; font-weight: 400; margin-left: 6px; }
     .error { margin: 6px 0 0; color: var(--danger); font-size: 13px; }

@@ -80,13 +80,13 @@ import { UserMenu } from './user-menu';
     }
     .brand { display: flex; align-items: center; }
     .wordmark { height: 38px; width: auto; display: block; margin-left: -8px; }
-    .links { position: relative; display: flex; align-items: center; gap: 2px; height: 38px; padding: 3px; border-radius: 13px; background: rgba(255, 255, 255, 0.03); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+    .links { position: relative; display: flex; align-items: center; gap: 2px; height: 38px; padding: 3px; border-radius: 13px; background: rgba(255, 255, 255, 0.03); box-shadow: none; }
     /* Active-page pill: slides between links on a spring, measured in placeIndicator(). */
     .ind {
       position: absolute; top: 3px; bottom: 3px; left: 0; width: var(--ind-w, 0); transform: translateX(var(--ind-x, 0)); opacity: var(--ind-o, 0);
       border-radius: 10px; pointer-events: none;
       background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(61, 242, 177, 0.35), 0 4px 16px -4px rgba(0, 0, 0, 0.6), 0 6px 18px -8px rgba(61, 242, 177, 0.35);
+      box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.6), 0 6px 18px -8px rgba(61, 242, 177, 0.35);
       transition: transform 0.6s var(--spring), width 0.6s var(--spring), opacity 0.3s ease;
     }
     .links a {
@@ -139,7 +139,7 @@ import { UserMenu } from './user-menu';
       .tabbar .plus {
         width: 46px; height: 46px; margin: 0 auto; border-radius: 16px; color: #04120c;
         background: linear-gradient(180deg, #6bf7c6, var(--brand) 55%, #22d99a);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 24px -6px rgba(61, 242, 177, 0.6);
+        box-shadow: 0 8px 24px -6px rgba(61, 242, 177, 0.6);
       }
     }
   `,
