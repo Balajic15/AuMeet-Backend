@@ -3,6 +3,7 @@ import { MeetingInsightModel, TranscriptLineModel } from '../models/Insights.js'
 import { MemoryChunkModel } from '../models/MemoryChunk.js';
 import { MeetingModel } from '../models/Meeting.js';
 import { roomIsLive } from '../services/livekit.js';
+import { zoomCallIsLive } from '../services/zoomBot.js';
 import { buildChunks } from './chunks.js';
 import { ownInsights, ownLines } from './provenance.js';
 import { RECAP_SYSTEM, RecapOutput, recapPrompt } from './recap.js';
@@ -55,7 +56,13 @@ export async function findSessionsToProcess(now = new Date(), limit = 20): Promi
  * says the room is gone, the session is over (the agent died, the webhook was missed) – mark it closed so it is
  * processed after the grace period. A room LiveKit cannot be asked about is left for the next sweep.
  */
-export async function closeAbandonedSessions(now = new Date(), isLive: (room: string) => Promise<boolean | null> = roomIsLive): Promise<string[]> {
+/** A meeting's call is running: Maaya's Zoom bot reporting in, else the AuMeet room in LiveKit (null = unknown). */
+export async function callIsLive(code: string): Promise<boolean | null> {
+  const zoom = await zoomCallIsLive(code);
+  return zoom !== null ? zoom : roomIsLive(code);
+}
+
+export async function closeAbandonedSessions(now = new Date(), isLive: (room: string) => Promise<boolean | null> = callIsLive): Promise<string[]> {
   const open = await MeetingInsightModel.find({
     memoryIndexedAt: { $exists: false },
     endedAt: { $exists: false },

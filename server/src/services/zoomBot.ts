@@ -1,6 +1,6 @@
-import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { MeetingModel, type MeetingDoc, type ZoomBotStatus } from '../models/Meeting.js';
+import { IssueDraftModel } from '../models/IssueDraft.js';
 import { UserModel } from '../models/User.js';
 import { IntegrationError } from '../integrations/errors.js';
 import { meetingSdkSignature, zoomObfToken } from '../integrations/zoom.js';
@@ -40,7 +40,17 @@ export interface ZoomJob {
   obfToken: string;
   /** Name shown in the Zoom participant list: the AI's name from its settings. */
   botName: string;
-  livekitUrl: string;
+  /** Host setting: may Maaya speak up without being asked? */
+  proactive: boolean;
+}
+
+/** What the meeting needs to know live (the bot learns it on every status report). */
+export interface LiveState {
+  leave: boolean;
+  /** Same shape as an AuMeet room's metadata: aiProactive, aiReplyMode, aiFacilitator, prepVersion. */
+  settings: { aiProactive: boolean; aiReplyMode: 'named' | 'any'; aiFacilitator: boolean; prepVersion: number };
+  /** Latest change to this meeting's Jira drafts (ms): the panel changed one → the agent reloads them. */
+  issuesAt: number;
 }
 
 function setBot(code: string, fields: Partial<Record<'status' | 'error' | 'claimedBy', string>> & { claimedAt?: Date }, unset: string[] = []) {
@@ -88,7 +98,7 @@ export async function claimZoomJob(botId: string): Promise<ZoomJob | null> {
       signature: meetingSdkSignature(meetingNumber),
       obfToken,
       botName: await aiName(meeting),
-      livekitUrl: env.LIVEKIT_URL,
+      proactive: meeting.settings?.aiProactive ?? true,
     };
   } catch (err) {
     const message =
@@ -131,15 +141,40 @@ export async function bridgeParticipantToken(code: string, botId: string, partic
   });
 }
 
-/** The bot reports progress; the answer tells it whether the host asked Maaya to leave. */
-export async function reportZoomStatus(code: string, botId: string, status: BotReport, error?: string): Promise<{ leave: boolean } | null> {
+/**
+ * The bot reports progress (every heartbeat while in the call); the answer is what it needs live: whether the host
+ * asked Maaya to leave, the host's settings, and when Jira drafts last changed. Also keeps the meeting's live state
+ * (an AuMeet room gets that from the LiveKit webhook).
+ */
+export async function reportZoomStatus(code: string, botId: string, status: BotReport, error?: string): Promise<LiveState | null> {
   const m = await activeMeeting(code, botId);
   if (!m) return null;
   const leave = m.zoom?.bot?.status === 'leaving';
   if (status === 'ended' || status === 'failed') {
     await setBot(code, { status, ...(error ? { error: error.slice(0, 300) } : {}) }, ['claimedBy', 'claimedAt']);
+    await MeetingModel.updateOne({ code, status: 'live' }, { $set: { status: 'idle' } });
   } else if (!leave) {
     await setBot(code, { status }, ['error']);
+    if (status === 'in_meeting') await MeetingModel.updateOne({ code, status: { $ne: 'ended' } }, { $set: { status: 'live' }, $min: { startedAt: new Date() } });
   }
-  return { leave };
+  const lastDraft = await IssueDraftModel.findOne({ meetingCode: code }).sort({ updatedAt: -1 }).select({ updatedAt: 1 }).lean();
+  return {
+    leave,
+    settings: {
+      aiProactive: m.settings?.aiProactive ?? true,
+      aiReplyMode: (m.settings?.aiReplyMode ?? 'named') as 'named' | 'any',
+      aiFacilitator: m.settings?.aiFacilitator ?? false,
+      prepVersion: (m.updatedAt ?? new Date(0)).getTime(),
+    },
+    issuesAt: lastDraft?.updatedAt ? new Date(lastDraft.updatedAt).getTime() : 0,
+  };
+}
+
+/** Is Maaya still in this Zoom call? Her bot reports every ~15 s while it is; null = not a Zoom meeting. */
+export async function zoomCallIsLive(code: string, now = Date.now()): Promise<boolean | null> {
+  const m = await MeetingModel.findOne({ code }).select({ platform: 1, zoom: 1 }).lean();
+  if (!m || m.platform !== 'zoom') return null;
+  const bot = m.zoom?.bot;
+  const active = ['joining', 'waiting_permission', 'in_meeting', 'leaving'].includes(bot?.status ?? '');
+  return active && !!bot?.updatedAt && now - new Date(bot.updatedAt).getTime() < 2 * 60_000;
 }

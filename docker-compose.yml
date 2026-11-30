@@ -120,6 +120,38 @@ services:
     # meeting. deploy/deploy.sh starts the new agent first, then drains the old one.
     stop_grace_period: ${AGENT_STOP_GRACE:-185m}
 
+  # Maaya in Zoom calls (zoom-bot/): asks the server for meetings where the host pressed "Send Maaya", joins them with
+  # the Zoom Meeting SDK and runs the agent directly behind it (no LiveKit). One meeting at a time per container.
+  # Needs Zoom's Linux SDK in zoom-bot/sdk/ (licensed, never committed) → profile "zoom": COMPOSE_PROFILES=https,zoom.
+  maaya:
+    profiles: ["zoom"]
+    build:
+      context: .
+      dockerfile: zoom-bot/Dockerfile
+    env_file: ./agent/.env
+    environment:
+      NODE_ENV: production
+      AGENT_NAME: ${PROD_AGENT_NAME:-aumeet}
+      AUMEET_API_URL: http://server:4000
+      TRANSCRIPT_SPOOL_DIR: /app/spool
+      AGENT_DRAIN_MINUTES: ${AGENT_DRAIN_MINUTES:-180}
+      NODE_OPTIONS: --max-old-space-size=${MAAYA_HEAP_MB:-768}
+    volumes:
+      - agent-spool:/app/spool
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+    # Live meetings come first, as for the agent.
+    cpu_shares: 4096
+    deploy:
+      resources:
+        limits:
+          cpus: "${MAAYA_CPUS:-2.0}"
+          memory: ${MAAYA_MEMORY:-1500m}
+    # On a deploy the running Zoom meeting may finish (AGENT_DRAIN_MINUTES); Docker waits a little longer.
+    stop_grace_period: ${AGENT_STOP_GRACE:-185m}
+
   redis:
     image: redis:7.4-alpine
     # The job queue: jobs must never be evicted (BullMQ requires noeviction). A memory alert comes from the worker.

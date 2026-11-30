@@ -12,8 +12,9 @@ import { runZoomSession, type RunningZoomSession } from './session.js';
 /*
  * Maaya's Zoom bot: asks AuMeet for a meeting where the host pressed "Send Maaya", joins it with the Zoom Meeting
  * SDK program (zoom-bot/native) and runs the meeting (meeting.ts) on it. One meeting at a time per process; run
- * more processes (containers) for more meetings at once. On SIGTERM it stops asking for meetings, lets Maaya leave
- * the current one cleanly (final notes, transcript complete) and exits.
+ * more processes (containers) for more meetings at once. On SIGTERM (a deploy) it stops asking for meetings and lets
+ * the current one run to its end – at most AGENT_DRAIN_MINUTES, then Maaya leaves cleanly (final notes, transcript
+ * complete) – and exits. Docker's stop_grace_period must be a little longer.
  */
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,10 +36,14 @@ async function main(): Promise<void> {
   let stopping = false;
   let current: RunningZoomSession | null = null;
   const stop = (signal: string) => {
-    if (stopping) return;
+    if (stopping) {
+      // A second signal: leave now.
+      current?.stop('the bot is shutting down');
+      return;
+    }
     stopping = true;
-    logger.info({ signal }, 'stopping: no new meetings; leaving the current one cleanly');
-    current?.stop('the bot is shutting down');
+    logger.info({ signal, drainMinutes: cfg.AGENT_DRAIN_MINUTES }, 'stopping: no new meetings; the current one may finish');
+    if (current) setTimeout(() => current?.stop('drain time is over'), cfg.AGENT_DRAIN_MINUTES * 60_000).unref();
   };
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));

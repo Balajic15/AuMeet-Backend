@@ -23,8 +23,15 @@ cd "$(dirname "$0")/.."
 
 IDLE_ONLY=0
 if [ "${1:-}" = "--idle-only" ]; then IDLE_ONLY=1; shift; fi
+# Comma-separated, like Docker's own COMPOSE_PROFILES: "https" (Caddy), plus "zoom" for Maaya in Zoom calls (needs
+# Zoom's SDK in zoom-bot/sdk/).
 PROFILE=${COMPOSE_PROFILES:-https}
-compose() { docker compose --profile "$PROFILE" "$@"; }
+compose() {
+  local args="" p
+  for p in $(echo "$PROFILE" | tr ',' ' '); do args="$args --profile $p"; done
+  # shellcheck disable=SC2086
+  docker compose $args "$@"
+}
 DRAIN_MIN=${AGENT_DRAIN_MINUTES:-180}
 
 # ---- 0. checks ----
@@ -100,6 +107,22 @@ if [ -n "$old" ] && [ "$IDLE_ONLY" = 0 ]; then
 else
   # No meetings (or no agent yet): replace it directly.
   compose up -d --no-deps --force-recreate agent
+fi
+
+# Maaya in Zoom calls (profile "zoom"): as for the agent, the new bot takes new meetings while the old one finishes
+# its current Zoom meeting (it stops asking for meetings on SIGTERM; AGENT_DRAIN_MINUTES at most).
+if echo ",$PROFILE," | grep -q ",zoom,"; then
+  old_m=$(compose ps -q maaya || true)
+  if [ -n "$old_m" ] && [ "$IDLE_ONLY" = 0 ]; then
+    compose up -d --no-deps --no-recreate --scale maaya=2 maaya
+    for c in $old_m; do
+      echo "old Maaya bot $c: its Zoom meeting may finish first (up to ${DRAIN_MIN} min) …"
+      docker stop -t $(( (DRAIN_MIN + 5) * 60 )) "$c" >/dev/null
+      docker rm "$c" >/dev/null
+    done
+  else
+    compose up -d --no-deps --force-recreate maaya
+  fi
 fi
 
 for _ in $(seq 1 30); do

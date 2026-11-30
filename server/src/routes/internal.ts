@@ -276,7 +276,7 @@ router.post('/zoom/token', async (req, res) => {
   res.json({ token });
 });
 
-/** Progress from the bot; answers whether the host asked Maaya to leave. */
+/** Progress from the bot; answers whether the host asked Maaya to leave, the host's settings and Jira changes. */
 router.post('/zoom/status', async (req, res) => {
   const b = z.object({ botId: BotId, code: Code, status: z.enum(BOT_REPORTS), error: z.string().max(500).optional() }).parse(req.body);
   const out = await reportZoomStatus(b.code, b.botId, b.status, b.error);

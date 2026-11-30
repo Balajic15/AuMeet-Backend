@@ -10,6 +10,7 @@ import { signInternal } from '../src/routes/internal.js';
 import { connectZoom, meetingSdkSignature, parseZoomLink, zoomObfToken } from '../src/integrations/zoom.js';
 import { decryptSecret } from '../src/services/secrets.js';
 import { authorizeApproval, IssueFlowError, type DraftDoc } from '../src/services/issues.js';
+import { zoomCallIsLive } from '../src/services/zoomBot.js';
 
 vi.mock('../src/services/livekit.js', async (orig) => ({
   ...(await orig<typeof import('../src/services/livekit.js')>()),
@@ -191,7 +192,7 @@ describe('Maaya in a Zoom meeting', () => {
     const claim = await internal('/zoom/claim', { botId: 'bot-1' });
     expect(claim.status).toBe(200);
     const job = claim.body.job;
-    expect(job).toMatchObject({ code, meetingNumber: '81234567890', passcode: '424242', linkPwd: 'SECRETPWD', obfToken: 'obf-token-123', botName: expect.any(String) });
+    expect(job).toMatchObject({ code, meetingNumber: '81234567890', passcode: '424242', linkPwd: 'SECRETPWD', obfToken: 'obf-token-123', botName: expect.any(String), proactive: true });
     expect((jwt.decode(job.signature) as { mn: string }).mn).toBe('81234567890');
     expect((await internal('/zoom/claim', { botId: 'bot-2' })).body.job).toBeNull();
 
@@ -208,13 +209,19 @@ describe('Maaya in a Zoom meeting', () => {
     expect(JSON.parse(pp.metadata)).toMatchObject({ role: 'guest', userId: null });
     expect((await internal('/zoom/token', { botId: 'bot-2', code })).status).toBe(409);
 
-    expect((await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body).toEqual({ leave: false });
-    expect((await request(app).get(`/api/meetings/${code}`)).body.meeting.zoom.bot.status).toBe('in_meeting');
+    const live = (await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body;
+    expect(live).toMatchObject({ leave: false, settings: { aiProactive: true, aiReplyMode: 'named', aiFacilitator: false, prepVersion: expect.any(Number) }, issuesAt: 0 });
+    const during = (await request(app).get(`/api/meetings/${code}`)).body.meeting;
+    expect(during).toMatchObject({ status: 'live', zoom: { bot: { status: 'in_meeting' } } });
+    expect(await zoomCallIsLive(code)).toBe(true);
+    expect(await zoomCallIsLive(code, Date.now() + 5 * 60_000)).toBe(false); // the bot stopped reporting
 
     await request(app).post(`/api/zoom/meetings/${code}/leave`).set(host.auth).expect(200);
-    expect((await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body).toEqual({ leave: true });
+    expect((await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body.leave).toBe(true);
     await internal('/zoom/status', { botId: 'bot-1', code, status: 'ended' }).expect(200);
-    expect((await request(app).get(`/api/meetings/${code}`)).body.meeting.zoom.bot.status).toBe('ended');
+    const after = (await request(app).get(`/api/meetings/${code}`)).body.meeting;
+    expect(after).toMatchObject({ status: 'idle', zoom: { bot: { status: 'ended' } } });
+    expect(await zoomCallIsLive(code)).toBe(false);
     expect((await internal('/zoom/token', { botId: 'bot-1', code })).status).toBe(409);
   });
 
