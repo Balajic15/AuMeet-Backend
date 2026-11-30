@@ -185,9 +185,6 @@ class RecordingEvents : public IMeetingRecordingCtrlEvent {
   void onRequestCloudRecordingResponse(RequestStartCloudRecordingStatus) override {}
   void onLocalRecordingPrivilegeRequested(IRequestLocalRecordingPrivilegeHandler*) override {}
   void onStartCloudRecordingRequested(IRequestStartCloudRecordingHandler*) override {}
-  void onRecording2MP4Done(bool, int, const zchar_t*) override {}
-  void onRecording2MP4Processing(int) override {}
-  void onCustomizedLocalRecordingSourceNotification(ICustomizedLocalRecordingLayoutHelper*) override {}
   void onCloudRecordingStorageFull(time_t) override {}
   void onEnableAndStartSmartRecordingRequested(IRequestEnableAndStartSmartRecordingHandler*) override {}
   void onSmartRecordingEnableActionCallback(ISmartRecordingEnableActionHandler*) override {}
@@ -232,8 +229,6 @@ class ParticipantEvents : public IMeetingParticipantsCtrlEvent {
   void onBotAuthorizerRelationChanged(unsigned int) override {}
   void onVirtualNameTagStatusChanged(bool, unsigned int) override {}
   void onVirtualNameTagRosterInfoUpdated(unsigned int) override {}
-  void onCreateCompanionRelation(unsigned int, unsigned int) override {}
-  void onRemoveCompanionRelation(unsigned int) override {}
   void onGrantCoOwnerPrivilegeChanged(bool) override {}
 } participantEvents;
 
@@ -317,7 +312,6 @@ class MeetingEvents : public IMeetingServiceEvent {
   void onMeetingTopicChanged(const zchar_t*) override {}
   void onMeetingFullToWatchLiveStream(const zchar_t*) override {}
   void onUserNetworkStatusChanged(MeetingComponentType, ConnectionQuality, unsigned int, bool) override {}
-  void onAppSignalPanelUpdated(IMeetingAppSignalHandler*) override {}
 } meetingEvents;
 
 // ---------- sign in, then join ----------
@@ -366,7 +360,6 @@ class AuthEvents : public IAuthServiceEvent {
   void onLogout() override {}
   void onZoomIdentityExpired() override {}
   void onZoomAuthIdentityExpired() override {}
-  void onNotificationServiceStatus(SDKNotificationServiceStatus, SDKNotificationServiceError) override {}
 } authEvents;
 
 // ---------- commands from the bot (own thread; Zoom calls are made on the main loop) ----------
