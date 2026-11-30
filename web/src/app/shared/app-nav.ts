@@ -37,6 +37,7 @@ import { UserMenu } from './user-menu';
           </button>
           @if (newOpen()) {
             <div class="menu new-menu am-pop" role="menu">
+              <button type="button" role="menuitem" (click)="create('zoom')"><app-icon name="sparkles" /> Add Maaya to a Zoom meeting</button>
               <button type="button" role="menuitem" (click)="create('instant')"><app-icon name="video" /> Start an instant meeting</button>
               <button type="button" role="menuitem" (click)="create('later')"><app-icon name="link" /> Create a meeting for later</button>
               <button type="button" role="menuitem" (click)="create('schedule')"><app-icon name="calendar" /> Schedule a meeting</button>
@@ -134,7 +135,7 @@ export class AppNav {
     setTimeout(() => (document.querySelector('.palette input') as HTMLInputElement | null)?.focus(), 30);
   }
 
-  protected create(kind: 'instant' | 'later' | 'schedule' | 'instant-menu'): void {
+  protected create(kind: 'zoom' | 'instant' | 'later' | 'schedule' | 'instant-menu'): void {
     this.newOpen.set(false);
     // The home page owns meeting creation (its dialogs); the phone "+" shows the same three choices there.
     void this.router.navigate(['/'], { queryParams: { new: kind === 'instant-menu' ? 'menu' : kind } });

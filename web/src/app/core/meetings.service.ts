@@ -71,6 +71,21 @@ export interface Meeting {
   startedAt: string | null;
   endedAt: string | null;
   createdAt: string;
+  /** Where the call happens: an AuMeet room, or a Zoom meeting Maaya joins. */
+  platform?: 'aumeet' | 'zoom';
+  zoom?: ZoomInfo | null;
+}
+
+/**
+ * Maaya in a Zoom meeting: idle → requested (sent) → joining → waiting_permission (the host must allow recording)
+ * → in_meeting → ended; leaving = asked to leave; failed = see error.
+ */
+export type ZoomBotStatus = 'idle' | 'requested' | 'joining' | 'waiting_permission' | 'in_meeting' | 'leaving' | 'ended' | 'failed';
+
+export interface ZoomInfo {
+  meetingNumber: string;
+  joinUrl: string;
+  bot: { status: ZoomBotStatus; error: string | null; updatedAt: string | null };
 }
 
 export interface LobbyMeeting extends Meeting {
@@ -158,6 +173,20 @@ export function meetingLink(code: string): string {
 @Injectable({ providedIn: 'root' })
 export class MeetingsService {
   private readonly http = inject(HttpClient);
+
+  /** Add a Zoom meeting by its invite link (same meeting again → the existing one). */
+  async addZoom(input: { link: string; passcode?: string; title?: string }): Promise<{ meeting: Meeting; existing?: boolean }> {
+    return firstValueFrom(this.http.post<{ meeting: Meeting; existing?: boolean }>('/api/zoom/meetings', input));
+  }
+
+  /** Maaya joins now (you need to be in the Zoom call). */
+  async sendMaaya(code: string): Promise<Meeting> {
+    return (await firstValueFrom(this.http.post<{ meeting: Meeting }>(`/api/zoom/meetings/${code}/send`, {}))).meeting;
+  }
+
+  async maayaLeave(code: string): Promise<Meeting> {
+    return (await firstValueFrom(this.http.post<{ meeting: Meeting }>(`/api/zoom/meetings/${code}/leave`, {}))).meeting;
+  }
 
   async list(): Promise<Meeting[]> {
     return (await firstValueFrom(this.http.get<{ meetings: Meeting[] }>('/api/meetings'))).meetings;

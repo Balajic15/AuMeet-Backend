@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -26,7 +26,8 @@ type Dialog =
   | { kind: 'end'; meeting: Meeting }
   | { kind: 'invite'; meeting: Meeting }
   | { kind: 'prepare'; meeting: Meeting }
-  | { kind: 'ai'; meeting: Meeting };
+  | { kind: 'ai'; meeting: Meeting }
+  | { kind: 'zoom' };
 
 /** Turns a Date into the value a <input type="datetime-local"> expects (local time). */
 function toLocalInput(d: Date): string {
@@ -70,6 +71,13 @@ export class Dashboard {
   protected readonly dialogError = signal<string | null>(null);
 
   protected readonly joinInput = new FormControl('', { nonNullable: true });
+  /** Add Maaya to a Zoom meeting: invite link, passcode (if the link has none), title, join now. */
+  protected readonly zoomForm = new FormGroup({
+    link: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+    passcode: new FormControl('', { nonNullable: true }),
+    title: new FormControl('', { nonNullable: true }),
+    now: new FormControl(true, { nonNullable: true }),
+  });
   protected readonly joinError = signal<string | null>(null);
 
   protected readonly firstName = computed(() => this.auth.user()?.name.split(' ')[0] ?? '');
@@ -177,6 +185,7 @@ export class Dashboard {
         else if (kind === 'later') void this.createForLater();
         else if (kind === 'schedule') this.openSchedule();
         else if (kind === 'menu') this.dialog.set({ kind: 'new' });
+        else if (kind === 'zoom') this.openAddZoom();
       });
     });
   }
@@ -206,6 +215,7 @@ export class Dashboard {
     try {
       const list = await this.meetings.list();
       this.all.set(list);
+      if (list.some((x) => x.platform === 'zoom' && this.maayaBusy(x))) this.watchZoom();
     } catch (err) {
       this.loadError.set(apiErrorMessage(err, 'Could not load your meetings.'));
     } finally {
@@ -450,7 +460,98 @@ export class Dashboard {
   }
 
   protected join(m: Meeting): void {
+    // A Zoom meeting happens in Zoom; Maaya joins it from there.
+    if (m.platform === 'zoom') {
+      if (m.zoom?.joinUrl) window.open(m.zoom.joinUrl, '_blank', 'noopener');
+      return;
+    }
     void this.router.navigate(['/', m.code]);
+  }
+
+  // ---------- Maaya in Zoom ----------
+
+  protected openAddZoom(): void {
+    this.zoomForm.reset({ link: '', passcode: '', title: '', now: true });
+    this.dialogError.set(null);
+    this.dialog.set({ kind: 'zoom' });
+  }
+
+  protected async submitZoom(): Promise<void> {
+    if (this.zoomForm.invalid || this.busy()) return;
+    const v = this.zoomForm.getRawValue();
+    this.busy.set(true);
+    this.dialogError.set(null);
+    try {
+      const r = await this.meetings.addZoom({ link: v.link.trim(), ...(v.passcode.trim() ? { passcode: v.passcode.trim() } : {}), ...(v.title.trim() ? { title: v.title.trim() } : {}) });
+      let m = r.meeting;
+      if (v.now) m = await this.meetings.sendMaaya(m.code);
+      this.all.update((l) => [m, ...l.filter((x) => x.id !== m.id)]);
+      this.dialog.set(null);
+      this.toast.show(v.now ? 'Maaya is on her way – admit her in Zoom and allow recording' : r.existing ? 'You already added this Zoom meeting' : 'Zoom meeting added');
+      this.watchZoom();
+    } catch (err) {
+      this.dialogError.set(apiErrorMessage(err, 'Could not add the Zoom meeting.'));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async sendMaaya(m: Meeting): Promise<void> {
+    this.rowMenu.set(null);
+    try {
+      this.replace(await this.meetings.sendMaaya(m.code));
+      this.toast.show('Maaya is on her way – admit her in Zoom and allow recording');
+      this.watchZoom();
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err, 'Could not send Maaya.'));
+    }
+  }
+
+  protected async maayaLeave(m: Meeting): Promise<void> {
+    this.rowMenu.set(null);
+    try {
+      this.replace(await this.meetings.maayaLeave(m.code));
+      this.watchZoom();
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err, 'Could not ask Maaya to leave.'));
+    }
+  }
+
+  /** Where Maaya is with this Zoom meeting, in words. */
+  protected maayaLabel(m: Meeting): string {
+    switch (m.zoom?.bot.status) {
+      case 'requested': return 'Maaya on her way';
+      case 'joining': return 'Maaya joining';
+      case 'waiting_permission': return 'Allow recording for Maaya';
+      case 'in_meeting': return 'Maaya in the call';
+      case 'leaving': return 'Maaya leaving';
+      case 'failed': return 'Maaya could not join';
+      case 'ended': return 'Maaya left';
+      default: return 'Maaya not sent';
+    }
+  }
+
+  /** Maaya is on her way into (or out of) a Zoom call: refresh until she has settled. */
+  protected maayaBusy(m: Meeting): boolean {
+    return ['requested', 'joining', 'waiting_permission', 'in_meeting', 'leaving'].includes(m.zoom?.bot.status ?? '');
+  }
+
+  private zoomTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly stopZoomTimer = inject(DestroyRef).onDestroy(() => {
+    if (this.zoomTimer) clearTimeout(this.zoomTimer);
+  });
+  private watchZoom(): void {
+    if (this.zoomTimer) return;
+    const tick = async () => {
+      this.zoomTimer = null;
+      try {
+        this.all.set(await this.meetings.list());
+      } catch {
+        /* next tick */
+      }
+      if (this.all().some((x) => x.platform === 'zoom' && this.maayaBusy(x))) this.zoomTimer = setTimeout(() => void tick(), 5000);
+    };
+    this.zoomTimer = setTimeout(() => void tick(), 3000);
   }
 
   protected submitJoin(): void {

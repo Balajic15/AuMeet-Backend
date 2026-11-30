@@ -7,8 +7,8 @@ import { firstValueFrom } from 'rxjs';
 import { apiErrorMessage } from '../../core/auth.service';
 import { ToastService } from '../../shared/toast';
 
-type Provider = 'google' | 'jira' | 'linear' | 'asana';
-type Tool = Exclude<Provider, 'google'>;
+type Provider = 'google' | 'jira' | 'linear' | 'asana' | 'zoom';
+type Tool = Exclude<Provider, 'google' | 'zoom'>;
 
 interface IntegrationInfo {
   provider: Provider;
@@ -23,6 +23,7 @@ interface IntegrationInfo {
 
 interface View {
   google: { available: boolean; redirectUri: string; scopes: string[] };
+  zoom?: { available: boolean; redirectUri: string };
   integrations: IntegrationInfo[];
 }
 
@@ -64,6 +65,33 @@ const TOOLS: Array<{ id: Tool; name: string; help: string; fields: Array<{ key: 
       shown again.
     </p>
     @if (v(); as v) {
+      <!-- Zoom: Maaya joins your Zoom calls -->
+      <div class="int">
+        <div class="int-head">
+          <div><strong>Zoom</strong>
+            @if (info('zoom'); as z) { @if (z.connected) { <span class="tag" [class.err]="z.status === 'error'">{{ z.status === 'error' ? 'Needs reconnecting' : 'Connected' }}</span> } }
+          </div>
+          @if (info('zoom')?.connected) {
+            <button type="button" class="link" [disabled]="busy()" (click)="disconnect('zoom')">Disconnect</button>
+          }
+        </div>
+        @if (info('zoom'); as z) {
+          @if (z.connected) {
+            <p class="meta">As {{ z.account }}@if (z.lastUsedAt) { · Maaya last joined {{ z.lastUsedAt | date: 'd MMM, HH:mm' }} }</p>
+            @if (z.lastError) { <p class="error">{{ z.lastError }}</p> }
+          } @else if (v.zoom?.available) {
+            <p class="meta">Maaya joins your Zoom meetings on your behalf when you send her (you need to be in the call). Zoom shows everyone that the meeting is being recorded.</p>
+          }
+        }
+        @if (!info('zoom')?.connected || info('zoom')?.status === 'error') {
+          @if (v.zoom?.available) {
+            <a class="btn btn-outline small" href="/api/integrations/zoom/start">Connect Zoom</a>
+          } @else {
+            <p class="meta">Zoom isn't configured on this server.</p>
+          }
+        }
+      </div>
+
       <!-- Google -->
       <div class="int">
         <div class="int-head">
@@ -187,10 +215,12 @@ export class IntegrationsCard {
 
   constructor() {
     void this.load();
-    // Back from Google's consent screen.
+    // Back from Google's or Zoom's consent screen.
     const q = this.route.snapshot.queryParamMap;
-    if (q.get('integration') === 'google') {
-      if (q.get('connected')) this.toast.show(`Google connected as ${q.get('connected')}`);
+    const back = q.get('integration');
+    if (back === 'google' || back === 'zoom') {
+      const label = back === 'google' ? 'Google' : 'Zoom';
+      if (q.get('connected')) this.toast.show(`${label} connected as ${q.get('connected')}`);
       else if (q.get('error')) this.toast.error(q.get('error')!);
     }
   }

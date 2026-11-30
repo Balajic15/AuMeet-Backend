@@ -25,7 +25,13 @@
     <div class="info">
       <div class="title">{{ m.title }}</div>
       <div class="meta">
-        <span class="code">{{ m.code }}</span>
+        @if (m.platform === 'zoom') {
+          <span class="badge zoom">Zoom</span>
+          <span class="code">{{ m.zoom?.meetingNumber }}</span>
+          <span class="badge" [class.ai]="m.zoom?.bot?.status === 'in_meeting'" [class.muted]="!maayaBusy(m)" [title]="m.zoom?.bot?.error ?? ''">{{ maayaLabel(m) }}</span>
+        } @else {
+          <span class="code">{{ m.code }}</span>
+        }
         @if (isHost(m)) { <span class="badge">Host</span> }
         @if (m.status === 'ended') { <span class="badge muted">Ended</span> }
         @if (m.settings.aiEnabled) { <span class="badge ai" title="AI participant on"><app-icon name="sparkles" [size]="12" /> AI</span> }
@@ -33,14 +39,25 @@
       </div>
     </div>
     <div class="actions">
+      @if (m.platform === 'zoom' && m.status !== 'ended' && isHost(m)) {
+        @if (maayaBusy(m)) {
+          <button type="button" class="btn small btn-outline" (click)="maayaLeave(m)" [disabled]="m.zoom?.bot?.status === 'leaving'">Ask Maaya to leave</button>
+        } @else {
+          <button type="button" class="btn small btn-brand" (click)="sendMaaya(m)">Send Maaya</button>
+        }
+      }
       @if (m.status !== 'ended') {
-        <button type="button" class="btn small" [class.btn-brand]="m.status === 'live'" [class.btn-primary]="m.status !== 'live'" (click)="join(m)">{{ m.status === 'live' ? 'Rejoin' : 'Join' }}</button>
+        @if (m.platform === 'zoom') {
+          <button type="button" class="btn small btn-primary" (click)="join(m)">Open in Zoom</button>
+        } @else {
+          <button type="button" class="btn small" [class.btn-brand]="m.status === 'live'" [class.btn-primary]="m.status !== 'live'" (click)="join(m)">{{ m.status === 'live' ? 'Rejoin' : 'Join' }}</button>
+        }
       }
       <div class="hover-actions">
         @if (m.settings.aiEnabled || m.status === 'ended') {
           <a class="icon-btn" [routerLink]="['/', m.code, 'insights']" title="Meeting notes" aria-label="Meeting notes"><app-icon name="sparkles" [size]="18" /></a>
         }
-        @if (m.status !== 'ended') {
+        @if (m.status !== 'ended' && m.platform !== 'zoom') {
           <button type="button" class="icon-btn" title="Copy invite link" aria-label="Copy invite link" (click)="copyLink(m)"><app-icon name="copy" [size]="18" /></button>
         }
         @if (isHost(m) && m.status !== 'ended') {
@@ -53,9 +70,13 @@
               <div class="menu row-menu am-pop" role="menu">
                 <button type="button" role="menuitem" (click)="openPrepare(m)"><app-icon name="sparkles" [size]="18" /> Prepare (goal, agenda, files)</button>
                 <button type="button" role="menuitem" (click)="openAi(m)"><app-icon name="settings" [size]="18" /> AI behaviour</button>
-                <button type="button" role="menuitem" (click)="openInvite(m)"><app-icon name="mail" [size]="18" /> Invite by email</button>
+                @if (m.platform !== 'zoom') {
+                  <button type="button" role="menuitem" (click)="openInvite(m)"><app-icon name="mail" [size]="18" /> Invite by email</button>
+                }
                 <button type="button" role="menuitem" (click)="openSettings(m)"><app-icon name="edit" [size]="18" /> Edit meeting</button>
-                <button type="button" role="menuitem" class="danger" (click)="confirmEnd(m)"><app-icon name="circle-stop" [size]="18" /> End meeting</button>
+                @if (m.platform !== 'zoom') {
+                  <button type="button" role="menuitem" class="danger" (click)="confirmEnd(m)"><app-icon name="circle-stop" [size]="18" /> End meeting</button>
+                }
               </div>
             }
           </div>
@@ -67,6 +88,7 @@
 
 <!-- Join by code or link (both views). -->
 <ng-template #joinForm>
+  <button type="button" class="btn btn-brand small add-zoom" (click)="openAddZoom()"><app-icon name="video" [size]="16" /> Add Maaya to a Zoom meeting</button>
   <form class="join" (submit)="$event.preventDefault(); submitJoin()" novalidate>
     <input class="input" type="text" placeholder="Join with a code or link" aria-label="Meeting code or link"
            [formControl]="joinInput" (input)="joinError.set(null)" [class.invalid]="joinError()" />
@@ -247,6 +269,34 @@
         <button type="button" class="btn btn-outline" (click)="openInvite(m)"><app-icon name="mail" [size]="16" /> Invite</button>
         <button type="button" class="btn btn-primary" (click)="join(m)">Join now</button>
       </div>
+    </app-modal>
+  }
+
+  @case ('zoom') {
+    <app-modal heading="Add Maaya to a Zoom meeting" (closed)="dialog.set(null)">
+      <p class="dlg-text">Paste the Zoom invite link. Maaya joins on your behalf, so <strong>be in the Zoom call</strong> when she arrives, admit her, and allow recording when Zoom asks – that is how she hears the meeting. Everyone sees Zoom's recording notice.</p>
+      @if (dialogError()) { <div class="alert" role="alert">{{ dialogError() }}</div> }
+      <form [formGroup]="zoomForm" (ngSubmit)="submitZoom()" novalidate>
+        <div class="field">
+          <label for="zoom-link">Zoom link or meeting ID</label>
+          <input id="zoom-link" class="input" type="text" formControlName="link" placeholder="https://us05web.zoom.us/j/81234567890?pwd=…" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="zoom-pass">Passcode <span class="muted">(only if the link has none)</span></label>
+          <input id="zoom-pass" class="input" type="text" formControlName="passcode" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="zoom-title">Title <span class="muted">(optional)</span></label>
+          <input id="zoom-title" class="input" type="text" formControlName="title" maxlength="120" placeholder="Weekly sync" />
+        </div>
+        <label class="check"><input type="checkbox" formControlName="now" /> Send Maaya now (I'm in the call)</label>
+        <div class="dlg-actions">
+          <button type="button" class="btn btn-outline" (click)="dialog.set(null)">Cancel</button>
+          <button type="submit" class="btn btn-brand" [disabled]="zoomForm.invalid || busy()">
+            @if (busy()) { <span class="spinner"></span> } {{ zoomForm.controls.now.value ? 'Send Maaya' : 'Add meeting' }}
+          </button>
+        </div>
+      </form>
     </app-modal>
   }
 
