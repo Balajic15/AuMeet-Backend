@@ -278,13 +278,23 @@ Browser (Angular) ──/api──▶ Caddy ─▶ nginx ──▶ server (Expre
   grows, move the agent to its own host first (it only needs outbound access to LiveKit, the APIs and MongoDB, plus
   `AUMEET_API_URL` reachable privately).
 - **Deploy and rollback:** `deploy/deploy.sh [--idle-only] [commit]` first checks `INTERNAL_API_SECRET` in both
-  `.env` files and that the host has memory for a second agent (`AGENT_MEMORY_MB`, default 2048 + headroom), builds
+  `.env` files and that the host has memory for a second agent (the running agent's measured memory + 256 MB;
+  `AGENT_MEMORY_MB` overrides), builds
   everything (a failed build changes nothing), replaces server / worker / web, then starts the new agent **next to**
   the old one and only after it registered sends the old one SIGTERM – LiveKit gives it no new meetings and it lets
   the running ones finish. `AGENT_DRAIN_MINUTES` (agent, default 180) and `AGENT_STOP_GRACE` (Docker, default 185m)
   must both cover the longest meeting. `--idle-only` (for protocol changes, and the first deploy of this version)
   refuses while any meeting has people in it (`node dist/scripts/live-rooms.js`) and replaces the agent directly.
   The previous commit is kept in `deploy/.previous`; rollback is `deploy/deploy.sh $(cat deploy/.previous)`.
+  After a healthy deploy, build cache older than `BUILD_CACHE_KEEP` (72h) and dangling images are removed.
+- **Memory on a small host:** the agent keeps `AGENT_IDLE_PROCESSES` (1) meeting processes waiting and does not
+  start the framework's local end-of-turn model (`AGENT_LOCAL_TURN_DETECTOR=false`; turns are decided by AuMeet).
+  Each Node process has a heap limit below its container limit (`SERVER_HEAP_MB` 700, `WORKER_HEAP_MB` 550,
+  `AGENT_HEAP_MB` 1024 per agent process), so it collects garbage before Docker would kill it.
+- **Free storage options (settings only):** backups and recordings can go to Cloudflare R2 (10 GB free, no egress
+  fees): `RECORDING_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `RECORDING_S3_REGION=auto`, an R2
+  access key in `RECORDING_S3_ACCESS_KEY` / `RECORDING_S3_SECRET`. The four stores can each be a free MongoDB Atlas
+  M0 cluster (512 MB, one per Atlas project) while small – set the store URLs (see *Four MongoDB stores*).
 
 | Folder | What | Docs |
 |---|---|---|

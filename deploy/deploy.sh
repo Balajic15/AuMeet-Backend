@@ -25,7 +25,6 @@ IDLE_ONLY=0
 if [ "${1:-}" = "--idle-only" ]; then IDLE_ONLY=1; shift; fi
 PROFILE=${COMPOSE_PROFILES:-https}
 compose() { docker compose --profile "$PROFILE" "$@"; }
-AGENT_MEMORY_MB=${AGENT_MEMORY_MB:-2048}
 DRAIN_MIN=${AGENT_DRAIN_MINUTES:-180}
 
 # ---- 0. checks ----
@@ -35,8 +34,23 @@ done
 [ "$(grep -E '^INTERNAL_API_SECRET=' server/.env)" = "$(grep -E '^INTERNAL_API_SECRET=' agent/.env)" ] || { echo "INTERNAL_API_SECRET differs between server/.env and agent/.env"; exit 1; }
 avail_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 # Only a drain deploy runs two agents at once (--idle-only replaces the agent directly).
-if [ "$IDLE_ONLY" = 0 ] && [ "$avail_mb" -lt $((AGENT_MEMORY_MB + 256)) ]; then
-  echo "only ${avail_mb} MB available; a second agent needs ${AGENT_MEMORY_MB} MB (+256 MB headroom) while the old one drains."
+# What the second agent needs is measured, not assumed: the running agent's current memory (it includes any live
+# meetings, so it is an upper bound for a new, idle agent), at least 300 MB. AGENT_MEMORY_MB overrides the estimate.
+agent_mb() {
+  local id usage
+  id=$(compose ps -q agent 2>/dev/null | head -1)
+  [ -n "$id" ] || { echo 0; return; }
+  usage=$(docker stats --no-stream --format '{{.MemUsage}}' "$id" 2>/dev/null | awk '{print $1}')
+  case "$usage" in
+    *GiB) awk -v v="${usage%GiB}" 'BEGIN { print int(v * 1024) }' ;;
+    *MiB) awk -v v="${usage%MiB}" 'BEGIN { print int(v) }' ;;
+    *) echo 0 ;;
+  esac
+}
+need_mb=${AGENT_MEMORY_MB:-$(agent_mb)}
+[ "$need_mb" -lt 300 ] && need_mb=300
+if [ "$IDLE_ONLY" = 0 ] && [ "$avail_mb" -lt $((need_mb + 256)) ]; then
+  echo "only ${avail_mb} MB available; a second agent needs about ${need_mb} MB (+256 MB headroom) while the old one drains."
   echo "free memory, lower AGENT_MEMORY, or deploy with --idle-only after the last meeting (the old agent then stops at once)."
   exit 1
 fi
@@ -91,6 +105,9 @@ fi
 for _ in $(seq 1 30); do
   if curl -fsS "${HEALTH_URL:-http://localhost:${WEB_PORT:-8080}/api/health}" >/dev/null 2>&1; then
     echo "healthy: ${now:0:7}"
+    # Old build layers are only disk (6+ GB had piled up on the host); recent ones keep the next build fast.
+    docker builder prune -f --filter "until=${BUILD_CACHE_KEEP:-72h}" >/dev/null 2>&1 || true
+    docker image prune -f >/dev/null 2>&1 || true
     exit 0
   fi
   sleep 2

@@ -44,7 +44,11 @@ services:
   server:
     build: ./server
     env_file: ./server/.env
-    environment: *server-env
+    environment:
+      <<: *server-env
+      # Node's heap limit sits below the container's memory limit, so Node collects garbage (and fails with a clear
+      # heap error) before Docker would kill the process. Keep *_HEAP_MB about 70 % of *_MEMORY.
+      NODE_OPTIONS: --max-old-space-size=${SERVER_HEAP_MB:-700}
     # The agent's transcript spool: account deletion purges it.
     volumes:
       - agent-spool:/spool
@@ -70,6 +74,7 @@ services:
       HEALTH_URL: http://server:4000/api/health
       # Uploads transcript lines that a stopped agent left in its spool (every sweep).
       TRANSCRIPT_SPOOL_DIR: /spool
+      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-550}
     volumes:
       - agent-spool:/spool
     # The image's healthcheck probes the HTTP API, which the worker doesn't serve.
@@ -98,6 +103,8 @@ services:
       # Transcript lines the database did not take survive a crash here (agent/src/transcript.ts).
       TRANSCRIPT_SPOOL_DIR: /app/spool
       AGENT_DRAIN_MINUTES: ${AGENT_DRAIN_MINUTES:-180}
+      # Per Node process (the agent runs one per meeting plus the main one), not for the whole container.
+      NODE_OPTIONS: --max-old-space-size=${AGENT_HEAP_MB:-1024}
     volumes:
       - agent-spool:/app/spool
     restart: unless-stopped

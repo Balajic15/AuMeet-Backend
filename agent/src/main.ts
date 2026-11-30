@@ -18,6 +18,7 @@ import * as deepgram from '@livekit/agents-plugin-deepgram';
 import * as google from '@livekit/agents-plugin-google';
 import * as openai from '@livekit/agents-plugin-openai';
 import { openAiFromEnv, ProviderRouter, type StructuredFn } from './ai/providers.js';
+import { skipLocalTurnDetector } from './process-budget.js';
 import * as silero from '@livekit/agents-plugin-silero';
 import {
   ParticipantKind,
@@ -1649,6 +1650,7 @@ async function startHeartbeat(uri: string | undefined, agentName: string): Promi
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cfg = config();
   void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME);
+  skipLocalTurnDetector(cfg.AGENT_LOCAL_TURN_DETECTOR);
   cli.runApp(
     new ServerOptions({
       agent: fileURLToPath(import.meta.url),
@@ -1658,6 +1660,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       apiKey: cfg.LIVEKIT_API_KEY,
       apiSecret: cfg.LIVEKIT_API_SECRET,
       drainTimeout: cfg.AGENT_DRAIN_MINUTES * 60_000,
+      numIdleProcesses: cfg.AGENT_IDLE_PROCESSES,
     }),
   );
 }

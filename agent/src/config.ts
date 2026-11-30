@@ -12,6 +12,16 @@ const Env = z.object({
    * longest meeting; Docker's stop_grace_period (AGENT_STOP_GRACE in docker-compose.yml) must be a bit longer.
    */
   AGENT_DRAIN_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(180),
+  /**
+   * Meeting processes kept started and waiting (each holds the voice-activity model, ~200 MB). More = a faster
+   * first join under bursts, at that memory cost while idle. The framework needs at least 1.
+   */
+  AGENT_IDLE_PROCESSES: z.coerce.number().int().min(1).max(8).default(1),
+  /** Run the framework's local end-of-turn model (its own ~450 MB process). Off: AuMeet decides turns itself. */
+  AGENT_LOCAL_TURN_DETECTOR: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   AGENT_NAME: z.string().default('aumeet'),
   DEEPGRAM_API_KEY: z.string().min(1, 'DEEPGRAM_API_KEY is required'),
   // First Gemini key; more keys: GEMINI_API_KEY_2, GEMINI_API_KEY_3 … or GEMINI_API_KEYS=a,b,c (rotated, see ai/pool.ts).
