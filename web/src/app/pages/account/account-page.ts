@@ -228,7 +228,7 @@ import { ToastService } from '../../shared/toast';
     .actions.gap { gap: 12px; flex-wrap: wrap; margin-top: 8px; }
     .sub-h { margin: 28px 0 10px; font-size: 15px; font-weight: 600; }
     .learned { list-style: none; margin: 0 0 14px; padding: 0;
-      li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #222; font-size: 14px; flex-wrap: wrap; } }
+      li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-size: 14px; flex-wrap: wrap; } }
     .intent { font-weight: 500; }
     .stat { color: var(--text-muted); }
     .actions .btn { width: auto; min-width: 150px; height: 44px; font-size: 15px; }

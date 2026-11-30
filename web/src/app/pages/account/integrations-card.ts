@@ -159,7 +159,7 @@ const TOOLS: Array<{ id: Tool; name: string; help: string; fields: Array<{ key: 
     :host { display: block; }
     h2 { margin: 0 0 18px; font-size: 18px; font-weight: 600; }
     .hint { margin: -6px 0 16px; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
-    .int { padding: 14px 0; border-top: 1px solid #222; }
+    .int { padding: 14px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); }
     .int-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; strong { font-size: 15px; } }
     .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--brand); color: var(--brand); font-size: 11.5px; }
     .tag.err { border-color: var(--danger); color: var(--danger); }

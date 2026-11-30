@@ -98,7 +98,7 @@ import { UserMenu } from './user-menu';
     .grow { flex: 1; }
     .ask {
       display: flex; align-items: center; gap: 10px; height: 38px; min-width: 250px; padding: 0 6px 0 12px;
-      background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.04); border: 1px solid transparent; border-radius: 12px; color: var(--text-muted);
       font: inherit; font-size: 13.5px; cursor: pointer; transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease, box-shadow 0.3s ease;
       &:hover { border-color: rgba(61, 242, 177, 0.3); color: var(--text); background: rgba(255, 255, 255, 0.06); box-shadow: 0 0 24px -8px rgba(61, 242, 177, 0.4); }
     }

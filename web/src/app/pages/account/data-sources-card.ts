@@ -166,7 +166,7 @@ const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
     h2 { margin: 0 0 18px; font-size: 18px; font-weight: 600; }
     h3 { margin: 16px 0 6px; font-size: 14px; font-weight: 600; }
     .hint { margin: -6px 0 16px; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
-    .src { padding: 14px 0; border-top: 1px solid #222; }
+    .src { padding: 14px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); }
     .src-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; strong { font-size: 15px; } }
     .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--brand); color: var(--brand); font-size: 11.5px; }
     .tag.warn { border-color: #ffb020; color: #ffb020; }
@@ -174,11 +174,11 @@ const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
     .meta { margin: 6px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; word-break: break-word; }
     .muted { color: var(--text-muted); font-size: 12.5px; font-weight: 400; margin-left: 6px; }
     .error { margin: 6px 0 0; color: var(--danger); font-size: 13px; }
-    .edit { margin-top: 12px; padding: 14px; background: var(--surface-sunken); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; display: grid; gap: 10px; }
+    .edit { margin-top: 12px; padding: 14px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; display: grid; gap: 10px; }
     .field { display: grid; gap: 4px; label { font-size: 13px; color: var(--text-muted); } }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .grid3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; }
-    .col { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid #262626; }
+    .col { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); }
     .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
     .check.small { font-size: 13px; }
     .btns { display: flex; gap: 8px; flex-wrap: wrap; }

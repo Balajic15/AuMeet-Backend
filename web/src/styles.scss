@@ -198,11 +198,11 @@ input {
   z-index: 40;
   padding: 6px;
   background: var(--surface);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: none;
   border-radius: 14px;
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 24px 60px -12px rgba(0, 0, 0, 0.7), 0 0 0 0.5px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.5), 0 28px 64px -16px rgba(0, 0, 0, 0.85);
   transform-origin: top right;
 
   button {
@@ -280,7 +280,7 @@ input {
   --tabbar-h: 68px;
   --page-pad: clamp(16px, 3vw, 48px);
   --card: rgba(255, 255, 255, 0.035);
-  --card-border: rgba(255, 255, 255, 0.085);
+  --card-border: transparent;
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
   /* Spring curves (sampled from a damped spring; browsers without linear() get the cubic fallback below). */
   --spring: linear(0, 0.05, 0.166, 0.317, 0.478, 0.63, 0.765, 0.875, 0.959, 1.019, 1.057, 1.078, 1.085, 1.082, 1.073,
@@ -292,8 +292,8 @@ input {
   --glass-sat: 170%;
   --glass-fill: linear-gradient(155deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025) 45%, rgba(255, 255, 255, 0.04));
   --glass-tint: rgba(12, 15, 19, 0.38);
-  --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.07) 28%, rgba(255, 255, 255, 0.03) 62%, rgba(61, 242, 177, 0.26));
-  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 1px rgba(0, 0, 0, 0.3), 0 18px 48px -18px rgba(0, 0, 0, 0.75);
+  /* No outlines: surfaces float on depth alone (a tight contact shadow + a wide soft one). */
+  --glass-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.35), 0 28px 64px -28px rgba(0, 0, 0, 0.9);
   --r-card: 18px;
 }
 @supports not (transition-timing-function: linear(0, 1)) {
@@ -379,8 +379,8 @@ input {
 /* =====================================================================
  * Liquid glass surfaces.
  *
- *   .glass          a panel: frosted fill over the backdrop, a rim brightest at the top-left (Fresnel),
- *                   an inner top highlight, a soft deep shadow, and a sheen that follows the pointer.
+ *   .glass          a borderless floating panel: frosted fill over the backdrop (lighter toward the top-left),
+ *                   soft layered shadow for depth, and a sheen that follows the pointer. No outlines.
  *   .glass.thick    for surfaces text sits on for long (dialogs, side panel): more tint, more blur.
  *   .glass.float    floating chrome (nav, room dock): strongest depth.
  *   .glass.interactive  clickable: lifts on a spring.
@@ -396,24 +396,13 @@ input {
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
 
-  &::before,
+  /* specular sheen nearest the pointer */
   &::after {
     content: '';
     position: absolute;
-    inset: -1px;
+    inset: 0;
     border-radius: inherit;
     pointer-events: none;
-  }
-  /* rim: a 1px gradient ring masked to the border */
-  &::before {
-    padding: 1px;
-    background: var(--glass-rim);
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  }
-  /* specular sheen nearest the pointer */
-  &::after {
     background:
       radial-gradient(520px circle at var(--mx, 30%) var(--my, -30%), rgba(255, 255, 255, 0.055), transparent 45%),
       radial-gradient(220px circle at var(--mx, 30%) var(--my, -30%), rgba(61, 242, 177, 0.05), transparent 60%);
@@ -427,15 +416,14 @@ input {
 .glass.float {
   --glass-tint: rgba(10, 12, 16, 0.55);
   --glass-blur: 26px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.03), 0 2px 4px rgba(0, 0, 0, 0.35),
-    0 24px 64px -16px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.45), 0 30px 70px -24px rgba(0, 0, 0, 0.9);
 }
 .glass.interactive {
   cursor: pointer;
   transition: transform 0.55s var(--spring), box-shadow 0.3s var(--ease-out);
   &:hover {
-    transform: translateY(-3px);
-    box-shadow: var(--glass-shadow), 0 0 0 1px rgba(61, 242, 177, 0.08), 0 22px 60px -20px rgba(61, 242, 177, 0.25);
+    transform: translateY(-4px);
+    box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.4), 0 36px 72px -28px rgba(0, 0, 0, 0.95), 0 24px 60px -24px rgba(61, 242, 177, 0.22);
   }
   &:active { transform: translateY(-1px) scale(0.99); transition-duration: 0.1s; }
 }

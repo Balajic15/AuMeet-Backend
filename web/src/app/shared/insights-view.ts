@@ -351,7 +351,7 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .g-drifting .dot { background: #ffb020; }
     .g-off_track .dot { background: var(--danger); }
     .agenda { list-style: none; margin: 0; padding: 0; }
-    .agenda li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid #222; }
+    .agenda li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
     .a-mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid #555; font-size: 11px; }
     .a-in_progress .a-mark { border-color: var(--brand); color: var(--brand); }
     .a-done .a-mark { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
@@ -362,7 +362,7 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
 
     .card {
       padding: 14px 16px; margin-bottom: 10px; background: var(--surface-sunken);
-      border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; border-left: 3px solid #444;
+      border: 1px solid transparent; border-radius: 12px; border-left: 3px solid #444;
     }
     .card.st-disputed { border-left-color: #ffb020; }
     .card.st-agreed { border-left-color: var(--brand); }
@@ -388,7 +388,7 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .sources li { margin: 6px 0; line-height: 1.45; }
 
     .tasks, .questions { list-style: none; margin: 0; padding: 0; }
-    .tasks li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #222; }
+    .tasks li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
     .tasks li:last-child { border-bottom: none; }
     .tick {
       flex: none; width: 18px; height: 18px; margin-top: 2px; border: 1.5px solid #555; border-radius: 3px;
@@ -400,7 +400,7 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .task-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--text-muted); font-size: 13px; }
     .task-meta app-icon { vertical-align: -1px; }
     .unassigned { color: #ffb020; }
-    .questions li { padding: 8px 0; font-size: 14.5px; line-height: 1.45; border-bottom: 1px solid #222; }
+    .questions li { padding: 8px 0; font-size: 14.5px; line-height: 1.45; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
     .asked { color: var(--text-muted); font-size: 13px; }
     .edit-actions { margin-left: auto; display: inline-flex; gap: 2px; }
     .edit-actions .icon-btn, .icon-btn.inline { width: 28px; height: 28px; }
@@ -414,7 +414,7 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .onscreen { padding: 12px 14px; background: var(--surface-sunken); border-left: 3px solid #c9a7ff; }
     .err-line { margin: 6px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: #ff9b9b; word-break: break-word; }
     .sugs { list-style: none; margin: 10px 0 0; padding: 0; }
-    .sug { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 8px 0; border-top: 1px solid #2a2a2a; font-size: 14px; line-height: 1.45; }
+    .sug { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); font-size: 14px; line-height: 1.45; }
     .sug-kind { grid-row: span 3; align-self: start; padding: 1px 6px; border: 1px solid currentColor; font-size: 11px; font-weight: 600; color: #9db4ff; }
     .k-missing_consideration .sug-kind { color: #ffcf73; }
     .k-from_history .sug-kind { color: #c9a7ff; }

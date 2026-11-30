@@ -41,10 +41,10 @@ export class ToastService {
     .toast {
       padding: 12px 18px; color: var(--text); font-size: 14.5px; border-radius: 16px;
       background: linear-gradient(155deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)), rgba(16, 19, 23, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 48px -12px rgba(0, 0, 0, 0.8); animation: rise 0.55s var(--spring) both;
+      border: none; backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
+      box-shadow: 0 18px 48px -12px rgba(0, 0, 0, 0.8); animation: rise 0.55s var(--spring) both;
     }
-    .toast.error { border-color: rgba(255, 107, 107, 0.45); color: #ffd0d0; background: linear-gradient(155deg, rgba(255, 107, 107, 0.18), rgba(255, 107, 107, 0.05)), rgba(26, 12, 14, 0.78); }
+    .toast.error { color: #ffd0d0; background: linear-gradient(155deg, rgba(255, 107, 107, 0.18), rgba(255, 107, 107, 0.05)), rgba(26, 12, 14, 0.78); }
     @keyframes rise { from { opacity: 0; transform: translateY(14px) scale(0.94); } }
     @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
   `,

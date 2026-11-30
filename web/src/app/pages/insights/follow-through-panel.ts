@@ -91,7 +91,7 @@ const KIND_LABEL: Record<FollowAction['kind'], string> = {
     .muted { margin: 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.5; max-width: 560px; }
     .warn { display: flex; gap: 6px; align-items: center; color: #ffcf73; font-size: 13.5px; margin: 0 0 12px; }
     .btn.small { width: auto; height: 34px; padding: 0 14px; font-size: 13.5px; }
-    .act { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; border-left: 3px solid #9db4ff; }
+    .act { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; border-left: 3px solid #9db4ff; }
     .act.s-done { border-left-color: var(--brand); opacity: 0.8; }
     .act.s-dismissed { opacity: 0.5; border-left-color: #444; }
     .act.s-failed { border-left-color: var(--danger); }

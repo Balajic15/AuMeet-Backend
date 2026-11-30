@@ -71,7 +71,7 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
   styles: `
     :host { display: block; }
     .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
-    .tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; background: var(--surface-sunken); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; }
+    .tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; }
     .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; small { font-size: 13px; font-weight: 400; color: var(--text-muted); } }
     .l { color: var(--text-muted); font-size: 12.5px; }
     .part { margin-top: 18px; }

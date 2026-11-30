@@ -136,7 +136,7 @@ const POLICY_FIELDS: Array<{ key: keyof LearningPolicy; label: string; step: num
     .sub-h { display: flex; align-items: center; gap: 8px; margin: 22px 0 10px; font-size: 15px; font-weight: 600; }
     .n { padding: 0 7px; border-radius: 99px; background: #2a2a2a; font-size: 11.5px; font-weight: 500; }
     .muted { color: var(--text-muted); font-weight: 400; font-size: 13px; }
-    .lesson { padding: 10px 12px; margin-bottom: 8px; background: var(--surface-sunken); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; border-left: 3px solid var(--brand); }
+    .lesson { padding: 10px 12px; margin-bottom: 8px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; border-left: 3px solid var(--brand); }
     .lesson.s-candidate { border-left-color: #666; }
     .lesson.s-off { border-left-color: #333; opacity: 0.6; }
     .l-head { display: flex; justify-content: space-between; gap: 12px; }
@@ -150,7 +150,7 @@ const POLICY_FIELDS: Array<{ key: keyof LearningPolicy; label: string; step: num
       li.excluded > span { text-decoration: line-through; color: var(--text-muted); }
       li.against { color: #ffcf73; } }
     .versions { list-style: none; margin: 0; padding: 0;
-      li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #222; font-size: 14px; }
+      li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-size: 14px; }
       li.cur strong { color: var(--brand); } }
     .small-t { font-size: 12.5px; margin-top: 2px; }
     .policy { display: grid; gap: 8px;

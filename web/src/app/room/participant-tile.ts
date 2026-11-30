@@ -50,13 +50,12 @@ import type { ParticipantView } from './room.service';
     :host {
       position: relative; display: block; overflow: hidden; min-height: 0;
       border-radius: 18px; background: radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 60%), rgba(14, 17, 21, 0.82);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 18px 48px -20px rgba(0, 0, 0, 0.9);
+      border: 1px solid transparent;
+      box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.5), 0 24px 56px -24px rgba(0, 0, 0, 0.95);
       transition: box-shadow 0.35s var(--ease-out), border-color 0.35s var(--ease-out);
     }
     :host(.speaking) {
-      border-color: rgba(61, 242, 177, 0.85);
-      box-shadow: inset 0 0 0 1px rgba(61, 242, 177, 0.6), 0 0 0 3px rgba(61, 242, 177, 0.16), 0 0 40px -8px rgba(61, 242, 177, 0.55);
+      box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.5), 0 0 0 2px rgba(61, 242, 177, 0.55), 0 0 48px -6px rgba(61, 242, 177, 0.6);
     }
     .center { position: absolute; inset: 0; display: grid; place-items: center; }
     .avatar {
@@ -67,7 +66,7 @@ import type { ParticipantView } from './room.service';
     .label {
       position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px);
       display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 10px; font-size: 13px;
-      background: rgba(10, 12, 16, 0.5); border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(10, 12, 16, 0.5);
       backdrop-filter: blur(14px) saturate(160%); -webkit-backdrop-filter: blur(14px) saturate(160%);
     }
     .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -179,9 +179,9 @@ const CHANGE: Record<string, string> = {
     .sub { margin: 8px 0 0; color: var(--text-muted); font-size: 14.5px; line-height: 1.5; max-width: 680px; }
     app-ask-box { display: block; margin-top: -12px; }
     .attn { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
-    .attn button { padding: 8px 12px; background: var(--card); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; border-radius: 999px; color: var(--text-muted); font-size: 13.5px; cursor: pointer; b { color: var(--text); margin-right: 4px; } }
+    .attn button { padding: 8px 12px; background: var(--card); border: 1px solid transparent; border-radius: 12px; border-radius: 999px; color: var(--text-muted); font-size: 13.5px; cursor: pointer; b { color: var(--text); margin-right: 4px; } }
     .attn button.hot b { color: #ffcf73; }
-    .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 24px 0 14px; border-bottom: 1px solid #222; }
+    .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 24px 0 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
     .tabs button { padding: 10px 12px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 14px; cursor: pointer; }
     .tabs button.active { color: var(--text); border-bottom-color: var(--brand); }
     .mine { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--text-muted); font-size: 13.5px; cursor: pointer; }
@@ -219,7 +219,7 @@ const CHANGE: Record<string, string> = {
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; }
     .sp { flex: 1; }
     .btn.small { width: auto; height: 30px; padding: 0 10px; font-size: 12.5px; }
-    .timeline { list-style: none; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid #262626; display: grid; gap: 12px; }
+    .timeline { list-style: none; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.05); display: grid; gap: 12px; }
     .timeline li { display: grid; grid-template-columns: 92px 1fr; gap: 10px; }
     .timeline .when { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .chg { font-size: 12px; font-weight: 600; color: var(--text-muted); }

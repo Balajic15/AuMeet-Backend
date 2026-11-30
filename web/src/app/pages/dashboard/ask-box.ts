@@ -53,7 +53,7 @@ const EXAMPLES = ['What did we decide about the database?', 'What tasks did I ta
     </section>
   `,
   styles: `
-    .ask { margin-top: 40px; padding-top: 28px; border-top: 1px solid #1f1f1f; }
+    .ask { margin-top: 40px; padding-top: 28px; border-top: 1px solid rgba(255, 255, 255, 0.05); }
     h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 16px; font-weight: 600; color: var(--brand); }
     form { display: flex; gap: 10px; }
     .input { flex: 1; min-width: 0; font-size: 15px; }
@@ -67,7 +67,7 @@ const EXAMPLES = ['What did we decide about the database?', 'What tasks did I ta
     .err { display: block; margin-top: 10px; }
     .answer { margin-top: 16px; padding: 18px; border-radius: 16px; }
     .answer > p { margin: 0; line-height: 1.55; font-size: 15px; }
-    .sources { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid #262626; display: grid; gap: 12px; }
+    .sources { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.05); display: grid; gap: 12px; }
     .sources a { font-size: 14px; font-weight: 500; }
     .ref { display: inline-block; min-width: 26px; margin-right: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--brand); border: 1px solid rgba(255, 255, 255, 0.1); text-align: center; }
     .when { margin-left: 8px; color: var(--text-muted); font-size: 12.5px; }

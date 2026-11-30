@@ -26,10 +26,9 @@
     radial-gradient(80% 140% at 100% 0%, rgba(61, 242, 177, 0.10), transparent 60%),
     radial-gradient(60% 120% at 0% 100%, rgba(15, 120, 163, 0.12), transparent 60%),
     var(--glass-fill), var(--glass-tint);
-  &.quiet { background: var(--glass-fill), rgba(12, 15, 19, 0.25); --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04)); }
+  &.quiet { background: var(--glass-fill), rgba(12, 15, 19, 0.25); }
   &.is-live {
-    --glass-rim: linear-gradient(150deg, rgba(160, 255, 220, 0.75), rgba(61, 242, 177, 0.18) 35%, rgba(255, 255, 255, 0.04) 65%, rgba(61, 242, 177, 0.5));
-    box-shadow: var(--glass-shadow), 0 0 60px -18px rgba(61, 242, 177, 0.45);
+    box-shadow: var(--glass-shadow), 0 20px 70px -24px rgba(61, 242, 177, 0.45);
   }
 }
 .spot-main { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1 1 420px; }
@@ -64,9 +63,7 @@
 .row {
   display: flex; align-items: center; gap: 18px; padding: 12px 14px; border-radius: 13px;
   transition: background-color 0.2s ease, box-shadow 0.3s ease;
-  & + & { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
-  &:hover { background: rgba(255, 255, 255, 0.045); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
-  &:hover + .row { box-shadow: none; }
+  &:hover { background: rgba(255, 255, 255, 0.05); }
   &.ended .title { color: #cfcfcf; }
 }
 .when {
