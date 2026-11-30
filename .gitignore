@@ -6,3 +6,6 @@ dist/
 coverage/
 .DS_Store
 deploy/.previous
+
+# Zoom Meeting SDK (licensed by Zoom; copied to the server directly, never committed)
+zoom-bot/sdk/

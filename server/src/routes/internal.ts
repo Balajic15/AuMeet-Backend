@@ -19,6 +19,7 @@ import { MeetingInsightModel } from '../models/Insights.js';
 import { defaultBehaviour, resolve } from '../services/aiBehaviour.js';
 import { emailHtml, escapeHtml, sendMail } from '../services/mailer.js';
 import { federatedSearch, sourcesFor } from '../services/dataSources.js';
+import { BOT_REPORTS, bridgeListenerToken, bridgeParticipantToken, claimZoomJob, reportZoomStatus } from '../services/zoomBot.js';
 
 /*
  * Server-to-server API for the AI agent (it never holds Jira credentials).
@@ -252,6 +253,35 @@ router.post('/memory/ask', async (req, res) => {
     sessionIds: [...new Set(out.sources.map((s) => s.sessionId).filter(Boolean))],
     sources: out.sources.map((s) => ({ ref: s.ref, meetingTitle: s.meetingTitle, date: s.meetingDate?.slice(0, 10) ?? null, speaker: s.speaker, excerpt: s.excerpt, line: s.line })),
   });
+});
+
+// ---------- Zoom bot (zoom-bot/): joins Zoom calls and bridges them into the meeting's LiveKit room ----------
+
+const BotId = z.string().regex(/^[\w.-]{1,64}$/);
+const Code = z.string().regex(/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+
+/** Next meeting to join (or { job: null }). */
+router.post('/zoom/claim', async (req, res) => {
+  const { botId } = z.object({ botId: BotId }).parse(req.body);
+  res.json({ job: await claimZoomJob(botId) });
+});
+
+/** LiveKit tokens for the bridge: `participantId` absent = the hidden listener. 409 = this bot no longer runs it. */
+router.post('/zoom/token', async (req, res) => {
+  const b = z.object({ botId: BotId, code: Code, participantId: z.string().min(1).max(64).optional(), name: z.string().max(200).optional() }).parse(req.body);
+  const token = b.participantId
+    ? await bridgeParticipantToken(b.code, b.botId, b.participantId, b.name ?? '')
+    : await bridgeListenerToken(b.code, b.botId);
+  if (!token) return void res.status(409).json({ error: 'not_active' });
+  res.json({ token });
+});
+
+/** Progress from the bot; answers whether the host asked Maaya to leave. */
+router.post('/zoom/status', async (req, res) => {
+  const b = z.object({ botId: BotId, code: Code, status: z.enum(BOT_REPORTS), error: z.string().max(500).optional() }).parse(req.body);
+  const out = await reportZoomStatus(b.code, b.botId, b.status, b.error);
+  if (!out) return void res.status(409).json({ error: 'not_active' });
+  res.json(out);
 });
 
 export default router;

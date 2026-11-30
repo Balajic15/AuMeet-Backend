@@ -10,11 +10,12 @@ import { INTEGRATION_PROVIDERS, IntegrationModel, type IntegrationProvider } fro
 import { connectGoogle, googleAuthorizeUrl, googleCallbackUrl, googleConfigured, GOOGLE_SCOPES } from '../integrations/google.js';
 import { IntegrationError } from '../integrations/errors.js';
 import { configureProjectTool, connectProjectTool, PROJECT_TOOLS, projectToolChoices, type ProjectTool } from '../integrations/projectTools.js';
+import { connectZoom, revokeZoom, zoomAuthorizeUrl, zoomCallbackUrl, zoomConfigured } from '../integrations/zoom.js';
 import { decryptSecret } from '../services/secrets.js';
 import { audit } from '../services/audit.js';
 import { HttpError, notFound } from '../utils/httpError.js';
 
-/** Account → Integrations: Gmail + Google Calendar, Jira, Linear, Asana. */
+/** Account → Integrations: Gmail + Google Calendar, Jira, Linear, Asana, and Zoom (Maaya joins Zoom calls). */
 const router = Router();
 const STATE_COOKIE = 'aumeet_int';
 const STATE_TTL_S = 600;
@@ -40,7 +41,8 @@ async function view(userId: string) {
   const by = new Map(docs.map((d) => [d.provider, d]));
   return {
     google: { available: googleConfigured(), redirectUri: googleCallbackUrl(), scopes: GOOGLE_SCOPES.filter((s) => s.startsWith('https://')) },
-    integrations: (['google', ...PROJECT_TOOLS] as const).map((provider) => {
+    zoom: { available: zoomConfigured(), redirectUri: zoomCallbackUrl() },
+    integrations: (['google', ...PROJECT_TOOLS, 'zoom'] as const).map((provider) => {
       const d = by.get(provider);
       return d
         ? { provider, connected: true, status: d.status, account: d.account, enabled: d.enabled, config: d.config ?? {}, lastError: d.lastError ?? null, lastUsedAt: d.lastUsedAt ?? null }
@@ -78,6 +80,35 @@ router.get('/google/callback', requireAuth, async (req, res) => {
   } catch (err) {
     logger.warn({ err }, 'Google integration failed');
     return back(res, { integration: 'google', error: err instanceof IntegrationError ? err.message : 'Could not connect Google' });
+  }
+});
+
+// ---------- Zoom (OAuth, browser redirects; same state binding as Google) ----------
+
+router.get('/zoom/start', requireAuth, (req, res) => {
+  if (!zoomConfigured()) throw notFound('Zoom is not configured on this server');
+  const nonce = randomBytes(16).toString('hex');
+  const state = jwt.sign({ n: nonce, u: req.auth!.sub }, env.JWT_SECRET, { expiresIn: STATE_TTL_S });
+  res.cookie(STATE_COOKIE, nonce, { httpOnly: true, sameSite: 'lax', secure: env.NODE_ENV === 'production', maxAge: STATE_TTL_S * 1000, path: '/api/integrations' });
+  res.redirect(zoomAuthorizeUrl(state));
+});
+
+router.get('/zoom/callback', requireAuth, async (req, res) => {
+  res.clearCookie(STATE_COOKIE, { path: '/api/integrations' });
+  if (req.query['error']) return back(res, { integration: 'zoom', error: 'Zoom access was not granted' });
+  try {
+    const st = jwt.verify(String(req.query['state'] ?? ''), env.JWT_SECRET) as { n: string; u: string };
+    if (st.n !== readCookie(req, STATE_COOKIE) || st.u !== req.auth!.sub) throw new Error('state mismatch');
+  } catch {
+    return back(res, { integration: 'zoom', error: 'The connection request expired, please try again' });
+  }
+  try {
+    const r = await connectZoom(req.auth!.sub, String(req.query['code'] ?? ''));
+    await audit(req, 'integration.connected', { meta: { provider: 'zoom' } });
+    return back(res, { integration: 'zoom', connected: r.account });
+  } catch (err) {
+    logger.warn({ err }, 'Zoom integration failed');
+    return back(res, { integration: 'zoom', error: err instanceof IntegrationError ? err.message : 'Could not connect Zoom' });
   }
 });
 
@@ -134,6 +165,13 @@ router.delete('/:provider', async (req, res) => {
       await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refreshToken)}`, { method: 'POST', signal: AbortSignal.timeout(10_000) });
     } catch (err) {
       logger.warn({ err }, 'could not revoke the Google grant');
+    }
+  }
+  if (provider === 'zoom') {
+    try {
+      await revokeZoom(doc.secret);
+    } catch (err) {
+      logger.warn({ err }, 'could not revoke the Zoom grant');
     }
   }
   res.json(await view(req.auth!.sub));

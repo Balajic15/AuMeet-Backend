@@ -58,6 +58,10 @@ const ACCOUNT_IDENTITY = /^user:([a-f0-9]{24})$/;
  * model, so the model never decides who may approve). Returns the approver's account id.
  */
 export async function authorizeApproval(d: DraftDoc, a: Approval, what = 'this'): Promise<string> {
+  // Zoom participants (bridged audio, identity zoom:…) are not AuMeet accounts: who said "yes" cannot be verified.
+  if (a.via !== 'app' && (a.approver.identity ?? '').startsWith('zoom:')) {
+    throw new IssueFlowError('In Zoom meetings, Jira changes are approved in the AuMeet panel', 403, { reason: 'zoom_panel' });
+  }
   const fromIdentity = ACCOUNT_IDENTITY.exec(a.approver.identity ?? '')?.[1] ?? null;
   const uid = a.via === 'app' ? (a.approver.userId ?? null) : fromIdentity;
   if (a.via !== 'app' && a.approver.userId && a.approver.userId !== fromIdentity) throw new IssueFlowError('The approver could not be verified', 403, { reason: 'not_verified' });

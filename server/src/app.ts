@@ -15,6 +15,7 @@ import memoryRoutes from './routes/memory.js';
 import aiRoutes from './routes/ai.js';
 import analyticsRoutes from './routes/analytics.js';
 import integrationRoutes from './routes/integrations.js';
+import zoomRoutes from './routes/zoom.js';
 import internalRoutes from './routes/internal.js';
 import livekitWebhook from './routes/livekitWebhook.js';
 import { csrfGuard, requireAuth } from './middleware/auth.js';
@@ -101,6 +102,7 @@ export function createApp() {
   app.use('/api/ai', aiRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/integrations', limiter(120), integrationRoutes);
+  app.use('/api/zoom', limiter(60), zoomRoutes);
   app.use('/api/data-sources', limiter(120), dataSourceRoutes);
 
   app.use(notFoundHandler);

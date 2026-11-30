@@ -91,6 +91,22 @@ export async function createParticipantToken(opts: {
   return at.toJwt();
 }
 
+/**
+ * The Zoom bridge's listening connection: hidden (nobody, the AI included, sees it as a participant), may only
+ * subscribe – it carries Maaya's voice back into the Zoom call. Connecting first creates the room, so it also
+ * dispatches the AI.
+ */
+export async function createBridgeListenerToken(roomName: string, agentDispatch?: AgentDispatchInfo): Promise<string> {
+  const at = new AccessToken(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, { identity: 'zoom-bridge', name: 'Zoom bridge', ttl: '6h' });
+  at.addGrant({ room: roomName, roomJoin: true, hidden: true, canPublish: false, canPublishData: false, canSubscribe: true });
+  if (agentDispatch) {
+    at.roomConfig = new RoomConfiguration({
+      agents: [new RoomAgentDispatch({ agentName: env.AGENT_NAME, metadata: dispatchMetadata(roomName, agentDispatch) })],
+    });
+  }
+  return at.toJwt();
+}
+
 const httpUrl = () => env.LIVEKIT_URL.replace(/^ws/, 'http'); // server APIs want http(s)
 
 let roomService: RoomServiceClient | null = null;

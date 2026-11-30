@@ -5,10 +5,11 @@ import { connectionFor } from '../db/stores.js';
  * A user's connection to an outside service the follow-through agent acts in:
  *   google – Gmail (send follow-up emails as the user) and Google Calendar (create events, invite attendees)
  *   jira / linear / asana – create issues for meeting tasks and close them when the task is done
+ *   zoom – Maaya joins the user's Zoom calls (an "on behalf of" token per meeting; integrations/zoom.ts)
  * Credentials are encrypted (services/secrets.ts) and never leave the server.
  */
 
-export const INTEGRATION_PROVIDERS = ['google', 'jira', 'linear', 'asana'] as const;
+export const INTEGRATION_PROVIDERS = ['google', 'jira', 'linear', 'asana', 'zoom'] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 
 const IntegrationSchema = new Schema(

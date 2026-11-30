@@ -97,6 +97,10 @@ const EnvSchema = z.object({
   // Encrypts integration credentials at rest (Gmail/Calendar, Jira, Linear, Asana). 32+ random characters.
   // Falls back to a key derived from JWT_SECRET.
   INTEGRATIONS_KEY: z.string().min(32).optional(),
+  // Zoom app (Meeting SDK + OAuth, scopes user:read:token and optionally user:read:user): Maaya joins Zoom calls on
+  // behalf of a user who connected Zoom and is in the meeting (Zoom's "on behalf of" token).
+  ZOOM_CLIENT_ID: z.string().optional(),
+  ZOOM_CLIENT_SECRET: z.string().optional(),
   GITHUB_CLIENT_ID: z.string().optional(),
   GITHUB_CLIENT_SECRET: z.string().optional(),
 });

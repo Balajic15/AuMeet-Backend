@@ -8,6 +8,14 @@ export const MEETING_STATUSES = ['idle', 'live', 'ended'] as const;
 
 /** How readily the AI answers: only when addressed by name, or any question asked in the room. */
 export const AI_REPLY_MODES = ['named', 'any'] as const;
+export const MEETING_PLATFORMS = ['aumeet', 'zoom'] as const;
+/**
+ * Maaya in a Zoom call: idle → requested (host pressed "Send Maaya") → joining (a bot claimed it) →
+ * waiting_permission (in the call, waiting for the host to allow recording) → in_meeting → ended;
+ * leaving = the host asked it to leave; failed = see `error`.
+ */
+export const ZOOM_BOT_STATUSES = ['idle', 'requested', 'joining', 'waiting_permission', 'in_meeting', 'leaving', 'ended', 'failed'] as const;
+export type ZoomBotStatus = (typeof ZOOM_BOT_STATUSES)[number];
 export type AiReplyMode = (typeof AI_REPLY_MODES)[number];
 
 const ParticipantSchema = new Schema(
@@ -70,6 +78,23 @@ const MeetingSchema = new Schema(
     },
     // This meeting's AI behaviour overrides (on top of the host's default).
     aiBehaviour: { type: Schema.Types.Mixed },
+    /** Where the call happens: AuMeet's own room, or a Zoom meeting Maaya joins (audio bridged into the room). */
+    platform: { type: String, enum: MEETING_PLATFORMS, default: 'aumeet' },
+    zoom: {
+      meetingNumber: { type: String },
+      joinUrl: { type: String },
+      /** Encrypted { passcode, linkPwd } (services/secrets.ts). */
+      secret: { type: String, select: false },
+      /** The AuMeet user Maaya joins on behalf of (Zoom's OBF token): must have Zoom connected and be in the call. */
+      invitedBy: { type: String },
+      bot: {
+        status: { type: String, enum: ZOOM_BOT_STATUSES, default: 'idle' },
+        error: { type: String },
+        updatedAt: { type: Date },
+        claimedBy: { type: String },
+        claimedAt: { type: Date },
+      },
+    },
     scheduledFor: { type: Date },
     startedAt: { type: Date },
     endedAt: { type: Date },
@@ -112,5 +137,15 @@ export function toPublicMeeting(m: MeetingDoc) {
     startedAt: m.startedAt ?? null,
     endedAt: m.endedAt ?? null,
     createdAt: m.createdAt,
+    platform: (m.platform ?? 'aumeet') as (typeof MEETING_PLATFORMS)[number],
+    // Never the passcode (zoom.secret).
+    zoom:
+      m.platform === 'zoom'
+        ? {
+            meetingNumber: m.zoom?.meetingNumber ?? '',
+            joinUrl: m.zoom?.joinUrl ?? '',
+            bot: { status: (m.zoom?.bot?.status ?? 'idle') as ZoomBotStatus, error: m.zoom?.bot?.error ?? null, updatedAt: m.zoom?.bot?.updatedAt ?? null },
+          }
+        : null,
   };
 }

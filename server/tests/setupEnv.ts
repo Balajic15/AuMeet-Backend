@@ -33,3 +33,6 @@ process.env.TRUST_PROXY = '1';
 process.env.DATA_RETENTION_DAYS = '0';
 process.env.GOOGLE_CLIENT_ID = 'g-id';
 process.env.GOOGLE_CLIENT_SECRET = 'g-secret';
+// A test Zoom app (never the real one in server/.env, which tests do not read).
+process.env.ZOOM_CLIENT_ID = 'zoom-test-id';
+process.env.ZOOM_CLIENT_SECRET = 'zoom-test-secret';

@@ -273,6 +273,8 @@ router.patch('/:code', requireAuth, async (req, res) => {
 router.post('/:code/join', optionalAuth, async (req, res) => {
   const meeting = await findByCode(req.params.code as string);
   if (meeting.status === 'ended') throw gone('This meeting has ended');
+  // A Zoom meeting's room carries only the bridged Zoom audio (routes/zoom.ts); people join in Zoom.
+  if (meeting.platform === 'zoom') throw conflict('This is a Zoom meeting – join it in Zoom');
 
   const body = JoinBody.parse(req.body ?? {});
   let identity: string;
