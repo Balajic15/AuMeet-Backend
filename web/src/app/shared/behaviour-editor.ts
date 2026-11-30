@@ -166,7 +166,7 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
   `,
   styles: `
     :host { display: block; }
-    .sec { padding: 4px 0 18px; margin-bottom: 18px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    .sec { padding: 4px 0 18px; margin-bottom: 18px; border-bottom: 1px solid #222; }
     .sec:last-child { border-bottom: none; margin-bottom: 0; }
     h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
     .hint { margin: -4px 0 12px; color: var(--text-muted); font-size: 13.5px; line-height: 1.5; }

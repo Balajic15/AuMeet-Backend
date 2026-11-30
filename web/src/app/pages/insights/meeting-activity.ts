@@ -66,7 +66,7 @@ const LABELS: Record<string, string> = {
     :host { display: block; }
     .muted { color: var(--text-muted); font-size: 13.5px; margin: 0 0 12px; }
     .log { list-style: none; margin: 0; padding: 0; }
-    .log li { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-size: 14px; line-height: 1.45; }
+    .log li { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 7px 0; border-bottom: 1px solid #222; font-size: 14px; line-height: 1.45; }
     .when { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     @media (max-width: 520px) { .log li { grid-template-columns: 1fr; gap: 2px; } }
   `,

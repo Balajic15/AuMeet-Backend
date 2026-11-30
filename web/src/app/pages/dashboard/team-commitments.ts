@@ -82,7 +82,7 @@ import { Icon } from '../../shared/icon';
     .n { padding: 0 7px; border-radius: 99px; background: #2a2a2a; font-size: 11.5px; font-weight: 500; }
     .n.late { background: rgba(255, 176, 32, 0.15); }
     .list { list-style: none; margin: 0; padding: 0; }
-    .list li { padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-size: 14.5px; line-height: 1.45; }
+    .list li { padding: 7px 0; border-bottom: 1px solid #222; font-size: 14.5px; line-height: 1.45; }
     small { display: block; color: var(--text-muted); font-size: 12.5px; }
   `,
 })

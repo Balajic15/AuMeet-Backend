@@ -83,7 +83,7 @@
           <div class="banner"><span class="spinner small"></span> Reconnecting…</div>
         }
         @if (pending().length) {
-          <div class="knock glass thick am-pop" role="alert">
+          <div class="knock" role="alert">
             @for (p of pending().slice(0, 3); track p.requestId) {
               <div class="knock-row">
                 <span><strong>{{ p.name }}</strong>{{ p.guest ? ' (guest)' : '' }} wants to join</span>
@@ -136,7 +136,7 @@
             }
           </div>
           @if (tiles().length === 1) {
-            <div class="alone glass float am-pop">
+            <div class="alone">
               <p>You're the only one here</p>
               <button type="button" class="btn btn-outline small" (click)="copyLink()">
                 <app-icon name="copy" [size]="16" /> Copy invite link
@@ -164,7 +164,7 @@
           <span class="mtitle">{{ meeting()?.title }}</span>
         </div>
 
-        <div class="ctl-center dock glass float">
+        <div class="ctl-center">
           <button type="button" class="ctl" [class.off]="!rs.micOn()" (click)="toggleMic()"
                   [attr.aria-label]="rs.micOn() ? 'Turn off microphone' : 'Turn on microphone'"
                   [title]="(rs.micOn() ? 'Turn off microphone' : 'Turn on microphone') + ' (Ctrl+D)'">
@@ -208,7 +208,7 @@
           </button>
         </div>
 
-        <div class="ctl-right dock glass float">
+        <div class="ctl-right">
           <button type="button" class="ctl ghost" [class.on]="settingsOpen()" (click)="settingsOpen.set(true)"
                   aria-label="Settings" title="Settings">
             <app-icon name="settings" />

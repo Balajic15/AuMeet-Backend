@@ -71,7 +71,7 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
   styles: `
     :host { display: block; }
     .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
-    .tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; }
+    .tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; background: var(--surface-sunken); border: 1px solid #262626; }
     .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; small { font-size: 13px; font-weight: 400; color: var(--text-muted); } }
     .l { color: var(--text-muted); font-size: 12.5px; }
     .part { margin-top: 18px; }
@@ -81,7 +81,7 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
     .bars { list-style: none; margin: 0; padding: 0; }
     .bars li { display: grid; grid-template-columns: minmax(80px, 160px) 1fr auto; gap: 10px; align-items: center; padding: 5px 0; font-size: 14px; }
     .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .track { height: 10px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+    .track { height: 10px; background: #1f1f1f; }
     .fill { display: block; height: 100%; min-width: 2px; background: var(--brand); border-radius: 0 4px 4px 0; }
     .val { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .muted { margin: 0; color: var(--text-muted); font-size: 14px; }

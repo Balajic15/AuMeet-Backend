@@ -61,13 +61,13 @@ import { ToastService } from '../../shared/toast';
     .empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 24px; text-align: center; color: var(--text-muted); p { margin: 0; } }
     .empty-title { color: var(--text); font-weight: 600; font-size: 17px; margin-top: 6px !important; }
     .tasks, .decisions { list-style: none; margin: 0; padding: 0; }
-    .tasks li { display: flex; gap: 14px; padding: 14px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    .tasks li { display: flex; gap: 14px; padding: 14px 20px; border-bottom: 1px solid #242424; }
     .tick {
-      flex: none; width: 20px; height: 20px; margin-top: 1px; padding: 0;
-      background: rgba(255, 255, 255, 0.12); display: grid; place-items: center; color: var(--brand-ink); cursor: pointer;
+      flex: none; width: 20px; height: 20px; margin-top: 1px; padding: 0; border: 1.5px solid #5a5a5a; border-radius: 4px;
+      background: none; display: grid; place-items: center; color: var(--brand-ink); cursor: pointer;
       &:disabled { cursor: default; opacity: 0.5; }
     }
-    li.done .tick { background: var(--brand); opacity: 1; }
+    li.done .tick { background: var(--brand); border-color: var(--brand); opacity: 1; }
     li.done .task { text-decoration: line-through; color: var(--text-muted); }
     .body { min-width: 0; }
     .task { font-size: 15px; line-height: 1.4; }
@@ -75,7 +75,7 @@ import { ToastService } from '../../shared/toast';
     .meta a { color: var(--text-muted); &:hover { color: var(--text); } }
     .overdue { color: var(--danger); }
     h3 { margin: 20px 20px 4px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #ffb020; }
-    .decisions li { padding: 12px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    .decisions li { padding: 12px 20px; border-bottom: 1px solid #242424; }
     .statement { font-size: 15px; }
     .options { margin-top: 4px; color: var(--text-muted); font-size: 13px; }
     .from { display: inline-block; margin-top: 4px; font-size: 13px; }

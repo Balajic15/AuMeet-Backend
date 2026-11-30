@@ -70,8 +70,7 @@ function readPrefs(): { mic: boolean; cam: boolean } {
   ],
   host: { '(document:keydown)': 'onKey($event)', '(document:click)': 'onDocClick($event)' },
   templateUrl: './meeting-page.html',
-  // Base layout, then the liquid-glass layer (kept apart: each file stays within the component style budget).
-  styleUrls: ['./meeting-page.scss', './meeting-page.glass.scss'],
+  styleUrl: './meeting-page.scss',
 })
 export class MeetingPage implements OnDestroy {
   /** Route param, bound via withComponentInputBinding. */

@@ -44,21 +44,21 @@ export function initials(name: string | undefined | null): string {
     :host { position: relative; display: inline-flex; }
     .avatar {
       width: 38px; height: 38px; border-radius: 50%; border: none; padding: 0; overflow: hidden; cursor: pointer;
-      background: linear-gradient(160deg, #7df8cc, var(--brand) 60%, #1fc890); color: var(--brand-ink); font-weight: 600; font-size: 14px;
-      box-shadow: none; transition: box-shadow 0.3s ease, transform 0.5s var(--spring);
-      &:hover { box-shadow: 0 0 20px -2px rgba(61, 242, 177, 0.5); }
-      &:active { transform: scale(0.93); transition-duration: 0.08s; }
+      background: var(--brand); color: var(--brand-ink); font-weight: 600; font-size: 14px;
       img { width: 100%; height: 100%; object-fit: cover; display: block; }
     }
-    .menu { position: absolute; right: 0; left: auto; top: calc(100% + 10px); z-index: 50; min-width: 250px; animation: am-pop 0.42s var(--spring) both; }
-    .who { padding: 10px 12px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+    .menu {
+      position: absolute; right: 0; top: calc(100% + 8px); z-index: 50; min-width: 240px;
+      background: var(--surface); border: 1px solid var(--border); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+    }
+    .who { padding: 14px 16px; border-bottom: 1px solid var(--border); }
     .name { font-weight: 600; }
     .email { color: var(--text-muted); font-size: 14px; margin-top: 2px; word-break: break-all; }
     .item {
-      display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 9px;
+      display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 16px;
       background: none; border: none; text-align: left; cursor: pointer; font-size: 15px; color: var(--text);
       &:hover { text-decoration: none; }
-      &:hover { background: rgba(255, 255, 255, 0.07); }
+      &:hover { background: rgba(255, 255, 255, 0.05); }
     }
   `,
 })

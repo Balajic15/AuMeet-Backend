@@ -42,7 +42,7 @@ import { ToastService } from '../../shared/toast';
         @case ('profile') {
 
         <!-- Profile -->
-        <section class="card glass">
+        <section class="card">
           <h2>Profile</h2>
           <form (submit)="$event.preventDefault(); saveName()" novalidate>
             <div class="field">
@@ -68,7 +68,7 @@ import { ToastService } from '../../shared/toast';
         }
         @case ('ai') {
         <!-- AI behaviour -->
-        <section class="card glass">
+        <section class="card">
           <h2>{{ aiName() }} (AI) in your meetings</h2>
           <p class="hint">Your default for meetings you host. You can still adjust a single meeting from its menu.</p>
           @if (aiDraft(); as d) {
@@ -85,7 +85,7 @@ import { ToastService } from '../../shared/toast';
 
         </section>
 
-        <section class="card glass">
+        <section class="card">
           <h2>What it learned</h2>
           <h3 class="sub-h first">From people's reactions</h3>
           @if (learning().length === 0) {
@@ -101,20 +101,20 @@ import { ToastService } from '../../shared/toast';
           }
         </section>
 
-        <section class="card glass"><app-notes-learning /></section>
-        <section class="card glass"><app-ai-usage-card /></section>
+        <section class="card"><app-notes-learning /></section>
+        <section class="card"><app-ai-usage-card /></section>
         }
         @case ('follow-through') {
-        <section class="card glass"><app-follow-through-settings /></section>
-        <section class="card glass"><app-integrations-card /></section>
+        <section class="card"><app-follow-through-settings /></section>
+        <section class="card"><app-integrations-card /></section>
         }
         @case ('data') {
-        <section class="card glass"><app-data-sources-card /></section>
+        <section class="card"><app-data-sources-card /></section>
         }
         @case ('security') {
 
         <!-- Password -->
-        <section class="card glass">
+        <section class="card">
           <h2>{{ u.hasPassword ? 'Change password' : 'Set a password' }}</h2>
           @if (!u.hasPassword) {
             <p class="hint">You sign in with {{ linked(u.providers) }}. Add a password to also sign in with your email.</p>
@@ -145,7 +145,7 @@ import { ToastService } from '../../shared/toast';
         </section>
 
         <!-- Sessions -->
-        <section class="card glass">
+        <section class="card">
           <h2>Sessions</h2>
           <p class="hint">Lost a device or signed in somewhere public? Sign out of AuMeet on every device, including this one.</p>
           <div class="actions">
@@ -154,7 +154,7 @@ import { ToastService } from '../../shared/toast';
         </section>
 
         <!-- Sign-in activity -->
-        <section class="card glass">
+        <section class="card">
           <h2>Sign-in activity</h2>
           @if (activity() === null) {
             <p class="hint">Loading…</p>
@@ -170,7 +170,7 @@ import { ToastService } from '../../shared/toast';
         </section>
 
         <!-- Danger zone -->
-        <section class="card glass danger">
+        <section class="card danger">
           <h2>Delete account</h2>
           <p class="hint">
             Permanently deletes your account and every meeting you host, including their transcripts, notes and recaps.
@@ -217,9 +217,9 @@ import { ToastService } from '../../shared/toast';
     .tabs { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
     .tabs a { padding: 10px 12px 9px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted);
       font-size: 15px; font-weight: 500; white-space: nowrap; text-decoration: none; }
-    .tabs a.active { color: var(--text); color: var(--brand); background: rgba(61, 242, 177, 0.09); }
+    .tabs a.active { color: var(--text); border-bottom-color: var(--brand); }
     .sub-h.first { margin-top: 0; }
-    .card { padding: 28px; margin-bottom: 16px; border-radius: 22px; }
+    .card { padding: 28px; margin-bottom: 16px; background: var(--surface); border: 1px solid #222; }
     .card.danger { border-color: rgba(255, 107, 107, 0.35); }
     h2 { margin: 0 0 18px; font-size: 18px; font-weight: 600; }
     .input:disabled { color: var(--text-muted); }
@@ -228,7 +228,7 @@ import { ToastService } from '../../shared/toast';
     .actions.gap { gap: 12px; flex-wrap: wrap; margin-top: 8px; }
     .sub-h { margin: 28px 0 10px; font-size: 15px; font-weight: 600; }
     .learned { list-style: none; margin: 0 0 14px; padding: 0;
-      li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-size: 14px; flex-wrap: wrap; } }
+      li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #222; font-size: 14px; flex-wrap: wrap; } }
     .intent { font-weight: 500; }
     .stat { color: var(--text-muted); }
     .actions .btn { width: auto; min-width: 150px; height: 44px; font-size: 15px; }

@@ -8,7 +8,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
     <main class="page">
       <img class="mark" src="aumeet-mark.svg" alt="AuMeet" width="56" height="56" />
       <h1>{{ heading() }}</h1>
-      <section class="card glass thick am-in">
+      <section class="card">
         <ng-content />
       </section>
     </main>
@@ -37,7 +37,8 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
       width: 100%;
       max-width: 550px;
       padding: 60px 60px 56px;
-      border-radius: 28px;
+      background: var(--surface);
+      border: 1px solid #222;
     }
     @media (max-width: 520px) {
       .card { padding: 36px 20px; }

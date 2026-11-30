@@ -52,11 +52,11 @@ const TILES: Tile[] = [
         <p class="err">{{ error() }}</p>
       } @else if (data(); as o) {
         @if (o.summary.meetings === 0) {
-          <div class="empty glass">No meetings with AI notes in the last {{ o.days }} days.</div>
+          <div class="empty">No meetings with AI notes in the last {{ o.days }} days.</div>
         } @else {
           <section class="tiles">
             @for (t of tiles; track t.key) {
-              <div class="tile glass">
+              <div class="tile">
                 <span class="l">{{ t.label }}</span>
                 <span class="v">{{ fmt(o.summary[t.key], t.fmt) }}</span>
                 @if (delta(o, t); as d) {
@@ -74,7 +74,7 @@ const TILES: Tile[] = [
             </p>
           }
 
-          <section class="card glass">
+          <section class="card">
             <div class="card-head">
               <h2>Recommendations</h2>
               @if (o.aiEnabled) {
@@ -99,18 +99,18 @@ const TILES: Tile[] = [
 
           @if (o.voice; as v) {
             @if (v.replies) {
-              <section class="card glass">
+              <section class="card">
                 <h2>The AI's voice</h2>
                 <section class="tiles">
-                  <div class="tile glass" title="End of the person's speech → the AI's voice starts (median across meetings)"><span class="l">Typical response time</span><span class="v">{{ secs(v.p50Ms) }}</span></div>
-                  <div class="tile glass" title="The worst meeting's slowest 10% of replies"><span class="l">Slowest replies</span><span class="v">{{ secs(v.p90Ms) }}</span></div>
-                  <div class="tile glass" title="The worst meeting's slowest 5% of replies (p95)"><span class="l">p95</span><span class="v">{{ secs(v.p95Ms ?? null) }}</span></div>
-                  <div class="tile glass" title="Noticing the person stopped and deciding to answer"><span class="l">Deciding</span><span class="v">{{ secs(v.decideP50Ms) }}</span></div>
-                  <div class="tile glass" title="The model's time to its first words"><span class="l">Model</span><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span></div>
-                  <div class="tile glass" title="The voice's time to its first audio"><span class="l">Voice</span><span class="v">{{ secs(v.ttsP50Ms ?? null) }}</span></div>
-                  <div class="tile glass"><span class="l">Slow replies</span><span class="v">{{ v.slow ?? 0 }}</span></div>
-                  <div class="tile glass"><span class="l">Interrupted</span><span class="v">{{ v.interrupted }}</span><span class="d">of {{ v.replies }} replies</span></div>
-                  <div class="tile glass"><span class="l">Talked over someone</span><span class="v">{{ v.talkedOver }}</span></div>
+                  <div class="tile" title="End of the person's speech → the AI's voice starts (median across meetings)"><span class="l">Typical response time</span><span class="v">{{ secs(v.p50Ms) }}</span></div>
+                  <div class="tile" title="The worst meeting's slowest 10% of replies"><span class="l">Slowest replies</span><span class="v">{{ secs(v.p90Ms) }}</span></div>
+                  <div class="tile" title="The worst meeting's slowest 5% of replies (p95)"><span class="l">p95</span><span class="v">{{ secs(v.p95Ms ?? null) }}</span></div>
+                  <div class="tile" title="Noticing the person stopped and deciding to answer"><span class="l">Deciding</span><span class="v">{{ secs(v.decideP50Ms) }}</span></div>
+                  <div class="tile" title="The model's time to its first words"><span class="l">Model</span><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span></div>
+                  <div class="tile" title="The voice's time to its first audio"><span class="l">Voice</span><span class="v">{{ secs(v.ttsP50Ms ?? null) }}</span></div>
+                  <div class="tile"><span class="l">Slow replies</span><span class="v">{{ v.slow ?? 0 }}</span></div>
+                  <div class="tile"><span class="l">Interrupted</span><span class="v">{{ v.interrupted }}</span><span class="d">of {{ v.replies }} replies</span></div>
+                  <div class="tile"><span class="l">Talked over someone</span><span class="v">{{ v.talkedOver }}</span></div>
                 </section>
                 <p class="muted">"Deciding" is noticing the person stopped and choosing to answer; "Model" is the time to its first words; "Voice" is the time to the first audio. The slow-reply limit is in Settings → AI → Voice speed.</p>
               </section>
@@ -118,7 +118,7 @@ const TILES: Tile[] = [
           }
 
           <div class="grid">
-            <section class="card glass">
+            <section class="card">
               <h2>Meetings per week</h2>
               @if (o.weeks.length) {
                 <div class="cols" role="list">
@@ -133,7 +133,7 @@ const TILES: Tile[] = [
                 </div>
               }
             </section>
-            <section class="card glass">
+            <section class="card">
               <h2>Speaking time</h2>
               <ul class="bars">
                 @for (p of o.people.slice(0, 10); track p.name) {
@@ -148,7 +148,7 @@ const TILES: Tile[] = [
           </div>
 
           @if (o.recurringTopics.length) {
-            <section class="card glass">
+            <section class="card">
               <h2>Recurring topics</h2>
               <p class="muted">Discussed in several meetings. Worth settling once.</p>
               <div class="chips">
@@ -157,7 +157,7 @@ const TILES: Tile[] = [
             </section>
           }
 
-          <section class="card glass">
+          <section class="card">
             <h2>Meetings</h2>
             <div class="table-wrap">
               <table>
@@ -195,24 +195,24 @@ const TILES: Tile[] = [
     .period button.active { background: #232323; color: var(--text); }
     .center { display: flex; justify-content: center; padding: 80px 0; }
     .err { color: var(--danger); }
-    .empty { padding: 56px 24px; text-align: center; color: var(--text-muted); }
+    .empty { padding: 56px 24px; text-align: center; color: var(--text-muted); background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
     .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
-    .tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; }
+    .tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
     .l { color: var(--text-muted); font-size: 13px; }
     .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
     .d { font-size: 12px; color: var(--text-muted); }
     .d.good { color: var(--brand); }
     .d.bad { color: #ffb020; }
     .flags { display: flex; flex-wrap: wrap; gap: 16px; margin: 12px 0 0; color: #ffcf73; font-size: 14px; span { display: inline-flex; gap: 6px; align-items: center; } }
-    .card { margin-top: 16px; padding: 20px 22px; min-width: 0; }
+    .card { margin-top: 16px; padding: 20px 22px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; min-width: 0; }
     .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     h2 { margin: 0 0 14px; font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
     .card-head h2 { margin: 0; }
     .btn.small { width: auto; height: 34px; padding: 0 14px; font-size: 13.5px; }
     .muted { margin: 8px 0 0; color: var(--text-muted); font-size: 14px; }
     .ins { list-style: none; margin: 14px 0 0; padding: 0; }
-    .ins li { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); p { margin: 4px 0 0; color: #dcdcdc; font-size: 14px; line-height: 1.5; } }
-    .badge { flex: none; height: fit-content; padding: 1px 8px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 11.5px; font-weight: 600; }
+    .ins li { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid #222; p { margin: 4px 0 0; color: #dcdcdc; font-size: 14px; line-height: 1.5; } }
+    .badge { flex: none; height: fit-content; padding: 1px 8px; border: 1px solid currentColor; font-size: 11.5px; font-weight: 600; }
     .k-win .badge { color: var(--brand); }
     .k-issue .badge { color: #ffb020; }
     .k-suggestion .badge { color: #9db4ff; }
@@ -226,15 +226,15 @@ const TILES: Tile[] = [
     .bars { list-style: none; margin: 0; padding: 0; }
     .bars li { display: grid; grid-template-columns: minmax(70px, 140px) 1fr auto; gap: 10px; align-items: center; padding: 5px 0; font-size: 14px; }
     .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .track { height: 10px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+    .track { height: 10px; background: #1f1f1f; }
     .fill { display: block; height: 100%; min-width: 2px; background: var(--brand); border-radius: 0 4px 4px 0; }
     .val { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    .chip { padding: 4px 10px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 13.5px; b { color: var(--text-muted); font-weight: 500; margin-left: 4px; } }
+    .chip { padding: 4px 10px; border: 1px solid var(--border); font-size: 13.5px; b { color: var(--text-muted); font-weight: 500; margin-left: 4px; } }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th { text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12.5px; padding: 8px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); white-space: nowrap; }
-    td { padding: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    th { text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12.5px; padding: 8px 10px; border-bottom: 1px solid #2a2a2a; white-space: nowrap; }
+    td { padding: 10px; border-bottom: 1px solid #222; font-variant-numeric: tabular-nums; white-space: nowrap; }
     td:first-child { white-space: normal; min-width: 180px; small { display: block; color: var(--text-muted); font-size: 12px; } }
     
   `,

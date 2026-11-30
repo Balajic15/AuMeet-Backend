@@ -102,8 +102,8 @@ const TASKS: Record<string, string> = {
     .meter.over span { background: #ffb020; }
     .warn { margin: 10px 0 0; color: #ffcf73; font-size: 13.5px; }
     table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 13.5px; }
-    th { text-align: left; color: var(--text-muted); font-weight: 500; font-size: 12.5px; padding: 6px 8px 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
-    td { padding: 6px 8px 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-variant-numeric: tabular-nums; word-break: break-word; }
+    th { text-align: left; color: var(--text-muted); font-weight: 500; font-size: 12.5px; padding: 6px 8px 6px 0; border-bottom: 1px solid #262626; }
+    td { padding: 6px 8px 6px 0; border-bottom: 1px solid #1f1f1f; font-variant-numeric: tabular-nums; word-break: break-word; }
     .row { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 8px; label { display: flex; gap: 8px; align-items: center; font-size: 14px; } .input { width: 120px; } }
     .check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin: 6px 0; line-height: 1.4; }
     .actions { margin-top: 10px; }

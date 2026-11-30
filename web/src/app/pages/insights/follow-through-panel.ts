@@ -91,10 +91,10 @@ const KIND_LABEL: Record<FollowAction['kind'], string> = {
     .muted { margin: 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.5; max-width: 560px; }
     .warn { display: flex; gap: 6px; align-items: center; color: #ffcf73; font-size: 13.5px; margin: 0 0 12px; }
     .btn.small { width: auto; height: 34px; padding: 0 14px; font-size: 13.5px; }
-    .act { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid transparent; border-radius: 12px; --accent: #9db4ff; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent); }
-    .act.s-done { --accent: var(--brand); opacity: 0.8; }
-    .act.s-dismissed { opacity: 0.5; --accent: #444; }
-    .act.s-failed { --accent: var(--danger); }
+    .act { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid #262626; border-left: 3px solid #9db4ff; }
+    .act.s-done { border-left-color: var(--brand); opacity: 0.8; }
+    .act.s-dismissed { opacity: 0.5; border-left-color: #444; }
+    .act.s-failed { border-left-color: var(--danger); }
     .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
     .kind { display: inline-flex; align-items: center; gap: 5px; color: var(--text); font-weight: 600; }
     .status { margin-left: auto; font-size: 12px; }

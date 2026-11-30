@@ -78,10 +78,10 @@ const CHANGE: Record<string, string> = {
         <p class="err">{{ error() }}</p>
       } @else if (data(); as o) {
         @if (tab() === 'projects' && !project()) {
-          @if (!o.projects.length) { <div class="empty glass">No projects recognised yet. They appear as meetings are processed.</div> }
+          @if (!o.projects.length) { <div class="empty">No projects recognised yet. They appear as meetings are processed.</div> }
           <ul class="grid">
             @for (p of o.projects; track p.key) {
-              <li><button type="button" class="tile glass interactive" (click)="project.set(p.project); tab.set('all')">
+              <li><button type="button" class="tile" (click)="project.set(p.project); tab.set('all')">
                 <span class="t">{{ p.project }}</span>
                 <span class="m">{{ p.threads }} items · {{ p.open }} open@if (p.conflicts) { · <em class="warn">{{ p.conflicts }} conflicts</em> }@if (p.stale) { · {{ p.stale }} possibly outdated }</span>
                 <span class="m">Last discussed {{ date(p.lastActivity) }}</span>
@@ -89,10 +89,10 @@ const CHANGE: Record<string, string> = {
             }
           </ul>
         } @else if (tab() === 'people' && !person()) {
-          @if (!o.people.length) { <div class="empty glass">No commitments with an owner yet.</div> }
+          @if (!o.people.length) { <div class="empty">No commitments with an owner yet.</div> }
           <ul class="grid">
             @for (p of o.people; track p.name) {
-              <li><button type="button" class="tile glass interactive" (click)="person.set(p.name); tab.set('commitment')">
+              <li><button type="button" class="tile" (click)="person.set(p.name); tab.set('commitment')">
                 <span class="t">{{ p.name }}</span>
                 <span class="m">{{ p.open }} open · {{ p.done }} done@if (p.overdue) { · <em class="warn">{{ p.overdue }} overdue</em> }@if (p.blocked) { · {{ p.blocked }} blocked }</span>
               </button></li>
@@ -100,11 +100,11 @@ const CHANGE: Record<string, string> = {
           </ul>
         } @else {
           @if (!o.threads.length) {
-            <div class="empty glass">{{ tab() === 'attention' ? 'Nothing needs attention. 🎉' : 'Nothing here yet. Knowledge is built from meetings after they end.' }}</div>
+            <div class="empty">{{ tab() === 'attention' ? 'Nothing needs attention. 🎉' : 'Nothing here yet. Knowledge is built from meetings after they end.' }}</div>
           }
           <ul class="threads">
             @for (t of o.threads; track t.threadId) {
-              <li class="th glass am-in" [class.conflict]="t.flags.conflict" [style.--i]="$index">
+              <li class="th am-in" [class.conflict]="t.flags.conflict" [style.--i]="$index">
                 <div class="row1">
                   <span class="kind">{{ kind(t.kind) }}</span>
                   @if (t.project) { <button type="button" class="proj" (click)="project.set(t.project)">{{ t.project }}</button> }
@@ -179,32 +179,32 @@ const CHANGE: Record<string, string> = {
     .sub { margin: 8px 0 0; color: var(--text-muted); font-size: 14.5px; line-height: 1.5; max-width: 680px; }
     app-ask-box { display: block; margin-top: -12px; }
     .attn { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
-    .attn button { padding: 8px 12px; background: var(--card); border: 1px solid transparent; border-radius: 12px; border-radius: 999px; color: var(--text-muted); font-size: 13.5px; cursor: pointer; b { color: var(--text); margin-right: 4px; } }
+    .attn button { padding: 8px 12px; background: var(--card); border: 1px solid #262626; border-radius: 999px; color: var(--text-muted); font-size: 13.5px; cursor: pointer; b { color: var(--text); margin-right: 4px; } }
     .attn button.hot b { color: #ffcf73; }
-    .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 24px 0 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 24px 0 14px; border-bottom: 1px solid #222; }
     .tabs button { padding: 10px 12px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 14px; cursor: pointer; }
-    .tabs button.active { color: var(--text); color: var(--brand); background: rgba(61, 242, 177, 0.09); }
+    .tabs button.active { color: var(--text); border-bottom-color: var(--brand); }
     .mine { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--text-muted); font-size: 13.5px; cursor: pointer; }
     .filter { margin: 0 0 12px; font-size: 14px; color: var(--text-muted); }
     .link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font: inherit; }
     .center { display: flex; justify-content: center; padding: 60px 0; }
     .err { color: var(--danger); }
-    .empty { padding: 44px 24px; text-align: center; color: var(--text-muted); }
+    .empty { padding: 44px 24px; text-align: center; color: var(--text-muted); background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
     .muted { color: var(--text-muted); font-size: 13px; }
     .warn { color: #ffcf73; font-style: normal; }
     .grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
-    .tile { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; &:hover { border-color: var(--border-strong); } }
+    .tile { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; color: inherit; text-align: left; cursor: pointer; &:hover { border-color: var(--border-strong); } }
     .tile .t { font-weight: 600; font-size: 15px; }
     .tile .m { color: var(--text-muted); font-size: 13px; }
     .threads { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-    .th { padding: 14px 16px; min-width: 0; }
+    .th { padding: 14px 16px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; min-width: 0; }
     .th.conflict { border-color: #4a3d1c; }
     .row1 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
     .kind { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #9db4ff; }
-    .proj { background: none; background: color-mix(in srgb, currentColor 14%, transparent); padding: 1px 7px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
-    .state { padding: 1px 7px; background: color-mix(in srgb, currentColor 14%, transparent); color: var(--text); }
-    .state[data-s='agreed'], .state[data-s='done'], .state[data-s='resolved'] { color: var(--brand); }
-    .state[data-s='blocked'], .state[data-s='disputed'], .state[data-s='waiting'] { color: #ffb020; }
+    .proj { background: none; border: 1px solid #2c2c2c; padding: 1px 7px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
+    .state { padding: 1px 7px; border: 1px solid #333; color: var(--text); }
+    .state[data-s='agreed'], .state[data-s='done'], .state[data-s='resolved'] { border-color: var(--brand); color: var(--brand); }
+    .state[data-s='blocked'], .state[data-s='disputed'], .state[data-s='waiting'] { border-color: #ffb020; color: #ffb020; }
     .state[data-s='outdated'], .state[data-s='rejected'], .state[data-s='dropped'], .state[data-s='reversed'] { color: var(--text-muted); }
     .state.small { font-size: 11.5px; }
     .flag { display: inline-flex; gap: 4px; align-items: center; color: var(--text-muted); }
@@ -219,7 +219,7 @@ const CHANGE: Record<string, string> = {
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; }
     .sp { flex: 1; }
     .btn.small { width: auto; height: 30px; padding: 0 10px; font-size: 12.5px; }
-    .timeline { list-style: none; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.05); display: grid; gap: 12px; }
+    .timeline { list-style: none; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid #262626; display: grid; gap: 12px; }
     .timeline li { display: grid; grid-template-columns: 92px 1fr; gap: 10px; }
     .timeline .when { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .chg { font-size: 12px; font-weight: 600; color: var(--text-muted); }

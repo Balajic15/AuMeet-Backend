@@ -334,16 +334,16 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     }
     .n { padding: 0 7px; border-radius: 99px; background: #2a2a2a; color: var(--text); font-size: 11.5px; letter-spacing: 0; }
     .summary { margin: 0; line-height: 1.6; font-size: 15px; }
-    .carry { padding: 12px 14px; background: var(--surface-sunken); --accent: #6b8cff; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent);
+    .carry { padding: 12px 14px; background: var(--surface-sunken); border-left: 3px solid #6b8cff;
       ul { margin: 6px 0 0; padding-left: 18px; font-size: 14.5px; line-height: 1.5; } li { margin: 3px 0; } }
     .carry-from { margin: -4px 0 0; color: var(--text-muted); font-size: 13px; }
     .overdue { color: var(--danger); font-size: 12.5px; }
     .conflict { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0 0; color: #f5b453; font-size: 13.5px; line-height: 1.45;
       app-icon { flex: none; margin-top: 2px; } }
-    .goal { padding: 12px 14px; background: var(--surface-sunken); --accent: #555; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent); }
-    .goal.g-on_track, .goal.g-achieved { --accent: var(--brand); }
-    .goal.g-drifting { --accent: #ffb020; }
-    .goal.g-off_track { --accent: var(--danger); }
+    .goal { padding: 12px 14px; background: var(--surface-sunken); border-left: 3px solid #555; }
+    .goal.g-on_track, .goal.g-achieved { border-left-color: var(--brand); }
+    .goal.g-drifting { border-left-color: #ffb020; }
+    .goal.g-off_track { border-left-color: var(--danger); }
     .goal-text { margin: 0; font-size: 15px; font-weight: 500; line-height: 1.45; }
     .goal-status { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
     .goal-status .dot { width: 8px; height: 8px; border-radius: 50%; background: #777; flex: none; }
@@ -351,8 +351,8 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .g-drifting .dot { background: #ffb020; }
     .g-off_track .dot { background: var(--danger); }
     .agenda { list-style: none; margin: 0; padding: 0; }
-    .agenda li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
-    .a-mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.1); font-size: 11px; }
+    .agenda li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid #222; }
+    .a-mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid #555; font-size: 11px; }
     .a-in_progress .a-mark { border-color: var(--brand); color: var(--brand); }
     .a-done .a-mark { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
     .a-skipped .a-title { text-decoration: line-through; color: var(--text-muted); }
@@ -362,13 +362,13 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
 
     .card {
       padding: 14px 16px; margin-bottom: 10px; background: var(--surface-sunken);
-      border: 1px solid transparent; border-radius: 12px; --accent: #444; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent);
+      border: 1px solid #262626; border-left: 3px solid #444;
     }
-    .card.st-disputed { --accent: #ffb020; }
-    .card.st-agreed { --accent: var(--brand); }
+    .card.st-disputed { border-left-color: #ffb020; }
+    .card.st-agreed { border-left-color: var(--brand); }
     .card.st-rejected { opacity: 0.6; }
     .card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .chip { font-size: 11.5px; font-weight: 600; padding: 2px 8px; background: color-mix(in srgb, currentColor 14%, transparent); }
+    .chip { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border: 1px solid currentColor; }
     .chip.st-disputed { color: #ffb020; }
     .chip.st-proposed { color: #9db4ff; }
     .chip.st-agreed { color: var(--brand); }
@@ -388,19 +388,19 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .sources li { margin: 6px 0; line-height: 1.45; }
 
     .tasks, .questions { list-style: none; margin: 0; padding: 0; }
-    .tasks li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    .tasks li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #222; }
     .tasks li:last-child { border-bottom: none; }
     .tick {
-      flex: none; width: 18px; height: 18px; margin-top: 2px; background: rgba(255, 255, 255, 0.12);
+      flex: none; width: 18px; height: 18px; margin-top: 2px; border: 1.5px solid #555; border-radius: 3px;
       display: grid; place-items: center; color: var(--brand-ink);
     }
-    li.done .tick { background: var(--brand); }
+    li.done .tick { background: var(--brand); border-color: var(--brand); }
     li.done .task { text-decoration: line-through; color: var(--text-muted); }
     .task { font-size: 15px; line-height: 1.4; }
     .task-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--text-muted); font-size: 13px; }
     .task-meta app-icon { vertical-align: -1px; }
     .unassigned { color: #ffb020; }
-    .questions li { padding: 8px 0; font-size: 14.5px; line-height: 1.45; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    .questions li { padding: 8px 0; font-size: 14.5px; line-height: 1.45; border-bottom: 1px solid #222; }
     .asked { color: var(--text-muted); font-size: 13px; }
     .edit-actions { margin-left: auto; display: inline-flex; gap: 2px; }
     .edit-actions .icon-btn, .icon-btn.inline { width: 28px; height: 28px; }
@@ -409,12 +409,12 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .task-body { position: relative; flex: 1; padding-right: 64px; }
     .task-actions { position: absolute; top: -4px; right: 0; }
 
-    .copilot { padding: 12px 14px; background: var(--surface-sunken); --accent: #9db4ff; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .copilot { padding: 12px 14px; background: var(--surface-sunken); border-left: 3px solid #9db4ff; }
     .copilot h3 { color: #9db4ff; }
-    .onscreen { padding: 12px 14px; background: var(--surface-sunken); --accent: #c9a7ff; box-shadow: inset 34px 0 40px -30px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .onscreen { padding: 12px 14px; background: var(--surface-sunken); border-left: 3px solid #c9a7ff; }
     .err-line { margin: 6px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: #ff9b9b; word-break: break-word; }
     .sugs { list-style: none; margin: 10px 0 0; padding: 0; }
-    .sug { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); font-size: 14px; line-height: 1.45; }
+    .sug { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 8px 0; border-top: 1px solid #2a2a2a; font-size: 14px; line-height: 1.45; }
     .sug-kind { grid-row: span 3; align-self: start; padding: 1px 6px; border: 1px solid currentColor; font-size: 11px; font-weight: 600; color: #9db4ff; }
     .k-missing_consideration .sug-kind { color: #ffcf73; }
     .k-from_history .sug-kind { color: #c9a7ff; }
@@ -433,14 +433,14 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
     .plain { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; li { margin: 2px 0; } }
     .qs li { color: #cfd9ff; }
     .n.warn { background: rgba(255, 176, 32, 0.18); color: #ffcf73; }
-    .card.risk { --accent: #ffb020; }
-    .card.risk.sev-high { --accent: var(--danger); }
-    .card.risk.sev-low { --accent: #666; }
+    .card.risk { border-left-color: #ffb020; }
+    .card.risk.sev-high { border-left-color: var(--danger); }
+    .card.risk.sev-low { border-left-color: #666; }
     .risk-chip { color: #ffb020; }
     .sev-high .risk-chip { color: var(--danger); }
     .points { margin: 0; padding-left: 18px; font-size: 14.5px; line-height: 1.5; li { margin: 4px 0; } li.high { font-weight: 500; } li.struck { text-decoration: line-through; color: var(--text-muted); } }
     .note { margin: -6px 0 8px; color: var(--text-muted); font-size: 13px; }
-    .tag { margin: 0 6px; padding: 0 6px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 11.5px; color: var(--text-muted); font-weight: 400; }
+    .tag { margin: 0 6px; padding: 0 6px; border: 1px solid var(--border); font-size: 11.5px; color: var(--text-muted); font-weight: 400; }
     .chip.fin { color: #c9a7ff; }
     .chip.rev { color: #ffb020; }
     .chip.st-superseded { color: var(--text-muted); }
