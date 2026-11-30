@@ -190,19 +190,34 @@ export type PanelTab = 'chat' | 'people' | 'insights';
   styles: `
     .slider { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 6px 26px; font-size: 14px;
       input { width: 100%; accent-color: var(--accent, #3df2b1); } }
-    :host { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid #222; }
-    header { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); }
-    .tabs { display: flex; }
-    .tabs button {
-      display: inline-flex; align-items: center; gap: 8px; padding: 16px 10px 14px; margin-bottom: -1px;
-      background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted);
-      font-size: 15px; font-weight: 500; cursor: pointer;
-      &.active { color: var(--text); border-bottom-color: var(--brand); }
+    /* A floating glass sheet beside the stage (copilot insights, chat, people). */
+    :host {
+      position: relative; display: flex; flex-direction: column; min-height: 0; margin: 16px 16px 0 4px; overflow: hidden;
+      border-radius: 24px; border: 1px solid rgba(255, 255, 255, 0.1);
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 40%), rgba(12, 14, 18, 0.74);
+      backdrop-filter: blur(30px) saturate(170%); -webkit-backdrop-filter: blur(30px) saturate(170%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 30px 80px -24px rgba(0, 0, 0, 0.9);
+      animation: sheet-in 0.55s var(--spring) both;
     }
-    .count { padding: 1px 7px; border-radius: 99px; background: #2a2a2a; font-size: 12px; }
+    @keyframes sheet-in { from { opacity: 0; transform: translateX(24px) scale(0.98); } }
+    @media (prefers-reduced-motion: reduce) { :host { animation: none; } }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 10px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+    /* segmented control */
+    .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 13px; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+    .tabs button {
+      display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 10px;
+      background: none; border: none; color: var(--text-muted); font-size: 14px; font-weight: 500; cursor: pointer;
+      transition: color 0.2s ease, background-color 0.25s ease, box-shadow 0.3s ease;
+      &:hover { color: var(--text); }
+      &.active {
+        color: var(--text); background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(61, 242, 177, 0.4), 0 4px 14px -4px rgba(0, 0, 0, 0.6);
+      }
+    }
+    .count { padding: 1px 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.1); font-size: 12px; }
 
     .messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 4px; }
-    .hint { margin: 0; padding: 12px; background: var(--surface-sunken); color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+    .hint { margin: 0; padding: 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.06); color: var(--text-muted); font-size: 13px; line-height: 1.5; }
     .msg { max-width: 100%; }
     .msg-head { display: flex; gap: 8px; align-items: baseline; margin-top: 12px; margin-bottom: 4px; }
     .who { font-weight: 600; font-size: 14px; }
@@ -210,8 +225,8 @@ export type PanelTab = 'chat' | 'people' | 'insights';
     .text { font-size: 14.5px; line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; color: #d8d8d8; }
     .msg.mine .who { color: var(--brand); }
 
-    .composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
-    .composer .input { height: 44px; font-size: 15px; }
+    .composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+    .composer .input { height: 44px; font-size: 15px; border-radius: 14px; }
     .send { width: 44px; height: 44px; color: var(--brand); &:disabled { color: var(--text-placeholder); cursor: default; } }
 
     .insights { flex: 1; overflow-y: auto; padding: 16px; }
@@ -219,7 +234,7 @@ export type PanelTab = 'chat' | 'people' | 'insights';
     .people li { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
     .pav {
       flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
-      background: #2c2c2c; font-size: 13px; font-weight: 600;
+      background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12); font-size: 13px; font-weight: 600;
     }
     .pav.ai {
       display: flex; align-items: center; justify-content: center; gap: 3px; background: var(--brand);
@@ -235,7 +250,7 @@ export type PanelTab = 'chat' | 'people' | 'insights';
     .p-actions { display: flex; gap: 2px; margin-left: 2px; }
     .p-actions .icon-btn { width: 30px; height: 30px; }
     .icon-btn.danger:hover { color: var(--danger); }
-    .host-box { margin: 12px 12px 4px; padding: 12px 14px; background: var(--surface-sunken); border: 1px solid #262626; }
+    .host-box { margin: 12px 12px 4px; padding: 12px 14px; background: var(--surface-sunken); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; }
     .host-title { margin: 0 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
     .switch { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; cursor: pointer;
       input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); } }

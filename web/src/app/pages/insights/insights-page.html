@@ -74,13 +74,13 @@
     }
 
     @if (view() === 'analytics' && session(); as s) {
-      <div class="panel"><app-session-analytics [sessionId]="s.sessionId" /></div>
+      <div class="panel glass"><app-session-analytics [sessionId]="s.sessionId" /></div>
     } @else if (view() === 'activity') {
-      <div class="panel"><app-meeting-activity [code]="code()" /></div>
+      <div class="panel glass"><app-meeting-activity [code]="code()" /></div>
     } @else if (view() === 'follow' && session(); as s) {
-      <div class="panel"><app-follow-through-panel [code]="code()" [sessionId]="s.sessionId" /></div>
+      <div class="panel glass"><app-follow-through-panel [code]="code()" [sessionId]="s.sessionId" /></div>
     } @else if (view() === 'transcript') {
-      <div class="panel">
+      <div class="panel glass">
         @if (editable() && lines().length) {
           <p class="edit-hint"><app-icon name="edit" [size]="14" /> Wrong speaker? Click a name to correct it.</p>
         }
@@ -140,7 +140,7 @@
       }
 
       @if (!session() || isEmpty(session()!.insights)) {
-        <div class="empty">
+        <div class="empty glass">
           <app-icon name="sparkles" [size]="28" />
           <p class="empty-title">No notes yet</p>
           <p>
@@ -161,7 +161,7 @@
             </span>
           </div>
         }
-        <div class="panel">
+        <div class="panel glass">
           <app-insights-view [insights]="session()!.insights!" [lines]="lines()" [editable]="editable()"
                              (editDecision)="openDecision($event)" (editTask)="openTask($event)"
                              (deleteItem)="deleteItem($event)" />

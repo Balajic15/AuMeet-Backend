@@ -131,7 +131,7 @@ interface Row {
     .lbl { display: block; margin-bottom: 8px; font-weight: 600; font-size: 15px; }
     .opt { color: var(--text-muted); font-weight: 400; font-size: 13px; }
     select.input { height: 42px; font-size: 14.5px; }
-    .carry { margin-top: 10px; padding: 10px 12px; border: 1px solid #262626; font-size: 14px;
+    .carry { margin-top: 10px; padding: 10px 12px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; font-size: 14px;
       ul { margin: 6px 0 0; padding-left: 18px; } li { margin: 3px 0; } }
     .carry-h { color: var(--text-muted); font-size: 13px; }
     .overdue { color: var(--danger); font-size: 12.5px; }
@@ -147,7 +147,7 @@ interface Row {
     .share { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; margin-bottom: 6px; cursor: pointer; }
     .share input { margin-top: 3px; }
     .docs { list-style: none; margin: 0 0 10px; padding: 0; }
-    .docs li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #262626; margin-bottom: 6px; font-size: 14px; }
+    .docs li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; margin-bottom: 6px; font-size: 14px; }
     .doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .doc-meta { color: var(--text-muted); font-size: 12.5px; white-space: nowrap; }
     .icon-btn.danger:hover { color: var(--danger); }

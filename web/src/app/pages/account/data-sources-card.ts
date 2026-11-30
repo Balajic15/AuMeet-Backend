@@ -174,7 +174,7 @@ const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
     .meta { margin: 6px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; word-break: break-word; }
     .muted { color: var(--text-muted); font-size: 12.5px; font-weight: 400; margin-left: 6px; }
     .error { margin: 6px 0 0; color: var(--danger); font-size: 13px; }
-    .edit { margin-top: 12px; padding: 14px; background: var(--surface-sunken); border: 1px solid #262626; display: grid; gap: 10px; }
+    .edit { margin-top: 12px; padding: 14px; background: var(--surface-sunken); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; display: grid; gap: 10px; }
     .field { display: grid; gap: 4px; label { font-size: 13px; color: var(--text-muted); } }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .grid3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; }

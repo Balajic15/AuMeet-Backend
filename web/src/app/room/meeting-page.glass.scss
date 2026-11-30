@@ -1,0 +1,92 @@
+/* =====================================================================
+ * Liquid glass in the room. The WebGL backdrop is paused here (the GPU belongs to video), so the room sits on
+ * the static aurora behind it; chrome floats over the stage as glass.
+ * ===================================================================== */
+.room { background: transparent; }
+.topbar { border-bottom: none; padding: 14px 32px; }
+
+/* control dock: two floating glass pills */
+.controls { padding: 12px 20px calc(16px + env(safe-area-inset-bottom, 0px)); }
+.dock { display: flex; align-items: center; padding: 7px; border-radius: 999px; }
+.ctl-center.dock { gap: 8px; }
+.ctl-right.dock { justify-self: end; gap: 4px; }
+
+.ctl {
+  width: 48px; height: 48px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.05));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 14px -6px rgba(0, 0, 0, 0.7);
+  transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.3s ease, color 0.2s ease, transform 0.5s var(--spring);
+  &:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.08)); transform: translateY(-2px); }
+  &:active { transform: scale(0.9); transition-duration: 0.08s; }
+  &.off {
+    background: linear-gradient(180deg, #ff8a8a, var(--danger) 60%, #e64f4f);
+    border-color: rgba(255, 190, 190, 0.7);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 22px -6px rgba(255, 107, 107, 0.6);
+  }
+  &.on {
+    background: linear-gradient(180deg, #7df8cc, var(--brand) 60%, #22d99a);
+    border-color: rgba(170, 255, 225, 0.8);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 6px 22px -6px rgba(61, 242, 177, 0.6);
+  }
+  &.leave {
+    width: 64px;
+    background: linear-gradient(180deg, #ff8a8a, var(--danger) 60%, #e64f4f);
+    border-color: rgba(255, 190, 190, 0.7);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 22px -6px rgba(255, 107, 107, 0.6);
+  }
+  &.ghost {
+    width: 44px; height: 44px; background: transparent; border-color: transparent; box-shadow: none;
+    &:hover { background: rgba(255, 255, 255, 0.08); }
+    &.on { background: rgba(61, 242, 177, 0.12); color: var(--brand); border-color: rgba(61, 242, 177, 0.25); box-shadow: 0 0 18px -6px rgba(61, 242, 177, 0.6); }
+  }
+}
+.pill { box-shadow: 0 0 0 2px rgba(10, 12, 16, 0.9); }
+
+/* video surfaces: rounded, with a light rim */
+.screen { border-radius: 20px; overflow: hidden; border-color: rgba(255, 255, 255, 0.08); background: rgba(8, 10, 12, 0.85); }
+.screen-label, .vision-chip { border-radius: 10px; backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%); }
+.screen-label { background: rgba(10, 12, 16, 0.55); }
+.stop-share { border-radius: 7px; }
+.banner {
+  border-radius: 999px; color: var(--text);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05)), rgba(14, 17, 21, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 48px -12px rgba(0, 0, 0, 0.8);
+}
+.alone { border-radius: 999px; padding: 8px 8px 8px 20px; background: var(--glass-fill), var(--glass-tint); .btn { border-radius: 999px; } }
+.knock { border-radius: 20px; }
+.rec { border-radius: 999px; box-shadow: 0 0 16px -4px rgba(255, 107, 107, 0.6); }
+
+/* lobby */
+.preview {
+  border-radius: 24px; border: none; background: rgba(8, 10, 12, 0.7);
+  box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.preview-rim {
+  position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; padding: 1px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.06) 30%, rgba(255, 255, 255, 0.02) 65%, rgba(61, 242, 177, 0.35));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.preview-ctls { z-index: 4; }
+.preview-ctls .ctl { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.ai-note, .prep {
+  border-radius: 16px; border-color: rgba(255, 255, 255, 0.09);
+  background: var(--glass-fill), var(--glass-tint); backdrop-filter: blur(20px) saturate(170%); -webkit-backdrop-filter: blur(20px) saturate(170%);
+  box-shadow: var(--glass-shadow);
+}
+.copy-link { border-radius: 10px; }
+
+@media (max-width: 760px) {
+  .ctl { width: 44px; height: 44px; }
+  .ctl.leave { width: 56px; }
+  .dock { padding: 5px; }
+  .ctl-center.dock { gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ctl:hover, .ctl:active { transform: none; }
+}
+@media (max-width: 900px) {
+  .room.with-panel app-side-panel { inset: 8px 8px auto 8px; margin: 0; height: calc(100dvh - 100px); }
+}

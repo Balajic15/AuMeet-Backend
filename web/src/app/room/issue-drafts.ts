@@ -137,7 +137,7 @@ const FIELD_LABELS: Array<[string, string]> = [
   `,
   styles: `
     :host { display: block; margin-bottom: 18px; }
-    .ticket { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid #262626; border-left: 3px solid #2684ff; }
+    .ticket { padding: 12px 14px; margin-bottom: 10px; background: var(--surface-sunken); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; border-left: 3px solid #2684ff; }
     .ticket.s-created, .ticket.s-applied { border-left-color: var(--brand); }
     .ticket.edit { border-left-color: #b38bff; }
     .changes { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.45; li.done { color: var(--text-muted); text-decoration: line-through; } }

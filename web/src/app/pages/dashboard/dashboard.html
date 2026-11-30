@@ -93,9 +93,9 @@
     @if (loading()) {
       <div class="skel-list" aria-hidden="true">@for (i of [1, 2, 3, 4]; track i) { <div class="am-skel sk-row"></div> }</div>
     } @else if (loadError()) {
-      <div class="empty"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
+      <div class="empty glass"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
     } @else if (groups().length === 0) {
-      <div class="empty am-in">
+      <div class="empty glass am-in">
         <app-icon name="calendar" [size]="28" />
         <p class="empty-title">{{ filter() ? 'No meetings match' : 'No meetings yet' }}</p>
         <p>{{ filter() ? 'Try another title or code.' : 'Start or schedule one with New meeting.' }}</p>
@@ -104,7 +104,7 @@
       @for (g of groups(); track g.label; let gi = $index) {
         <section class="group" [attr.aria-label]="g.label">
           <h2 class="section-label am-in" [style.--i]="gi * 3">{{ g.label }} <span class="count">{{ g.items.length }}</span></h2>
-          <ul class="rows">
+          <ul class="rows glass">
             @for (m of g.items; track m.id; let i = $index) {
               <ng-container *ngTemplateOutlet="row; context: { $implicit: m, i: gi * 3 + i + 1 }" />
             }
@@ -133,7 +133,7 @@
       <!-- Live now / next -->
       @if (spotlight(); as s) {
         @let d = dateParts(s);
-        <section class="spot am-in am-lift" style="--i: 1" aria-label="Next meeting">
+        <section class="spot glass am-in" [class.is-live]="s.status === 'live'" style="--i: 1" aria-label="Next meeting">
           <div class="spot-main">
             @if (s.status === 'live') { <span class="live-dot big am-live" aria-hidden="true"></span> }
             <div>
@@ -156,7 +156,7 @@
           </div>
         </section>
       } @else {
-        <section class="spot quiet am-in" style="--i: 1">
+        <section class="spot glass quiet am-in" style="--i: 1">
           <div class="spot-main"><div>
             <p class="spot-title">Nothing scheduled</p>
             <p class="spot-meta">Start an instant meeting or schedule one – use New meeting at the top.</p>
@@ -171,13 +171,13 @@
         <div class="needs">
           @for (n of needs(); track n.key; let i = $index) {
             @if (n.link) {
-              <a class="need am-in am-lift" [style.--i]="i + 3" [routerLink]="n.link">
+              <a class="need glass interactive am-in" [style.--i]="i + 3" [routerLink]="n.link">
                 <span class="n-count" [class.warn]="n.warn">{{ n.count }}</span>
                 <span class="n-title">{{ n.title }}</span>
                 <span class="n-detail">{{ n.detail }}</span>
               </a>
             } @else {
-              <button type="button" class="need am-in am-lift" [style.--i]="i + 3" (click)="scrollToTeam()">
+              <button type="button" class="need glass interactive am-in" [style.--i]="i + 3" (click)="scrollToTeam()">
                 <span class="n-count brand">{{ n.count }}</span>
                 <span class="n-title">{{ n.title }}</span>
                 <span class="n-detail">{{ n.detail }}</span>
@@ -194,11 +194,11 @@
           <a routerLink="/meetings" class="more">All meetings</a>
         </div>
         @if (loadError()) {
-          <div class="empty"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
+          <div class="empty glass"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
         } @else if (today().length === 0) {
           <p class="none am-in" style="--i: 7">No meetings today.</p>
         } @else {
-          <ul class="rows">
+          <ul class="rows glass">
             @for (m of today(); track m.id; let i = $index) {
               <ng-container *ngTemplateOutlet="row; context: { $implicit: m, i: i + 7 }" />
             }
@@ -208,11 +208,11 @@
 
       <!-- My tasks | Team -->
       <div class="cols">
-        <section class="col am-in" style="--i: 9" aria-labelledby="tasks-h">
+        <section class="col glass am-in" style="--i: 9" aria-labelledby="tasks-h">
           <h2 id="tasks-h" class="section-label">My tasks <span class="count">{{ openTaskCount() }}</span></h2>
           <app-my-tasks [tasks]="overview()?.tasks ?? []" [decisions]="overview()?.openDecisions ?? []" (changed)="onTaskChanged($event)" />
         </section>
-        <section id="team" class="col am-in" style="--i: 10" aria-labelledby="team-h">
+        <section id="team" class="col glass am-in" style="--i: 10" aria-labelledby="team-h">
           <h2 id="team-h" class="section-label">Team</h2>
           <app-team-commitments />
         </section>

@@ -3,11 +3,12 @@
  * so matching future screens is mostly a matter of editing these tokens.
  */
 :root {
-  --bg: #000000;
-  --surface: #1a1a1a;       // cards
-  --surface-sunken: #121212; // inputs
-  --border: #3a3a3a;
-  --border-strong: #5a5a5a;
+  --bg: #030405;
+  /* Surfaces are tinted glass over the backdrop (app-liquid-backdrop), not flat greys. */
+  --surface: rgba(18, 21, 26, 0.78);            // menus, dialogs, panels (heavier: text sits on them)
+  --surface-sunken: rgba(255, 255, 255, 0.045); // inputs
+  --border: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.24);
   --text: #ededed;
   --text-muted: #a1a1a1;
   --text-placeholder: #6b6b6b;
@@ -21,7 +22,7 @@
   --primary-bg: #ffffff;     // "Sign in with email" button
   --primary-text: #000000;
 
-  --radius: 2px;
+  --radius: 12px;
   --control-h: 50px;
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
@@ -38,12 +39,14 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: var(--bg);
   color: var(--text);
   font-family: var(--font);
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
 }
+
+html { background: var(--bg); }
+body { background: transparent; } // the backdrop layer (z-index -1) shows through
 
 a {
   color: var(--link);
@@ -84,10 +87,15 @@ input {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   font-size: 18px;
-  transition: border-color 0.15s;
+  transition: border-color 0.2s var(--ease-out), background-color 0.2s var(--ease-out), box-shadow 0.3s var(--ease-out);
 
   &::placeholder { color: var(--text-placeholder); }
-  &:focus { outline: none; border-color: var(--border-strong); }
+  &:focus {
+    outline: none;
+    border-color: rgba(61, 242, 177, 0.45);
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 4px rgba(61, 242, 177, 0.10), 0 0 24px -6px rgba(61, 242, 177, 0.35);
+  }
   &.invalid { border-color: var(--danger); }
 }
 
@@ -108,23 +116,47 @@ input {
   font-size: 18px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition: background 0.2s var(--ease-out), border-color 0.2s var(--ease-out), opacity 0.2s, box-shadow 0.3s var(--ease-out),
+    transform 0.5s var(--spring);
+
+  /* specular sheen that follows the pointer (--mx / --my from app-liquid-backdrop) */
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.16), transparent 70%);
+    opacity: 0;
+    transition: opacity 0.3s var(--ease-out);
+  }
+  &:hover:not(:disabled)::after { opacity: 1; }
+  &:active:not(:disabled) { transform: scale(0.97); transition-duration: 0.08s; }
 
   &:disabled { opacity: 0.6; cursor: not-allowed; }
 }
 
 .btn-outline {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
-  &:hover:not(:disabled) { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.03); }
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  &:hover:not(:disabled) { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.07); }
 }
 
 .btn-primary {
-  background: var(--primary-bg);
+  background: linear-gradient(180deg, #ffffff, #e4e8ec);
   color: var(--primary-text);
-  border: 1px solid var(--primary-bg);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   font-size: 16px;
-  &:hover:not(:disabled) { opacity: 0.9; }
+  box-shadow: inset 0 1px 0 #fff, 0 8px 24px -10px rgba(255, 255, 255, 0.35);
+  &::after { background: radial-gradient(160px circle at var(--mx, 50%) var(--my, 0%), rgba(61, 242, 177, 0.22), transparent 70%); }
+  &:hover:not(:disabled) { box-shadow: inset 0 1px 0 #fff, 0 10px 32px -10px rgba(255, 255, 255, 0.5); }
 }
 
 .btn-danger {
@@ -151,10 +183,12 @@ input {
   padding: 0;
   background: none;
   border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: 10px;
   color: var(--text-muted);
   cursor: pointer;
-  &:hover { color: var(--text); border-color: var(--border); }
+  transition: color 0.2s var(--ease-out), background-color 0.2s var(--ease-out), border-color 0.2s var(--ease-out), transform 0.5s var(--spring);
+  &:hover { color: var(--text); border-color: var(--border); background: rgba(255, 255, 255, 0.05); }
+  &:active { transform: scale(0.92); transition-duration: 0.08s; }
 }
 
 /* dropdown menus */
@@ -162,24 +196,30 @@ input {
   position: absolute;
   top: calc(100% + 6px);
   z-index: 40;
-  padding: 6px 0;
+  padding: 6px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 24px 60px -12px rgba(0, 0, 0, 0.7), 0 0 0 0.5px rgba(0, 0, 0, 0.6);
+  transform-origin: top right;
 
   button {
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
-    padding: 12px 16px;
+    padding: 10px 12px;
     background: none;
     border: none;
+    border-radius: 9px;
     text-align: left;
     font-size: 15px;
     cursor: pointer;
     white-space: nowrap;
-    &:hover { background: rgba(255, 255, 255, 0.05); }
+    transition: background-color 0.15s ease;
+    &:hover { background: rgba(255, 255, 255, 0.07); }
     &.danger { color: var(--danger); }
   }
 }
@@ -239,18 +279,36 @@ input {
   --nav-h: 60px;
   --tabbar-h: 68px;
   --page-pad: clamp(16px, 3vw, 48px);
-  --card: #121212;
-  --card-border: #222222;
+  --card: rgba(255, 255, 255, 0.035);
+  --card-border: rgba(255, 255, 255, 0.085);
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Spring curves (sampled from a damped spring; browsers without linear() get the cubic fallback below). */
+  --spring: linear(0, 0.05, 0.166, 0.317, 0.478, 0.63, 0.765, 0.875, 0.959, 1.019, 1.057, 1.078, 1.085, 1.082, 1.073,
+    1.06, 1.047, 1.033, 1.022, 1.012, 1.005, 0.999, 0.996, 0.995, 1);
+  --spring-soft: linear(0, 0.034, 0.112, 0.212, 0.318, 0.423, 0.52, 0.607, 0.683, 0.747, 0.801, 0.845, 0.881, 0.909,
+    0.932, 0.95, 0.963, 0.974, 0.981, 0.987, 0.991, 0.994, 0.997, 1);
+  /* Glass */
+  --glass-blur: 22px;
+  --glass-sat: 170%;
+  --glass-fill: linear-gradient(155deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025) 45%, rgba(255, 255, 255, 0.04));
+  --glass-tint: rgba(12, 15, 19, 0.38);
+  --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.07) 28%, rgba(255, 255, 255, 0.03) 62%, rgba(61, 242, 177, 0.26));
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 1px rgba(0, 0, 0, 0.3), 0 18px 48px -18px rgba(0, 0, 0, 0.75);
+  --r-card: 18px;
+}
+@supports not (transition-timing-function: linear(0, 1)) {
+  :root { --spring: cubic-bezier(0.34, 1.4, 0.5, 1); --spring-soft: cubic-bezier(0.2, 0.7, 0.2, 1); }
 }
 
 /* The brand-green action (New meeting, Join) – the main thing to do on a screen. */
 .btn-brand {
-  background: var(--brand);
+  background: linear-gradient(180deg, #6bf7c6, var(--brand) 55%, #22d99a);
   color: #04120c;
-  border: 1px solid var(--brand);
+  border: 1px solid rgba(160, 255, 220, 0.8);
   font-weight: 600;
-  &:hover:not(:disabled) { filter: brightness(1.08); }
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 28px -8px rgba(61, 242, 177, 0.55);
+  &::after { background: radial-gradient(140px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.5), transparent 70%); }
+  &:hover:not(:disabled) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 10px 36px -8px rgba(61, 242, 177, 0.75); }
 }
 
 /* A page inside the app shell. */
@@ -281,8 +339,9 @@ input {
 }
 
 /* Motion: quick, subtle, and off for people who ask for less motion. */
-@keyframes am-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes am-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+/* am-in animates `translate`, not `transform`, so hover lifts (transform) still work after it has finished. */
+@keyframes am-in { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: none; } }
+@keyframes am-pop { from { opacity: 0; transform: translateY(-6px) scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes am-pulse {
   0% { box-shadow: 0 0 0 0 rgba(61, 242, 177, 0.55); }
   70% { box-shadow: 0 0 0 8px rgba(61, 242, 177, 0); }
@@ -291,23 +350,111 @@ input {
 @keyframes am-shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
 
 /* Fade + rise in; list items stagger with style="--i: n". */
-.am-in { animation: am-in 0.24s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 45ms); }
-.am-pop { animation: am-pop 0.16s ease-out both; }
+.am-in { animation: am-in 0.5s var(--spring-soft) both; animation-delay: calc(var(--i, 0) * 45ms); }
+.am-pop { animation: am-pop 0.42s var(--spring) both; }
 .am-live { animation: am-pulse 1.8s ease-out infinite; }
-.am-lift { transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease; }
-.am-lift:hover { transform: translateY(-2px); border-color: #3a3a3a; }
+.am-lift { transition: transform 0.55s var(--spring), border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.3s ease; }
+.am-lift:hover { transform: translateY(-3px); border-color: rgba(255, 255, 255, 0.16); }
+.am-lift:active { transform: translateY(-1px) scale(0.99); transition-duration: 0.1s; }
 .am-skel {
-  background: linear-gradient(90deg, #161616 0, #222 50%, #161616 100%);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0, rgba(255, 255, 255, 0.075) 50%, rgba(255, 255, 255, 0.03) 100%);
   background-size: 800px 100%;
   animation: am-shimmer 1.1s linear infinite;
   border-radius: 8px;
 }
 
 /* Route changes cross-fade (View Transitions; browsers without it just switch). */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.18s; }
+/* Pages lift out and settle in. */
+@keyframes vt-out { to { opacity: 0; transform: scale(0.985); filter: blur(6px); } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(12px) scale(1.01); filter: blur(6px); } }
+::view-transition-old(root) { animation: vt-out 0.2s var(--ease-out) both; }
+::view-transition-new(root) { animation: vt-in 0.45s var(--spring-soft) both; }
 
 @media (prefers-reduced-motion: reduce) {
   .am-in, .am-pop, .am-live, .am-skel { animation: none; }
-  .am-lift:hover { transform: none; }
+  .am-lift:hover, .am-lift:active, .btn:active, .icon-btn:active { transform: none; }
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+}
+
+/* =====================================================================
+ * Liquid glass surfaces.
+ *
+ *   .glass          a panel: frosted fill over the backdrop, a rim brightest at the top-left (Fresnel),
+ *                   an inner top highlight, a soft deep shadow, and a sheen that follows the pointer.
+ *   .glass.thick    for surfaces text sits on for long (dialogs, side panel): more tint, more blur.
+ *   .glass.float    floating chrome (nav, room dock): strongest depth.
+ *   .glass.interactive  clickable: lifts on a spring.
+ *
+ * backdrop-filter makes an element the containing block of its position:fixed descendants, so .glass is never
+ * put on an element that contains a dialog.
+ * ===================================================================== */
+.glass {
+  background: var(--glass-fill), var(--glass-tint);
+  border-color: transparent !important;
+  border-radius: var(--r-card);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  /* rim: a 1px gradient ring masked to the border */
+  &::before {
+    padding: 1px;
+    background: var(--glass-rim);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  /* specular sheen nearest the pointer */
+  &::after {
+    background:
+      radial-gradient(520px circle at var(--mx, 30%) var(--my, -30%), rgba(255, 255, 255, 0.055), transparent 45%),
+      radial-gradient(220px circle at var(--mx, 30%) var(--my, -30%), rgba(61, 242, 177, 0.05), transparent 60%);
+    opacity: 0;
+    transition: opacity 0.5s var(--ease-out);
+  }
+  &:hover::after { opacity: 1; }
+}
+:where(.glass) { position: relative; }
+.glass.thick { --glass-tint: rgba(12, 14, 18, 0.72); --glass-blur: 30px; }
+.glass.float {
+  --glass-tint: rgba(10, 12, 16, 0.55);
+  --glass-blur: 26px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.03), 0 2px 4px rgba(0, 0, 0, 0.35),
+    0 24px 64px -16px rgba(0, 0, 0, 0.85);
+}
+.glass.interactive {
+  cursor: pointer;
+  transition: transform 0.55s var(--spring), box-shadow 0.3s var(--ease-out);
+  &:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--glass-shadow), 0 0 0 1px rgba(61, 242, 177, 0.08), 0 22px 60px -20px rgba(61, 242, 177, 0.25);
+  }
+  &:active { transform: translateY(-1px) scale(0.99); transition-duration: 0.1s; }
+}
+
+/* Scrollbars that belong on glass */
+* { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent; }
+
+/* Fallbacks: no backdrop-filter, or the user asks for less transparency → solid, still layered. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .menu { background: #121519; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --surface: #14171b; }
+  .glass, .menu, .btn-outline { background: #121519; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass.interactive:hover, .glass.interactive:active { transform: none; }
+}
+/* Phones: lighter blur (cheaper on mobile GPUs). */
+@media (max-width: 760px) {
+  :root { --glass-blur: 16px; --r-card: 16px; }
 }

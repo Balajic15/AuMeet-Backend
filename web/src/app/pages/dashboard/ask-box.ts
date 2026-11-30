@@ -34,7 +34,7 @@ const EXAMPLES = ['What did we decide about the database?', 'What tasks did I ta
       @if (error()) { <p class="field-error err">{{ error() }}</p> }
 
       @if (result(); as r) {
-        <div class="answer">
+        <div class="answer glass am-in">
           <p>{{ r.answer }}</p>
           @if (r.sources.length) {
             <ul class="sources">
@@ -60,16 +60,16 @@ const EXAMPLES = ['What did we decide about the database?', 'What tasks did I ta
     .go { width: 52px; padding: 0; flex: none; }
     .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .examples button {
-      padding: 6px 10px; background: none; border: 1px solid #2c2c2c; color: var(--text-muted);
+      padding: 6px 10px; background: none; border: 1px solid rgba(255, 255, 255, 0.1); color: var(--text-muted);
       font-size: 13px; cursor: pointer; text-align: left;
       &:hover { color: var(--text); border-color: var(--border-strong); }
     }
     .err { display: block; margin-top: 10px; }
-    .answer { margin-top: 16px; padding: 16px; background: var(--surface); border: 1px solid #262626; }
+    .answer { margin-top: 16px; padding: 18px; border-radius: 16px; }
     .answer > p { margin: 0; line-height: 1.55; font-size: 15px; }
     .sources { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid #262626; display: grid; gap: 12px; }
     .sources a { font-size: 14px; font-weight: 500; }
-    .ref { display: inline-block; min-width: 26px; margin-right: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--brand); border: 1px solid #2c2c2c; text-align: center; }
+    .ref { display: inline-block; min-width: 26px; margin-right: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--brand); border: 1px solid rgba(255, 255, 255, 0.1); text-align: center; }
     .when { margin-left: 8px; color: var(--text-muted); font-size: 12.5px; }
     .excerpt { margin: 4px 0 0; color: #bdbdbd; font-size: 13px; line-height: 1.45; white-space: pre-line;
       display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

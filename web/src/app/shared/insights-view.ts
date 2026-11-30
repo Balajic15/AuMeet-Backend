@@ -362,7 +362,7 @@ const STATUS_ORDER: DecisionStatus[] = ['disputed', 'proposed', 'agreed', 'rejec
 
     .card {
       padding: 14px 16px; margin-bottom: 10px; background: var(--surface-sunken);
-      border: 1px solid #262626; border-left: 3px solid #444;
+      border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; border-left: 3px solid #444;
     }
     .card.st-disputed { border-left-color: #ffb020; }
     .card.st-agreed { border-left-color: var(--brand); }

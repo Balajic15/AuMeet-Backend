@@ -49,10 +49,15 @@ import type { ParticipantView } from './room.service';
   styles: `
     :host {
       position: relative; display: block; overflow: hidden; min-height: 0;
-      background: #161616; border: 1px solid #262626;
-      transition: box-shadow 0.15s, border-color 0.15s;
+      border-radius: 18px; background: radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 60%), rgba(14, 17, 21, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 18px 48px -20px rgba(0, 0, 0, 0.9);
+      transition: box-shadow 0.35s var(--ease-out), border-color 0.35s var(--ease-out);
     }
-    :host(.speaking) { border-color: var(--brand); box-shadow: inset 0 0 0 2px var(--brand); }
+    :host(.speaking) {
+      border-color: rgba(61, 242, 177, 0.85);
+      box-shadow: inset 0 0 0 1px rgba(61, 242, 177, 0.6), 0 0 0 3px rgba(61, 242, 177, 0.16), 0 0 40px -8px rgba(61, 242, 177, 0.55);
+    }
     .center { position: absolute; inset: 0; display: grid; place-items: center; }
     .avatar {
       width: clamp(56px, 22%, 112px); aspect-ratio: 1; border-radius: 50%;
@@ -61,36 +66,60 @@ import type { ParticipantView } from './room.service';
     }
     .label {
       position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px);
-      display: flex; align-items: center; gap: 6px; padding: 4px 8px;
-      background: rgba(0, 0, 0, 0.6); font-size: 13px;
+      display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 10px; font-size: 13px;
+      background: rgba(10, 12, 16, 0.5); border: 1px solid rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(14px) saturate(160%); -webkit-backdrop-filter: blur(14px) saturate(160%);
     }
     .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .muted-icon { color: var(--danger); }
     .private-icon { color: var(--text-muted); }
     .hand {
       position: absolute; top: 10px; left: 10px; z-index: 2; padding: 4px 8px; font-size: 20px;
-      background: #ffb020; border-radius: 4px; animation: wave 1s ease-in-out 2;
+      background: #ffb020; border-radius: 10px; animation: wave 1s ease-in-out 2; box-shadow: 0 6px 18px -6px rgba(255, 176, 32, 0.7);
     }
     @keyframes wave { 50% { transform: rotate(-12deg); } }
-    .tag { flex: none; padding: 0 5px; border: 1px solid #555; font-size: 10.5px; line-height: 16px; }
+    .tag { flex: none; padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 6px; font-size: 10.5px; line-height: 16px; }
     .tag.ai { border-color: var(--brand); color: var(--brand); }
 
-    /* AI participant: the logo's green circle with three bars that move when it talks */
+    /*
+     * AI participant: the logo's green circle as a liquid glass sphere (specular highlight, Fresnel rim, a slow
+     * internal sheen) with the three bars; while it talks the sphere breathes and its outline goes fluid.
+     */
     .ai-orb {
-      width: clamp(64px, 24%, 120px); aspect-ratio: 1; border-radius: 50%; background: var(--brand);
+      position: relative; width: clamp(64px, 24%, 120px); aspect-ratio: 1; border-radius: 50%; overflow: hidden;
       display: flex; align-items: center; justify-content: center; gap: 9%;
-      box-shadow: 0 0 0 0 rgba(61, 242, 177, 0.35);
-      span { width: 9%; border-radius: 99px; background: var(--brand-ink); height: 28%; }
+      background:
+        radial-gradient(60% 50% at 32% 24%, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 60%),
+        radial-gradient(90% 90% at 50% 60%, #6bf7c6, var(--brand) 55%, #12a877 100%);
+      box-shadow: inset 0 -8px 18px rgba(4, 60, 40, 0.45), inset 0 0 0 1.5px rgba(255, 255, 255, 0.35),
+        0 0 0 0 rgba(61, 242, 177, 0.35), 0 16px 48px -10px rgba(61, 242, 177, 0.55);
+      &::before {
+        content: ''; position: absolute; inset: -30%;
+        background: conic-gradient(from 0deg, transparent 0 25%, rgba(255, 255, 255, 0.28) 32%, transparent 40% 70%, rgba(15, 120, 163, 0.3) 80%, transparent 90%);
+        animation: sheen 9s linear infinite; mix-blend-mode: soft-light;
+      }
+      span { position: relative; width: 9%; border-radius: 99px; background: var(--brand-ink); height: 28%; }
       span:nth-child(2) { height: 50%; }
     }
     .ai-orb.talking {
-      animation: halo 1.4s ease-out infinite;
+      animation: halo 1.4s ease-out infinite, blob 3.2s ease-in-out infinite;
       span { animation: bar 0.9s ease-in-out infinite; }
       span:nth-child(2) { animation-delay: -0.3s; }
       span:nth-child(3) { animation-delay: -0.6s; }
     }
     @keyframes bar { 0%, 100% { height: 22%; } 50% { height: 56%; } }
-    @keyframes halo { to { box-shadow: 0 0 0 18px rgba(61, 242, 177, 0); } }
+    @keyframes halo {
+      to { box-shadow: inset 0 -8px 18px rgba(4, 60, 40, 0.45), inset 0 0 0 1.5px rgba(255, 255, 255, 0.35), 0 0 0 22px rgba(61, 242, 177, 0), 0 16px 48px -10px rgba(61, 242, 177, 0.55); }
+    }
+    @keyframes blob {
+      0%, 100% { border-radius: 50%; scale: 1; }
+      33% { border-radius: 54% 46% 52% 48% / 47% 55% 45% 53%; scale: 1.04; }
+      66% { border-radius: 47% 53% 46% 54% / 54% 46% 54% 46%; scale: 0.98; }
+    }
+    @keyframes sheen { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .ai-orb::before, .ai-orb.talking, .ai-orb.talking span { animation: none; }
+    }
   `,
 })
 export class ParticipantTile {
