@@ -49,7 +49,7 @@ const audio = () =>
 
 function listen(): { l: ParticipantListener; heard: string[] } {
   const heard: string[] = [];
-  const l = new ParticipantListener({ identity: 'ravi' } as never, {} as never, { stream: () => new FlushingStream() } as unknown as stt.STT, vad, {
+  const l = new ParticipantListener({ identity: 'ravi' }, { stream: () => new FlushingStream() } as unknown as stt.STT, vad, {
     onSpeechStart() {}, onSpeechEnd() {},
     onUtterance: (t) => heard.push(t),
   }, audio());
@@ -73,7 +73,7 @@ describe('meeting end', () => {
   it('finish() gives up after its timeout when the service never answers', async () => {
     const heard: string[] = [];
     const silent = { pushFrame() {}, endInput() {}, close() {}, async *[Symbol.asyncIterator]() { await new Promise(() => {}); } };
-    const l = new ParticipantListener({ identity: 'x' } as never, {} as never, { stream: () => silent } as unknown as stt.STT, vad, {
+    const l = new ParticipantListener({ identity: 'x' }, { stream: () => silent } as unknown as stt.STT, vad, {
       onSpeechStart() {}, onSpeechEnd() {}, onUtterance: (t) => heard.push(t),
     }, audio());
     const t = Date.now();

@@ -1,5 +1,6 @@
 import { log, stt, VADEventType, type VAD } from '@livekit/agents';
-import { AudioStream, type AudioFrame, type RemoteParticipant, type RemoteTrack } from '@livekit/rtc-node';
+import type { AudioFrame } from '@livekit/rtc-node';
+import type { AudioIn } from './room/types.js';
 
 /** Something went wrong in a participant's audio pipeline (for diagnostics – never silent). */
 export interface ListenerIssue {
@@ -57,7 +58,8 @@ const INTERIM_KEEP_MS = 3000;
  * connection is treated as dead (a half-open socket can take many seconds to report itself) and reopened at once.
  */
 const STALL_MS = 3000;
-const SAMPLE_RATE = 16_000;
+/** Audio from the call arrives at this rate (room/types.ts AudioIn). */
+export const SAMPLE_RATE = 16_000;
 /** Audio kept since the last final transcript, replayed into a reconnected speech-to-text stream. */
 const REPLAY_MAX_MS = 10_000;
 /** Reconnect backoff (ms) and how many attempts in a row before giving up (reported, never silent). */
@@ -74,7 +76,7 @@ const MAX_ATTEMPTS = 12;
  * dropped. Every problem is reported through onIssue.
  */
 export class ParticipantListener {
-  private audio: AudioStream;
+  private audio: AudioIn;
   private sttStream: stt.SpeechStream;
   private readonly vadStream: ReturnType<VAD['stream']>;
   private closed = false;
@@ -116,13 +118,12 @@ export class ParticipantListener {
   private keptInterim: { text: string; at: number } | null = null;
 
   constructor(
-    readonly participant: RemoteParticipant,
-    private readonly track: RemoteTrack,
+    readonly participant: { identity: string },
     private readonly sttEngine: stt.STT,
     vad: VAD,
     private readonly events: ListenerEvents,
-    /** Opens the participant's audio (tests pass their own). */
-    private readonly openAudio: () => AudioStream = () => new AudioStream(track, { sampleRate: SAMPLE_RATE, numChannels: 1 }),
+    /** Opens the participant's audio, 16 kHz mono (the call decides how: room/livekit.ts, room/zoom.ts). */
+    private readonly openAudio: () => AudioIn,
     /** Shared devices: hand each utterance's audio to the caller (to tell voices apart). */
     private readonly keepAudio = false,
   ) {

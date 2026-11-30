@@ -60,7 +60,7 @@ describe('participant listener', () => {
     const engine = { stream: () => streams[i++]! } as unknown as stt.STT;
     const heard: string[] = [];
     const issues: ListenerIssue[] = [];
-    const l = new ParticipantListener({ identity: 'ravi' } as never, {} as never, engine, vad, {
+    const l = new ParticipantListener({ identity: 'ravi' }, engine, vad, {
       onSpeechStart() {}, onSpeechEnd() {},
       onUtterance: (t) => heard.push(t),
       onIssue: (x) => issues.push(x),
@@ -76,7 +76,7 @@ describe('participant listener', () => {
   it('reports when speech-to-text cannot be restored instead of going quiet', async () => {
     const engine = { stream: () => new FakeStream([new Error('auth failed')]) } as unknown as stt.STT;
     const issues: ListenerIssue[] = [];
-    const l = new ParticipantListener({ identity: 'asha' } as never, {} as never, engine, vad, {
+    const l = new ParticipantListener({ identity: 'asha' }, engine, vad, {
       onSpeechStart() {}, onSpeechEnd() {}, onUtterance() {}, onIssue: (x) => issues.push(x),
     }, audio(5));
     // 12 attempts with backoff would take long; the first failures and restarts are what matter here.
@@ -100,7 +100,7 @@ describe('participant listener – words that never get a final transcript', () 
     const engine = { stream: () => streams[i++]! } as unknown as stt.STT;
     const heard: string[] = [];
     const issues: ListenerIssue[] = [];
-    const l = new ParticipantListener({ identity: 'ravi' } as never, {} as never, engine, vad, {
+    const l = new ParticipantListener({ identity: 'ravi' }, engine, vad, {
       onSpeechStart() {}, onSpeechEnd() {}, onUtterance: (t) => heard.push(t), onIssue: (x) => issues.push(x),
     }, audio(10));
     await new Promise((r) => setTimeout(r, 900));
@@ -112,7 +112,7 @@ describe('participant listener – words that never get a final transcript', () 
   it('keeps interim words when the participant leaves mid-sentence', async () => {
     const engine = { stream: () => new FakeStream([interim('one more thing')], true) } as unknown as stt.STT;
     const heard: string[] = [];
-    const l = new ParticipantListener({ identity: 'asha' } as never, {} as never, engine, vad, {
+    const l = new ParticipantListener({ identity: 'asha' }, engine, vad, {
       onSpeechStart() {}, onSpeechEnd() {}, onUtterance: (t) => heard.push(t),
     }, audio(5));
     await new Promise((r) => setTimeout(r, 100));
@@ -132,7 +132,7 @@ describe('participant listener – a connection that goes silent while someone t
     const heard: Array<{ text: string; spokenAt?: number; at: number }> = [];
     const issues: ListenerIssue[] = [];
     const started = Date.now();
-    const l = new ParticipantListener({ identity: 'ravi' } as never, {} as never, engine, speaking, {
+    const l = new ParticipantListener({ identity: 'ravi' }, engine, speaking, {
       onSpeechStart() {}, onSpeechEnd() {},
       onUtterance: (text, _l, _s, _ms, spokenAt) => heard.push({ text, spokenAt, at: Date.now() }),
       onIssue: (x) => issues.push(x),
