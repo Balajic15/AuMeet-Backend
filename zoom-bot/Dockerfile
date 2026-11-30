@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates pulseaudio \
       libx11-xcb1 libxcb-xfixes0 libxcb-shape0 libxcb-shm0 libxcb-randr0 libxcb-image0 libxcb-keysyms1 libxcb-xtest0 \
       libxcb-xinerama0 libxcb-icccm4 libxkbcommon-x11-0 libdbus-1-3 libgbm1 libgl1 libegl1 libdrm2 libxfixes3 \
-      libgssapi-krb5-2 libcurl4 libssl3 libasound2 libpulse0 libsm6 libice6 libxrender1 libfontconfig1 libfreetype6 \
+      libgssapi-krb5-2 libcurl4 libssl3 libasound2 libpulse0 libsm6 libice6 libxrender1 libfontconfig1 libfreetype6 libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=native /sdk /app/zoom-native
 COPY --from=native /build/out/zoom-bot /app/zoom-native/zoom-bot
