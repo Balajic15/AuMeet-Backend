@@ -105,8 +105,9 @@ fi
 for _ in $(seq 1 30); do
   if curl -fsS "${HEALTH_URL:-http://localhost:${WEB_PORT:-8080}/api/health}" >/dev/null 2>&1; then
     echo "healthy: ${now:0:7}"
-    # Old build layers are only disk (6+ GB had piled up on the host); recent ones keep the next build fast.
-    docker builder prune -f --filter "until=${BUILD_CACHE_KEEP:-72h}" >/dev/null 2>&1 || true
+    # Build cache is capped by size, not age (frequent deploys keep every layer "recent"): 6+ GB had piled up on the
+    # host. The most recently used layers, up to the cap, stay so the next build is still fast.
+    docker builder prune -f --keep-storage "${BUILD_CACHE_KEEP:-2gb}" >/dev/null 2>&1 || true
     docker image prune -f >/dev/null 2>&1 || true
     exit 0
   fi

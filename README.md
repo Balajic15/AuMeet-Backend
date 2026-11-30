@@ -286,7 +286,8 @@ Browser (Angular) ──/api──▶ Caddy ─▶ nginx ──▶ server (Expre
   must both cover the longest meeting. `--idle-only` (for protocol changes, and the first deploy of this version)
   refuses while any meeting has people in it (`node dist/scripts/live-rooms.js`) and replaces the agent directly.
   The previous commit is kept in `deploy/.previous`; rollback is `deploy/deploy.sh $(cat deploy/.previous)`.
-  After a healthy deploy, build cache older than `BUILD_CACHE_KEEP` (72h) and dangling images are removed.
+  After a healthy deploy, build cache beyond `BUILD_CACHE_KEEP` (2gb, most recently used kept) and dangling images
+  are removed.
 - **Memory on a small host:** the agent keeps `AGENT_IDLE_PROCESSES` (1) meeting processes waiting and does not
   start the framework's local end-of-turn model (`AGENT_LOCAL_TURN_DETECTOR=false`; turns are decided by AuMeet).
   Each Node process has a heap limit below its container limit (`SERVER_HEAP_MB` 700, `WORKER_HEAP_MB` 550,
