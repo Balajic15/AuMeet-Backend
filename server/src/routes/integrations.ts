@@ -1,4 +1,4 @@
-import { Router, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -93,7 +93,17 @@ router.get('/zoom/start', requireAuth, (req, res) => {
   res.redirect(zoomAuthorizeUrl(state));
 });
 
-router.get('/zoom/callback', requireAuth, async (req, res) => {
+// Zoom came back on ZOOM_REDIRECT_URL's host (e.g. 127.0.0.1, as Zoom refuses "localhost"): continue on
+// PUBLIC_API_URL's host, the one the browser holds the session and state cookies for.
+function toAppHost(req: Request, res: Response, next: NextFunction) {
+  const app = new URL(env.PUBLIC_API_URL);
+  if (env.ZOOM_REDIRECT_URL && req.get('host') !== app.host && req.get('host') === new URL(env.ZOOM_REDIRECT_URL).host) {
+    return res.redirect(`${app.origin}${req.originalUrl}`);
+  }
+  next();
+}
+
+router.get('/zoom/callback', toAppHost, requireAuth, async (req, res) => {
   res.clearCookie(STATE_COOKIE, { path: '/api/integrations' });
   if (req.query['error']) return back(res, { integration: 'zoom', error: 'Zoom access was not granted' });
   try {

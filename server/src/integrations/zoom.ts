@@ -24,7 +24,8 @@ interface ZoomSecret {
 
 export const zoomConfigured = () => !!(env.ZOOM_CLIENT_ID && env.ZOOM_CLIENT_SECRET);
 
-export const zoomCallbackUrl = () => `${env.PUBLIC_API_URL.replace(/\/$/, '')}/api/integrations/zoom/callback`;
+export const zoomCallbackUrl = () =>
+  env.ZOOM_REDIRECT_URL ?? `${env.PUBLIC_API_URL.replace(/\/$/, '')}/api/integrations/zoom/callback`;
 
 export function zoomAuthorizeUrl(state: string): string {
   // Scopes are configured on the Zoom app itself; the authorize URL does not list them.

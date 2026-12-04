@@ -101,6 +101,10 @@ const EnvSchema = z.object({
   // behalf of a user who connected Zoom and is in the meeting (Zoom's "on behalf of" token).
   ZOOM_CLIENT_ID: z.string().optional(),
   ZOOM_CLIENT_SECRET: z.string().optional(),
+  // Optional: where Zoom sends the user back after consent, when it can't be PUBLIC_API_URL. Zoom refuses
+  // "localhost" redirect URLs, so locally this is http://127.0.0.1:4200/api/integrations/zoom/callback; the callback
+  // then hops back to PUBLIC_API_URL, where the browser holds the session and state cookies.
+  ZOOM_REDIRECT_URL: z.string().url().optional(),
   GITHUB_CLIENT_ID: z.string().optional(),
   GITHUB_CLIENT_SECRET: z.string().optional(),
 });
