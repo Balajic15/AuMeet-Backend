@@ -20,7 +20,7 @@ const Job = z.object({
 });
 export type ZoomJob = z.infer<typeof Job>;
 
-export type StatusReport = 'waiting_permission' | 'in_meeting' | 'ended' | 'failed';
+export type StatusReport = 'waiting_host' | 'waiting_room' | 'waiting_permission' | 'in_meeting' | 'ended' | 'failed';
 
 const Live = z.object({
   leave: z.boolean(),

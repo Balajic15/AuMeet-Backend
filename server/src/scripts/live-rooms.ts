@@ -16,7 +16,7 @@ try {
   const recent = new Date(Date.now() - 2 * 60_000);
   const zoom = await MeetingModel.find({
     platform: 'zoom',
-    'zoom.bot.status': { $in: ['joining', 'waiting_permission', 'in_meeting', 'leaving'] },
+    'zoom.bot.status': { $in: ['joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting', 'leaving'] },
     'zoom.bot.updatedAt': { $gt: recent },
   })
     .select({ code: 1, title: 1 })

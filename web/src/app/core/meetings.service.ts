@@ -77,10 +77,11 @@ export interface Meeting {
 }
 
 /**
- * Maaya in a Zoom meeting: idle → requested (sent) → joining → waiting_permission (the host must allow recording)
+ * Maaya in a Zoom meeting: idle → requested (sent) → joining → [waiting_host (meeting not started) | waiting_room
+ * (someone must admit her)] → waiting_permission (the host must allow recording)
  * → in_meeting → ended; leaving = asked to leave; failed = see error.
  */
-export type ZoomBotStatus = 'idle' | 'requested' | 'joining' | 'waiting_permission' | 'in_meeting' | 'leaving' | 'ended' | 'failed';
+export type ZoomBotStatus = 'idle' | 'requested' | 'joining' | 'waiting_host' | 'waiting_room' | 'waiting_permission' | 'in_meeting' | 'leaving' | 'ended' | 'failed';
 
 export interface ZoomInfo {
   meetingNumber: string;

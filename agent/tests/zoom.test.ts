@@ -233,6 +233,32 @@ describe('a Zoom session', () => {
     expect(calls.map((c) => c.status)).toEqual(['waiting_permission', 'in_meeting', 'in_meeting', 'ended']);
   });
 
+  it('reports waiting for the host / in the waiting room, keeps reporting while she waits, and leaves if asked then', async () => {
+    const native = fakeNative();
+    // waiting_host, waiting_room, then a heartbeat (still in the waiting room) that says the host pressed Leave.
+    const { api, calls } = fakeApi([{ leave: false, issuesAt: 0 }, { leave: false, issuesAt: 0 }, { leave: true, issuesAt: 0 }]);
+    const logged: string[] = [];
+    const s = runZoomSession(job, {
+      api,
+      vad: {} as never,
+      startNative: () => native as unknown as NativeBot,
+      runMeeting: async () => {},
+      log: (msg, extra) => logged.push(`${msg} ${String(extra?.['status'] ?? extra?.['ok'] ?? '')}`),
+      heartbeatMs: 5,
+      leaveGraceMs: 10,
+    });
+    native.emit({ event: 'auth', ok: true, code: 0 });
+    native.emit({ event: 'status', status: 'connecting' });
+    native.emit({ event: 'status', status: 'waiting_host' });
+    native.emit({ event: 'status', status: 'waiting_room' });
+    await vi.waitFor(() => expect(native.leaves).toBe(1));
+    native.exit(0);
+    expect(await s.done).toEqual({ status: 'ended' });
+    expect(calls.map((c) => c.status)).toEqual(['waiting_host', 'waiting_room', 'waiting_room', 'ended']);
+    // Every step of the join is in the log.
+    expect(logged).toEqual(expect.arrayContaining(['zoom auth true', 'zoom status connecting', 'zoom status waiting_host', 'zoom status waiting_room']));
+  });
+
   it('gives up with a readable reason when nobody lets Maaya in', async () => {
     const native = fakeNative();
     const { api, calls } = fakeApi();

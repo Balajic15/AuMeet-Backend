@@ -1,14 +1,15 @@
 import type { VAD } from '@livekit/agents';
 import type { MeetingRoom } from '../room/types.js';
 import { ZoomRoom } from '../room/zoom.js';
-import { joinConfig, type BotApi, type ZoomJob } from './api.js';
+import { joinConfig, type BotApi, type StatusReport, type ZoomJob } from './api.js';
 import type { NativeBot } from './native.js';
 import type { BotEvent, JoinConfig } from './protocol.js';
 
 /*
  * One Zoom meeting for Maaya, start to finish:
  *  1. start the Zoom program (it joins with the inviter's "on behalf of" token) and the meeting (meeting.ts) on it;
- *  2. report progress to AuMeet – waiting for the host to allow recording, in the meeting – and on every heartbeat
+ *  2. report progress to AuMeet – waiting for the meeting to start, in Zoom's waiting room, waiting for the host to
+ *     allow recording, in the meeting – and on every heartbeat (also while waiting)
  *     learn whether the host pressed "Leave", their settings, and Jira changes from the panel;
  *  3. end: Zoom ended the meeting, the host asked, nobody let Maaya in within the join timeout, everyone left, or
  *     the program died. Then the meeting finishes its work (last words, final notes, transcript complete) and the
@@ -74,7 +75,7 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
     timers.push(kill);
   };
 
-  const report = async (status: 'waiting_permission' | 'in_meeting') => {
+  const report = async (status: Exclude<StatusReport, 'ended' | 'failed'>) => {
     if (leaving) return;
     try {
       const live = await d.api.status(job.code, status);
@@ -86,16 +87,33 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
     }
   };
 
+  // Until she is in the call, the latest waiting state is reported on every heartbeat too, so the host sees where
+  // she is and "Ask Maaya to leave" works while she waits.
+  let waiting: Exclude<StatusReport, 'ended' | 'failed' | 'in_meeting'> | null = null;
+  const wait = (status: NonNullable<typeof waiting>) => {
+    waiting = status;
+    void report(status);
+    if (!beat) {
+      beat = setInterval(() => void report(inMeeting ? 'in_meeting' : (waiting ?? 'waiting_permission')), heartbeatMs);
+      timers.push(beat);
+    }
+  };
+
   native.onEvent((e: BotEvent) => {
     if (e.event === 'log') return d.log(`zoom: ${e.msg}`, { level: e.level });
+    // Every step of the join is in the log: where she got stuck is the first question when she does.
+    if (e.event === 'auth' || e.event === 'status') d.log(`zoom ${e.event}`, { code: job.code, ...e });
     if (e.event === 'auth' && !e.ok) return leave({ status: 'failed', error: `Zoom refused the app's credentials (code ${e.code})` }, 'auth failed');
     if (e.event !== 'status') return;
-    if (e.status === 'waiting_permission') void report('waiting_permission');
-    else if (e.status === 'in_meeting' && !inMeeting) {
+    if (inMeeting && e.status !== 'ended' && e.status !== 'failed') return;
+    if (e.status === 'waiting_host' || e.status === 'waiting_room' || e.status === 'waiting_permission') wait(e.status);
+    else if (e.status === 'in_meeting') {
       inMeeting = true;
       void report('in_meeting');
-      beat = setInterval(() => void report('in_meeting'), heartbeatMs);
-      timers.push(beat);
+      if (!beat) {
+        beat = setInterval(() => void report('in_meeting'), heartbeatMs);
+        timers.push(beat);
+      }
     } else if (e.status === 'ended') result ??= { status: 'ended' };
     else if (e.status === 'failed') {
       result ??= { status: 'failed', error: (e.reason && REASONS[e.reason]) || e.reason || `Could not join the Zoom call (code ${e.code ?? '?'})` };

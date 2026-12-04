@@ -522,6 +522,8 @@ export class Dashboard {
     switch (m.zoom?.bot.status) {
       case 'requested': return 'Maaya on her way';
       case 'joining': return 'Maaya joining';
+      case 'waiting_host': return 'Maaya waiting for the host to start the meeting';
+      case 'waiting_room': return 'Admit Maaya from the waiting room';
       case 'waiting_permission': return 'Allow recording for Maaya';
       case 'in_meeting': return 'Maaya in the call';
       case 'leaving': return 'Maaya leaving';
@@ -533,7 +535,7 @@ export class Dashboard {
 
   /** Maaya is on her way into (or out of) a Zoom call: refresh until she has settled. */
   protected maayaBusy(m: Meeting): boolean {
-    return ['requested', 'joining', 'waiting_permission', 'in_meeting', 'leaving'].includes(m.zoom?.bot.status ?? '');
+    return ['requested', 'joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting', 'leaving'].includes(m.zoom?.bot.status ?? '');
   }
 
   private zoomTimer: ReturnType<typeof setTimeout> | null = null;

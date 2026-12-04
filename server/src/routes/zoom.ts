@@ -83,7 +83,7 @@ router.post('/meetings/:code/send', async (req, res) => {
   if (m.status === 'ended') throw gone('This meeting has ended');
   if (m.settings?.aiEnabled === false) throw conflict('The AI is turned off for this meeting');
   if (!(await zoomReady(req.auth!.sub))) throw conflict('Connect your Zoom account in Settings first');
-  const busy = ['requested', 'joining', 'waiting_permission', 'in_meeting'];
+  const busy = ['requested', 'joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting'];
   if (!busy.includes(m.zoom?.bot?.status ?? 'idle')) {
     await MeetingModel.updateOne(
       { _id: m._id },
@@ -97,7 +97,7 @@ router.post('/meetings/:code/leave', async (req, res) => {
   const m = await hostedZoomMeeting(String(req.params.code), req.auth!.sub);
   const status = m.zoom?.bot?.status ?? 'idle';
   // Not claimed yet: cancel outright. In the call: the bot sees `leaving` on its next report and hangs up.
-  const next = status === 'requested' ? 'idle' : ['joining', 'waiting_permission', 'in_meeting'].includes(status) ? 'leaving' : status;
+  const next = status === 'requested' ? 'idle' : ['joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting'].includes(status) ? 'leaving' : status;
   if (next !== status) await MeetingModel.updateOne({ _id: m._id }, { $set: { 'zoom.bot.status': next, 'zoom.bot.updatedAt': new Date() } });
   res.json({ meeting: toPublicMeeting((await MeetingModel.findById(m._id))!) });
 });

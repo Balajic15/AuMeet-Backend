@@ -15,7 +15,8 @@ import { defaultBehaviour, resolve } from './aiBehaviour.js';
  *            in `joining` for CLAIM_STALE_MS (crashed bot) can be claimed again.
  *  tokens  – LiveKit tokens for the bridge: one hidden listener (hears Maaya, dispatches the AI) and one per Zoom
  *            participant, so the AI hears each person on their own track, as in an AuMeet room.
- *  status  – what the bot reports (waiting for recording permission, in the meeting, ended, failed); the answer
+ *  status  – what the bot reports (waiting for the host / in the waiting room / for recording permission, in the
+ *            meeting, ended, failed); the answer
  *            says whether the host asked Maaya to leave.
  * Zoom participants are not AuMeet accounts: identities are `zoom:<id>`, role guest – they can talk to Maaya, but
  * Jira changes need the AuMeet panel (services/issues.ts → authorizeApproval).
@@ -23,9 +24,9 @@ import { defaultBehaviour, resolve } from './aiBehaviour.js';
 
 const CLAIM_STALE_MS = 5 * 60_000;
 /** Bot states in which it may mint bridge tokens. */
-const ACTIVE: ZoomBotStatus[] = ['joining', 'waiting_permission', 'in_meeting'];
+const ACTIVE: ZoomBotStatus[] = ['joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting'];
 /** What a bot may report. */
-export const BOT_REPORTS = ['waiting_permission', 'in_meeting', 'ended', 'failed'] as const;
+export const BOT_REPORTS = ['waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting', 'ended', 'failed'] as const;
 export type BotReport = (typeof BOT_REPORTS)[number];
 
 export interface ZoomJob {
@@ -175,6 +176,6 @@ export async function zoomCallIsLive(code: string, now = Date.now()): Promise<bo
   const m = await MeetingModel.findOne({ code }).select({ platform: 1, zoom: 1 }).lean();
   if (!m || m.platform !== 'zoom') return null;
   const bot = m.zoom?.bot;
-  const active = ['joining', 'waiting_permission', 'in_meeting', 'leaving'].includes(bot?.status ?? '');
+  const active = ([...ACTIVE, 'leaving'] as string[]).includes(bot?.status ?? '');
   return active && !!bot?.updatedAt && now - new Date(bot.updatedAt).getTime() < 2 * 60_000;
 }

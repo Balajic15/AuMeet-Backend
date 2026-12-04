@@ -11,10 +11,11 @@ export const AI_REPLY_MODES = ['named', 'any'] as const;
 export const MEETING_PLATFORMS = ['aumeet', 'zoom'] as const;
 /**
  * Maaya in a Zoom call: idle → requested (host pressed "Send Maaya") → joining (a bot claimed it) →
+ * [waiting_host (the meeting has not started) | waiting_room (someone must admit her)] →
  * waiting_permission (in the call, waiting for the host to allow recording) → in_meeting → ended;
  * leaving = the host asked it to leave; failed = see `error`.
  */
-export const ZOOM_BOT_STATUSES = ['idle', 'requested', 'joining', 'waiting_permission', 'in_meeting', 'leaving', 'ended', 'failed'] as const;
+export const ZOOM_BOT_STATUSES = ['idle', 'requested', 'joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting', 'leaving', 'ended', 'failed'] as const;
 export type ZoomBotStatus = (typeof ZOOM_BOT_STATUSES)[number];
 export type AiReplyMode = (typeof AI_REPLY_MODES)[number];
 

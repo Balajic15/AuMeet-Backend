@@ -137,6 +137,24 @@ describe('Zoom connection', () => {
     expect(after.refreshToken).toBe('ref-2');
   });
 
+  it('with ZOOM_REDIRECT_URL (Zoom refuses "localhost"), the callback on that host continues on the app host', async () => {
+    const { env } = await import('../src/config/env.js');
+    const { zoomAuthorizeUrl } = await import('../src/integrations/zoom.js');
+    const appOrigin = new URL(env.PUBLIC_API_URL).origin;
+    env.ZOOM_REDIRECT_URL = 'http://127.0.0.1:4200/api/integrations/zoom/callback';
+    try {
+      expect(new URL(zoomAuthorizeUrl('st')).searchParams.get('redirect_uri')).toBe(env.ZOOM_REDIRECT_URL);
+      const hop = await request(app).get('/api/integrations/zoom/callback?code=c1&state=s1').set('host', '127.0.0.1:4200');
+      expect(hop.status).toBe(302);
+      expect(hop.headers['location']).toBe(`${appOrigin}/api/integrations/zoom/callback?code=c1&state=s1`);
+      // On the app host itself it is the normal callback (here: no session, so 401).
+      const own = await request(app).get('/api/integrations/zoom/callback?code=c1&state=s1').set('host', new URL(env.PUBLIC_API_URL).host);
+      expect(own.status).toBe(401);
+    } finally {
+      delete env.ZOOM_REDIRECT_URL;
+    }
+  });
+
   it('shows Zoom in the integrations list without secrets', async () => {
     const u = await user('host@acme.dev', 'Hana');
     zoomApi();
@@ -209,7 +227,13 @@ describe('Maaya in a Zoom meeting', () => {
     expect(JSON.parse(pp.metadata)).toMatchObject({ role: 'guest', userId: null });
     expect((await internal('/zoom/token', { botId: 'bot-2', code })).status).toBe(409);
 
-    const live = (await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body;
+    // Before she is in the call: the host sees where she waits; the meeting is not live yet.
+    for (const status of ['waiting_host', 'waiting_room'] as const) {
+      expect((await internal('/zoom/status', { botId: 'bot-1', code, status })).body.leave).toBe(false);
+      expect((await request(app).get(`/api/meetings/${code}`)).body.meeting).toMatchObject({ status: 'idle', zoom: { bot: { status } } });
+    }
+
+    const live =(await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body;
     expect(live).toMatchObject({ leave: false, settings: { aiProactive: true, aiReplyMode: 'named', aiFacilitator: false, prepVersion: expect.any(Number) }, issuesAt: 0 });
     const during = (await request(app).get(`/api/meetings/${code}`)).body.meeting;
     expect(during).toMatchObject({ status: 'live', zoom: { bot: { status: 'in_meeting' } } });
