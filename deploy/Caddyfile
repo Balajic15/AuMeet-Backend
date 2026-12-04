@@ -11,4 +11,14 @@
 	reverse_proxy web:80 {
 		header_up X-Forwarded-Proto https
 	}
+
+	# The app is stopped (off hours: deploy/schedule.sh) or not reachable: say so instead of a bare 502.
+	handle_errors {
+		@down expression `{http.error.status_code} in [502, 503, 504]`
+		handle @down {
+			header Content-Type "text/html; charset=utf-8"
+			header Cache-Control "no-store"
+			respond `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AuMeet</title></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;background:#f7f7f8;color:#222"><p style="font-size:1.2rem;text-align:center;padding:1rem">The Server is currently down. Please check again later.</p></body></html>` 503
+		}
+	}
 }
