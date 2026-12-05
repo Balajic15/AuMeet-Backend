@@ -145,4 +145,19 @@ describe('noise is not someone still talking', () => {
     gate.speechEnd('ravi');
     expect(answered).toBe(1);
   });
+
+  it('knows whether anyone is really talking – voice with words, not noise alone', () => {
+    let now = 0;
+    const gate = new TurnGate({ pauseMs: () => 1800, noWordsMs: () => 1500, now: () => now, setTimer: () => null, clearTimer: () => {} });
+    expect(gate.someoneTalking()).toBe(false);
+    gate.speechStart('asha');
+    gate.words('asha');
+    expect(gate.someoneTalking()).toBe(true);
+    now = 2000; // voice activity, but no words for 2 s: a noisy microphone
+    expect(gate.someoneTalking()).toBe(false);
+    gate.words('asha');
+    expect(gate.someoneTalking()).toBe(true);
+    gate.speechEnd('asha');
+    expect(gate.someoneTalking()).toBe(false);
+  });
 });

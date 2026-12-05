@@ -29,7 +29,7 @@ import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
 import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction } from './prompts.js';
-import { greetInstruction } from './prompts.js';
+import { farewellInstruction, greetInstruction } from './prompts.js';
 import { ReplyQueue } from './replyqueue.js';
 import { getAssistantName, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink, type Utterance } from './transcript.js';
 import { SharedDeviceVoices } from './voices.js';
@@ -72,6 +72,9 @@ function pairedToolCalls<T extends { items: Array<{ type: string; callId?: strin
 }
 const screenAllowed = (p: Person) => p.screenAi && p.transcribe;
 const cameraAllowed = (p: Person) => p.cameraAi && p.transcribe;
+
+/** A goodbye waits at most this long for someone to finish talking (the host asked her to leave: she goes soon). */
+const FAREWELL_QUIET_MS = 3000;
 
 /** Below the voice plugin's 5-minute connection lifetime (Cartesia): an older connection is replaced before a reply. */
 const VOICE_CONNECTION_FRESH_MS = 4 * 60_000;
@@ -779,6 +782,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       present: presentNames,
       agentIdle,
       speak: (message, d) => {
+        if (leavingCall) return;
         // Composed before someone joined (from what the room could hear then): not said.
         if (preparedFor !== roomGeneration) {
           logger.info({ intent: d.intent }, 'remark dropped: the people in the room changed while it was prepared');
@@ -970,9 +974,30 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     /** The language of each person's latest words (a reply uses the language of the whole turn). */
     const languageBy = new Map<string, string>();
 
-    // Spoken replies, one at a time, each to its person by name (replyqueue.ts).
-    const replies = new ReplyQueue({ idle: agentIdle, waitUntilIdle, onError: (err) => logger.warn({ err }, 'queued reply failed') });
-    const queueReply = (identity: string, start: () => voice.SpeechHandle | null | undefined) => replies.add(identity, start);
+    /** Asked to leave the call: from now on she says nothing but her goodbye. */
+    let leavingCall = false;
+    /**
+     * Nobody may be talking when the AI starts to speak – not the person it answers (the turn gate saw to that) and
+     * not anyone else. Waits until the room is quiet, at most `maxMs`; after that it goes ahead (counted, so it shows
+     * if this ever happens).
+     */
+    const waitForQuiet = async (maxMs = (behaviour as Behaviour | null)?.voice?.maxTurnWaitMs ?? 8000) => {
+      if (!turnGate.someoneTalking()) return;
+      voiceMeter.note('reply_waited_for_quiet');
+      const until = Date.now() + maxMs;
+      while (turnGate.someoneTalking()) {
+        if (Date.now() >= until) {
+          voiceMeter.note('reply_over_speech');
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
+
+    // Spoken replies, one at a time, each to its person by name (replyqueue.ts), never over someone talking.
+    const replies = new ReplyQueue({ idle: agentIdle, waitUntilIdle, waitForQuiet: () => waitForQuiet(), onError: (err) => logger.warn({ err }, 'queued reply failed') });
+    const queueReply = (identity: string, start: () => voice.SpeechHandle | null | undefined) =>
+      !leavingCall && replies.add(identity, () => (leavingCall ? null : start()));
 
     /** The issue workflow, one step at a time in the order people spoke; results kept per line (see jira_issue). */
     let deskChain: Promise<unknown> = Promise.resolve();
@@ -1056,6 +1081,8 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
 
       // A reply to this person is already waiting for the end of their turn: this line is part of that turn.
       if (turnGate.pending(p.identity)) {
+        // A pause did not end their turn (the reply waits for all of it).
+        voiceMeter.note('turn_continued');
         turnGate.utterance(p.identity, text);
         return;
       }
@@ -1296,6 +1323,26 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     let emptyTimer: NodeJS.Timeout | null = null;
 
     const humansPresent = () => humans().length > 0;
+
+    /**
+     * The host pressed "Ask Maaya to leave": she stops what she is saying, lets whoever is talking finish (briefly),
+     * says goodbye in the meeting's language – in her own words – and the room leaves once it has been heard.
+     */
+    room.setFarewell?.(async () => {
+      leavingCall = true;
+      if (!behaviour || !humansPresent()) return;
+      try {
+        await session.interrupt().await;
+      } catch {
+        /* nothing to interrupt */
+      }
+      await waitForQuiet(FAREWELL_QUIET_MS);
+      voiceOut.updateOptions({ language: voiceLanguage(lastLanguage) });
+      voiceMeter.replyRequested('farewell');
+      logger.info('saying goodbye before leaving');
+      const h = session.generateReply({ instructions: farewellInstruction(languageName(lastLanguage)), allowInterruptions: false });
+      await h.waitForPlayout();
+    });
 
     /**
      * Greetings: when the AI joins it says hello to everyone present; someone who arrives before the conversation has

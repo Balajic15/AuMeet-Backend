@@ -133,6 +133,15 @@ export class TurnGate {
     this.evaluate(id);
   }
 
+  /**
+   * Someone is really talking right now: voice activity WITH words recently (noise, typing or breathing alone –
+   * no words for noWordsMs – does not count). A reply must not start over them.
+   */
+  someoneTalking(): boolean {
+    for (const p of this.people.values()) if (p.speaking && !this.wordless(p)) return true;
+    return false;
+  }
+
   /** A reply is waiting for this person to finish. */
   pending(id: string): boolean {
     return !!this.people.get(id)?.pending;

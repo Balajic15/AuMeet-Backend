@@ -31,6 +31,10 @@ const FRAME_SAMPLES = (ZOOM_SPEAK_RATE * FRAME_MS) / 1000;
 const DEFAULT_LEAD_MS = 80;
 /** The pacer looks every 10 ms (it sends by the clock, not by counting ticks). */
 const TICK_MS = 10;
+/** The longest a goodbye may take before Maaya leaves anyway (a stuck model must not keep her in the call). */
+export const FAREWELL_MAX_MS = 12_000;
+/** After the goodbye's last frame is sent: let Zoom play what it still holds before leaving cuts it off. */
+const FAREWELL_TAIL_MS = 400;
 
 /** One person's audio: frames from Zoom, resampled to the listener's rate, as a stream that can be reopened. */
 class AudioFeed {
@@ -270,6 +274,9 @@ export interface ZoomRoomDeps {
   info: MeetingInfo;
   sessionId: string;
   native: NativeBot;
+  /** Tests shorten these. */
+  farewellMaxMs?: number;
+  farewellTailMs?: number;
 }
 
 export class ZoomRoom implements MeetingRoom {
@@ -287,11 +294,22 @@ export class ZoomRoom implements MeetingRoom {
   private lastIssuesAt = 0;
   private lastSettings = '';
   private readonly logger = log();
+  private farewell: (() => Promise<void>) | null = null;
+  private leaving = false;
+  private reconnecting = false;
+  private readonly farewellMaxMs: number;
+  private readonly farewellTailMs: number;
 
   constructor(d: ZoomRoomDeps) {
     this.info = d.info;
     this.sessionId = d.sessionId;
     this.native = d.native;
+    this.farewellMaxMs = d.farewellMaxMs ?? FAREWELL_MAX_MS;
+    this.farewellTailMs = d.farewellTailMs ?? FAREWELL_TAIL_MS;
+  }
+
+  setFarewell(say: () => Promise<void>): void {
+    this.farewell = say;
   }
 
   static identity(zoomUserId: number): string {
@@ -344,6 +362,16 @@ export class ZoomRoom implements MeetingRoom {
       } else if (e.event === 'chat') {
         const p = this.members.get(e.from) ?? this.addPerson(e.from, e.name);
         h.chat(p, e.text);
+      } else if (e.event === 'voice_lost') {
+        h.playoutGap?.({ kind: 'refused', ms: e.ms });
+      } else if (e.event === 'reconnecting') {
+        this.reconnecting = true;
+        this.logger.warn({ meeting: this.info.meetingCode }, 'Zoom connection lost – Zoom is restoring it');
+      } else if (e.event === 'status' && e.status === 'in_meeting' && this.reconnecting) {
+        // Back in the same call: the native program has set up audio again; the meeting carries on as it was.
+        this.reconnecting = false;
+        this.logger.info({ meeting: this.info.meetingCode }, 'Zoom connection restored');
+        h.reconnected();
       }
     });
   }
@@ -426,10 +454,29 @@ export class ZoomRoom implements MeetingRoom {
     this.shutdownCallbacks.push(cb);
   }
 
-  /** The meeting is over for Maaya: leave the Zoom call (the session ends when the program exits). */
-  shutdown(reason: string): void {
-    this.logger.info({ reason, meeting: this.info.meetingCode }, 'leaving the Zoom call');
-    this.native.leave();
+  /**
+   * The meeting is over for Maaya: leave the Zoom call (the session ends when the program exits). With `farewell`
+   * (the host pressed "Ask Maaya to leave") she first says goodbye – at most farewellMaxMs, so a slow or failing
+   * model never keeps her in the call – and leaves once it has been heard.
+   */
+  shutdown(reason: string, opts: { farewell?: boolean } = {}): void {
+    if (this.leaving) return;
+    this.leaving = true;
+    this.logger.info({ reason, meeting: this.info.meetingCode, farewell: !!opts.farewell }, 'leaving the Zoom call');
+    const say = opts.farewell && this.output ? this.farewell : null;
+    if (!say) return this.native.leave();
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), this.farewellMaxMs)));
+    void Promise.race([say().then(() => 'said' as const), limit])
+      .then(async (how) => {
+        if (how === 'said') await new Promise((r) => setTimeout(r, this.farewellTailMs));
+        else this.logger.warn({ meeting: this.info.meetingCode }, 'goodbye took too long – leaving anyway');
+      })
+      .catch((err) => this.logger.warn({ err }, 'could not say goodbye'))
+      .finally(() => {
+        clearTimeout(timer);
+        this.native.leave();
+      });
   }
 
   /** After the call: let the meeting finish its work (last words, final notes, transcript complete). Once. */

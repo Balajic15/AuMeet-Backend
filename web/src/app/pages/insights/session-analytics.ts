@@ -29,6 +29,7 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
                 <span class="v">{{ secs(v.p50Ms) }}</span><span class="l">Typical response time</span></div>
               <div class="tile" title="9 in 10 replies started faster than this"><span class="v">{{ secs(v.p90Ms) }}</span><span class="l">Slowest 10%</span></div>
               <div class="tile" title="19 in 20 replies started faster than this (p95)"><span class="v">{{ secs(v.p95Ms ?? null) }}</span><span class="l">Slowest 5%</span></div>
+              <div class="tile" title="99 in 100 replies started faster than this (p99)"><span class="v">{{ secs(v.p99Ms ?? null) }}</span><span class="l">Slowest 1%</span></div>
               <div class="tile" title="Noticing they stopped and deciding to answer"><span class="v">{{ secs(v.decideP50Ms) }}</span><span class="l">Deciding</span></div>
               <div class="tile" title="End of their speech → its final transcript (part of deciding)"><span class="v">{{ secs(v.sttP50Ms ?? null) }}</span><span class="l">Speech-to-text</span></div>
               <div class="tile" title="The model's time to its first words"><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span><span class="l">Model</span></div>
@@ -39,6 +40,8 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
               @if (v.playout; as g) {
                 <div class="tile" title="Moments the AI's voice had nothing to play: sent late (with the total silence), or the voice not producing audio fast enough">
                   <span class="v">{{ g.late + g.starved }}</span><span class="l">Voice gaps ({{ g.lateMs }} ms late, {{ g.starved }} waiting)</span></div>
+                <div class="tile" title="The AI's voice that Zoom did not take (its microphone off, an error): never heard">
+                  <span class="v">{{ g.refusedMs ?? 0 }} ms</span><span class="l">Voice lost</span></div>
               }
               <div class="tile"><span class="v">{{ v.replies }}</span><span class="l">Spoken replies</span></div>
             </div>

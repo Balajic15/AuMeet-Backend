@@ -30,4 +30,16 @@ describe('replies to several people', () => {
     await q.drained();
     expect(said).toEqual(['b']);
   });
+
+  it('never starts a reply while someone is talking: it waits for the room to be quiet', async () => {
+    const said: string[] = [];
+    let quiet!: () => void;
+    const q = new ReplyQueue({ idle: () => true, waitUntilIdle: async () => true, waitForQuiet: () => new Promise<void>((r) => (quiet = r)) });
+    q.add('ravi', () => (said.push('ravi'), { waitForPlayout: async () => {} }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(said).toEqual([]); // someone else is still talking
+    quiet();
+    await q.drained();
+    expect(said).toEqual(['ravi']);
+  });
 });

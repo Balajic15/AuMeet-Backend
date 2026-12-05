@@ -181,6 +181,7 @@ export interface VoiceFeel {
   p90Ms: number | null;
   /** Older meetings were measured before p95 existed. */
   p95Ms?: number | null;
+  p99Ms?: number | null;
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;
@@ -189,7 +190,7 @@ export interface VoiceFeel {
   /** End of speech → its final transcript (median). */
   sttP50Ms?: number | null;
   /** Gaps in the AI's voice during playback (Zoom). */
-  playout?: { late: number; lateMs: number; starved: number };
+  playout?: { late: number; lateMs: number; starved: number; refused?: number; refusedMs?: number };
   slow?: number;
   interrupted: number;
   interruptedAfterP50Ms: number | null;
@@ -223,6 +224,7 @@ export function voiceSummary(sessions: Array<{ voice: VoiceFeel | null }>) {
     p90Ms: v.length ? Math.max(...v.map((x) => x.p90Ms ?? 0)) || null : null,
     // Per-meeting p95s, worst meeting (the raw samples are not kept across meetings).
     p95Ms: v.length ? Math.max(...v.map((x) => x.p95Ms ?? 0)) || null : null,
+    p99Ms: v.length ? Math.max(...v.map((x) => x.p99Ms ?? 0)) || null : null,
     decideP50Ms: median(v.filter((x) => x.decideP50Ms !== null).map((x) => x.decideP50Ms!)),
     speakP50Ms: median(v.filter((x) => x.speakP50Ms !== null).map((x) => x.speakP50Ms!)),
     llmP50Ms: median(v.filter((x) => x.llmP50Ms !== null && x.llmP50Ms !== undefined).map((x) => x.llmP50Ms!)),
@@ -232,6 +234,8 @@ export function voiceSummary(sessions: Array<{ voice: VoiceFeel | null }>) {
       late: v.reduce((a, x) => a + (x.playout?.late ?? 0), 0),
       lateMs: v.reduce((a, x) => a + (x.playout?.lateMs ?? 0), 0),
       starved: v.reduce((a, x) => a + (x.playout?.starved ?? 0), 0),
+      refused: v.reduce((a, x) => a + (x.playout?.refused ?? 0), 0),
+      refusedMs: v.reduce((a, x) => a + (x.playout?.refusedMs ?? 0), 0),
     },
     slow: v.reduce((a, x) => a + (x.slow ?? 0), 0),
     interrupted: v.reduce((a, x) => a + x.interrupted, 0),

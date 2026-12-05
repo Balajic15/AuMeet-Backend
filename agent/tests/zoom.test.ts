@@ -259,6 +259,72 @@ describe('a Zoom call as a meeting room', () => {
   });
 });
 
+describe('leaving a Zoom call', () => {
+  const info = { meetingCode: 'abc-defg-hij', title: 'Sync', proactive: true };
+  /** Enough of a voice session for the room to wire its output. */
+  const fakeSession = () => ({ output: { audio: null as unknown }, start: async () => {} }) as never;
+
+  it('says goodbye first when the host asks her to leave, and leaves once it has been heard', async () => {
+    const native = fakeNative();
+    const room = new ZoomRoom({ info, sessionId: 'ZM_1', native: native as unknown as NativeBot, farewellTailMs: 0 });
+    await room.connect(recorder().h);
+    await room.startSession(fakeSession(), {} as never);
+    let said = 0;
+    let heard!: () => void;
+    room.setFarewell(() => new Promise<void>((r) => ((said += 1), (heard = r))));
+    room.shutdown('the host asked Maaya to leave', { farewell: true });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(said).toBe(1);
+    expect(native.leaves).toBe(0); // still saying goodbye
+    heard();
+    await vi.waitFor(() => expect(native.leaves).toBe(1));
+    room.shutdown('asked again');
+    expect(native.leaves).toBe(1); // once
+    await room.finish();
+  });
+
+  it('leaves anyway when the goodbye takes too long or fails', async () => {
+    for (const say of [() => new Promise<void>(() => {}), () => Promise.reject(new Error('model down'))]) {
+      const native = fakeNative();
+      const room = new ZoomRoom({ info, sessionId: 'ZM_1', native: native as unknown as NativeBot, farewellMaxMs: 30, farewellTailMs: 0 });
+      await room.connect(recorder().h);
+      await room.startSession(fakeSession(), {} as never);
+      room.setFarewell(say);
+      room.shutdown('the host asked Maaya to leave', { farewell: true });
+      await vi.waitFor(() => expect(native.leaves).toBe(1));
+      await room.finish();
+    }
+  });
+
+  it('leaves at once when there is nothing to say goodbye with (no voice yet) or no goodbye was asked for', async () => {
+    const native = fakeNative();
+    const room = new ZoomRoom({ info, sessionId: 'ZM_1', native: native as unknown as NativeBot });
+    await room.connect(recorder().h);
+    let said = 0;
+    room.setFarewell(async () => void (said += 1));
+    room.shutdown('the host asked Maaya to leave', { farewell: true }); // not in the call with a voice yet
+    expect(native.leaves).toBe(1);
+    expect(said).toBe(0);
+  });
+
+  it('counts voice Zoom did not take, and carries on in the same meeting after Zoom reconnects', async () => {
+    const native = fakeNative();
+    const room = new ZoomRoom({ info, sessionId: 'ZM_1', native: native as unknown as NativeBot });
+    const gaps: Array<{ kind: string; ms: number }> = [];
+    let reconnected = 0;
+    const { h } = recorder();
+    await room.connect({ ...h, playoutGap: (g) => gaps.push(g), reconnected: () => void (reconnected += 1) });
+    native.emit({ event: 'voice_lost', ms: 240 });
+    expect(gaps).toEqual([{ kind: 'refused', ms: 240 }]);
+    native.emit({ event: 'status', status: 'in_meeting' }); // the first join: not a reconnect
+    expect(reconnected).toBe(0);
+    native.emit({ event: 'reconnecting' });
+    native.emit({ event: 'status', status: 'in_meeting' });
+    expect(reconnected).toBe(1);
+    expect(native.leaves).toBe(0);
+  });
+});
+
 describe('a Zoom session', () => {
   const job: ZoomJob = { code: 'abc-defg-hij', title: 'Sync', meetingNumber: '81234567890', passcode: '1', linkPwd: '', signature: 's', obfToken: 'o', botName: 'Maaya', proactive: true };
 

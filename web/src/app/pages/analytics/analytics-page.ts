@@ -105,6 +105,7 @@ const TILES: Tile[] = [
                   <div class="tile" title="End of the person's speech → the AI's voice starts (median across meetings)"><span class="l">Typical response time</span><span class="v">{{ secs(v.p50Ms) }}</span></div>
                   <div class="tile" title="The worst meeting's slowest 10% of replies"><span class="l">Slowest replies</span><span class="v">{{ secs(v.p90Ms) }}</span></div>
                   <div class="tile" title="The worst meeting's slowest 5% of replies (p95)"><span class="l">p95</span><span class="v">{{ secs(v.p95Ms ?? null) }}</span></div>
+                  <div class="tile" title="The worst meeting's slowest 1% of replies (p99)"><span class="l">p99</span><span class="v">{{ secs(v.p99Ms ?? null) }}</span></div>
                   <div class="tile" title="Noticing the person stopped and deciding to answer"><span class="l">Deciding</span><span class="v">{{ secs(v.decideP50Ms) }}</span></div>
                   <div class="tile" title="End of the person's speech → its final transcript"><span class="l">Speech-to-text</span><span class="v">{{ secs(v.sttP50Ms ?? null) }}</span></div>
                   <div class="tile" title="The model's time to its first words"><span class="l">Model</span><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span></div>
@@ -113,7 +114,7 @@ const TILES: Tile[] = [
                   <div class="tile"><span class="l">Interrupted</span><span class="v">{{ v.interrupted }}</span><span class="d">of {{ v.replies }} replies</span></div>
                   <div class="tile"><span class="l">Talked over someone</span><span class="v">{{ v.talkedOver }}</span></div>
                   @if (v.playout; as g) {
-                    <div class="tile" title="Moments the AI's voice had nothing to play"><span class="l">Voice gaps</span><span class="v">{{ g.late + g.starved }}</span><span class="d">{{ g.lateMs }} ms sent late</span></div>
+                    <div class="tile" title="Moments the AI's voice had nothing to play"><span class="l">Voice gaps</span><span class="v">{{ g.late + g.starved }}</span><span class="d">{{ g.lateMs }} ms sent late, {{ g.refusedMs ?? 0 }} ms lost</span></div>
                   }
                 </section>
                 <p class="muted">"Deciding" is noticing the person stopped and choosing to answer; "Model" is the time to its first words; "Voice" is the time to the first audio. The slow-reply limit is in Settings → AI → Voice speed.</p>

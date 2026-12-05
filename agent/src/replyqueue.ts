@@ -13,6 +13,11 @@ export interface ReplyQueueOptions {
   idle: () => boolean;
   /** Resolves once idle (true) or after `ms` (false). */
   waitUntilIdle: (ms: number) => Promise<boolean>;
+  /**
+   * Resolves when nobody in the room is talking (or after its own limit): a reply never starts over someone's
+   * speech – also not over a person other than the one it answers.
+   */
+  waitForQuiet?: () => Promise<void>;
   /** The longest one reply may take to be heard before the next one starts anyway. */
   maxPlayoutMs?: number;
   onError?: (err: unknown) => void;
@@ -36,6 +41,7 @@ export class ReplyQueue {
     this.chain = this.chain
       .then(async () => {
         if (!this.o.idle()) await this.o.waitUntilIdle(30_000);
+        await this.o.waitForQuiet?.();
         this.waiting.delete(key);
         const h = start();
         if (h) await Promise.race([h.waitForPlayout(), new Promise((r) => setTimeout(r, this.o.maxPlayoutMs ?? 60_000))]).catch(() => {});

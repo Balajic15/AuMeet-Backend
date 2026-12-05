@@ -41,8 +41,11 @@ export type VideoKind = 'screen' | 'camera';
 
 /** A gap in the AI's voice: the call had nothing to play for `ms`. */
 export interface PlayoutGap {
-  /** "late": the audio was there but was sent late; "starved": the voice had not produced it yet. */
-  kind: 'late' | 'starved';
+  /**
+   * "late": the audio was there but was sent late; "starved": the voice had not produced it yet; "refused": the call
+   * did not take it (Zoom's microphone off, an error) – lost.
+   */
+  kind: 'late' | 'starved' | 'refused';
   ms: number;
 }
 
@@ -97,5 +100,8 @@ export interface MeetingRoom {
   setVision(state: string): void;
 
   onShutdown(cb: () => Promise<void> | void): void;
-  shutdown(reason: string): void;
+  /** Leave the call. `farewell`: say goodbye first (the farewell set with setFarewell), then leave. */
+  shutdown(reason: string, opts?: { farewell?: boolean }): void;
+  /** How the AI says goodbye when asked to leave (the meeting sets it; rooms that can be asked to leave use it). */
+  setFarewell?(say: () => Promise<void>): void;
 }

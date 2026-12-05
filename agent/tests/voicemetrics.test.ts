@@ -39,12 +39,28 @@ describe('voice feel', () => {
     expect(s.sttP50Ms).toBe(350);
   });
 
+  it('reports p50, p95 and p99 of the response time, not an average', () => {
+    const c = clock();
+    const m = new VoiceMeter(c.now);
+    // 100 replies: 1 s … 100 ms steps up to 10.9 s.
+    for (let i = 0; i < 100; i++) {
+      const t = i * 100_000;
+      c.at(t); m.humanSpeechEnd('ravi');
+      c.at(t + 10); m.replyRequested('answer', 'ravi');
+      c.at(t + 1000 + i * 100); m.agentSpeaking();
+      m.agentStopped();
+    }
+    const s = m.summary();
+    expect(s).toMatchObject({ replies: 100, p50Ms: 6000, p95Ms: 10_500, p99Ms: 10_900, maxMs: 10_900 });
+  });
+
   it('counts gaps in the voice during playback', () => {
     const m = new VoiceMeter(() => 0);
     m.playoutGap({ kind: 'late', ms: 120 });
     m.playoutGap({ kind: 'late', ms: 60 });
     m.playoutGap({ kind: 'starved', ms: 0 });
-    expect(m.summary().playout).toEqual({ late: 2, lateMs: 180, starved: 1 });
+    m.playoutGap({ kind: 'refused', ms: 400 });
+    expect(m.summary().playout).toEqual({ late: 2, lateMs: 180, starved: 1, refused: 1, refusedMs: 400 });
     expect(m.takeDirty()).toBe(true);
   });
 

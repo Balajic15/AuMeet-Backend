@@ -200,7 +200,10 @@ class VirtualMic : public IZoomSDKVirtualAudioMicEvent {
 
   void heard() {
     const unsigned long was = droppedMs_.exchange(0);
-    if (was) logLine("warn", "Maaya's voice reaches Zoom again; " + std::to_string(was) + " ms were not heard");
+    if (!was) return;
+    logLine("warn", "Maaya's voice reaches Zoom again; " + std::to_string(was) + " ms were not heard");
+    // Counted by the bot (voice metrics), so "no missing audio" is measured per meeting.
+    out.event("{\"event\":\"voice_lost\",\"ms\":" + std::to_string(was) + "}");
   }
 
   std::atomic<IZoomSDKAudioRawDataSender*> sender_{nullptr};
@@ -226,6 +229,12 @@ class AudioIn : public IZoomSDKAudioRawDataDelegate {
 } audioIn;
 
 bool rawStarted = false;
+
+void stopRaw() {
+  if (!rawStarted) return;
+  if (IZoomSDKAudioRawDataHelper* helper = GetAudioRawdataHelper()) helper->unSubscribe();
+  rawStarted = false;
+}
 
 void startRaw() {
   if (rawStarted) return;
@@ -376,6 +385,14 @@ class MeetingEvents : public IMeetingServiceEvent {
       case MEETING_STATUS_WAITINGFORHOST: status("waiting_host"); break;
       case MEETING_STATUS_IN_WAITING_ROOM: status("waiting_room"); break;
       case MEETING_STATUS_INMEETING: onInMeeting(); break;
+      case MEETING_STATUS_RECONNECTING:
+        // Zoom lost the connection and is restoring it on its own. The raw audio subscription and the virtual
+        // microphone belong to the old connection: they are set up again when the meeting is back (onInMeeting →
+        // startRaw), so Maaya hears and speaks again without leaving – before, startRaw saw "already started" and
+        // she stayed in the call deaf and mute.
+        stopRaw();
+        out.event("{\"event\":\"reconnecting\"}");
+        break;
       case MEETING_STATUS_ENDED:
         status("ended", result);
         finish(0);

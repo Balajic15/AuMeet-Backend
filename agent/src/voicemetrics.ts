@@ -32,6 +32,9 @@ export interface PlayoutMetrics {
   lateMs: number;
   /** The voice had not produced the next audio yet (mid-reply). */
   starved: number;
+  /** Voice the call did not take (Zoom's microphone off, an error): lost, refusedMs in total. */
+  refused?: number;
+  refusedMs?: number;
 }
 
 export interface VoiceMetrics {
@@ -40,6 +43,7 @@ export interface VoiceMetrics {
   p50Ms: number | null;
   p90Ms: number | null;
   p95Ms: number | null;
+  p99Ms?: number | null;
   maxMs: number | null;
   decideP50Ms: number | null;
   speakP50Ms: number | null;
@@ -108,7 +112,7 @@ export class VoiceMeter {
   private counters: Record<string, number> = {};
   private lastSample: VoiceSample | null = null;
   private lastTranscript = new Map<string, number>();
-  private playout: PlayoutMetrics = { late: 0, lateMs: 0, starved: 0 };
+  private playout: Required<PlayoutMetrics> = { late: 0, lateMs: 0, starved: 0, refused: 0, refusedMs: 0 };
 
   /** A final transcript of this person's speech arrived. */
   transcribed(identity: string): void {
@@ -116,10 +120,14 @@ export class VoiceMeter {
   }
 
   /** A gap in the AI's voice (room/zoom.ts). */
-  playoutGap(gap: { kind: 'late' | 'starved'; ms: number }): void {
+  playoutGap(gap: { kind: 'late' | 'starved' | 'refused'; ms: number }): void {
+    const ms = Math.max(0, Math.round(gap.ms));
     if (gap.kind === 'late') {
       this.playout.late++;
-      this.playout.lateMs += Math.max(0, Math.round(gap.ms));
+      this.playout.lateMs += ms;
+    } else if (gap.kind === 'refused') {
+      this.playout.refused++;
+      this.playout.refusedMs += ms;
     } else this.playout.starved++;
     this.dirty = true;
   }
@@ -254,6 +262,7 @@ export class VoiceMeter {
       p50Ms: pct(total, 50),
       p90Ms: pct(total, 90),
       p95Ms: pct(total, 95),
+      p99Ms: pct(total, 99),
       maxMs: total.length ? Math.max(...total) : null,
       decideP50Ms: pct(this.samples.map((s) => s.decideMs), 50),
       speakP50Ms: pct(this.samples.map((s) => s.speakMs), 50),

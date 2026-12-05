@@ -1,6 +1,6 @@
 import type { VAD } from '@livekit/agents';
 import type { MeetingRoom } from '../room/types.js';
-import { ZoomRoom } from '../room/zoom.js';
+import { FAREWELL_MAX_MS, ZoomRoom } from '../room/zoom.js';
 import { joinConfig, type BotApi, type StatusReport, type ZoomJob } from './api.js';
 import type { NativeBot } from './native.js';
 import type { BotEvent, JoinConfig } from './protocol.js';
@@ -63,14 +63,16 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
   let beat: NodeJS.Timeout | null = null;
   const timers: NodeJS.Timeout[] = [];
 
-  const leave = (r: ZoomSessionResult, why: string) => {
+  /** `farewell`: she says goodbye first (the host asked her to leave while she is in the call). */
+  const leave = (r: ZoomSessionResult, why: string, farewell = false) => {
     result ??= r;
     if (leaving) return;
     leaving = true;
     if (beat) clearInterval(beat);
-    d.log('leaving the Zoom call', { code: job.code, why });
-    room.shutdown(why);
-    const kill = setTimeout(() => native.kill(), leaveGraceMs);
+    const goodbye = farewell && inMeeting;
+    d.log('leaving the Zoom call', { code: job.code, why, goodbye });
+    room.shutdown(why, { farewell: goodbye });
+    const kill = setTimeout(() => native.kill(), leaveGraceMs + (goodbye ? FAREWELL_MAX_MS : 0));
     kill.unref?.();
     timers.push(kill);
   };
@@ -80,7 +82,7 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
     try {
       const live = await d.api.status(job.code, status);
       if (!live) return leave({ status: 'ended' }, 'AuMeet no longer gives this meeting to this bot');
-      if (live.leave) return leave({ status: 'ended' }, 'the host asked Maaya to leave');
+      if (live.leave) return leave({ status: 'ended' }, 'the host asked Maaya to leave', true);
       room.applyLive(live);
     } catch (err) {
       d.log('could not report status', { err: String(err) });

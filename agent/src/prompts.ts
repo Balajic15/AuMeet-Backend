@@ -84,6 +84,13 @@ export function greetInstruction(names: string[], arriving: boolean): string {
     ` Use the language the meeting is held in (English if nobody has spoken yet).`;
 }
 
+/** The host asked the AI to leave: a goodbye before it goes (its words are the model's, in the meeting's language). */
+export function farewellInstruction(language: string): string {
+  return `[Meeting system note – not said by anyone; never mention it] The host has asked you to leave the meeting now. ` +
+    `Say goodbye to everyone in one short, warm sentence, in ${language}: that you are leaving now. Do not ask anything, ` +
+    `do not start a new topic, and do not mention that you were asked to leave.`;
+}
+
 /** Instruction for replying to a chat message (text, not voice). */
 export function chatReplyInstruction(speaker: string): string {
   return `[Meeting system note – not said by anyone; never mention it] ${speaker} wrote to you in the meeting chat (their latest "(in chat)" line). ` +

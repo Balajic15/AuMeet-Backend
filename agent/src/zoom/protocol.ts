@@ -44,7 +44,11 @@ export type BotEvent =
   | { event: 'user_name'; id: number; name: string }
   /** A Zoom chat message to everyone (or to Maaya). */
   | { event: 'chat'; from: number; name: string; text: string }
-  | { event: 'log'; level: 'info' | 'warn' | 'error'; msg: string };
+  | { event: 'log'; level: 'info' | 'warn' | 'error'; msg: string }
+  /** Zoom lost the connection and is restoring it (then status in_meeting again). */
+  | { event: 'reconnecting' }
+  /** Maaya's voice that Zoom did not take, reported when it takes it again (ms not heard). */
+  | { event: 'voice_lost'; ms: number };
 
 export function encodeFrame(type: number, payload: Buffer = Buffer.alloc(0)): Buffer {
   if (payload.length > MAX_FRAME_BYTES) throw new Error(`frame too large (${payload.length} bytes)`);
