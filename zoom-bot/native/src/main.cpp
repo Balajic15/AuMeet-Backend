@@ -289,6 +289,7 @@ void onInMeeting() {
 class MeetingEvents : public IMeetingServiceEvent {
  public:
   void onMeetingStatusChanged(MeetingStatus s, int result) override {
+    logLine("info", "meeting status " + std::to_string(static_cast<int>(s)) + " result " + std::to_string(result));
     switch (s) {
       case MEETING_STATUS_CONNECTING: status("connecting"); break;
       case MEETING_STATUS_WAITINGFORHOST: status("waiting_host"); break;
@@ -353,7 +354,9 @@ class AuthEvents : public IAuthServiceEvent {
   void onAuthenticationReturn(AuthResult r) override {
     bool ok = r == AUTHRET_SUCCESS;
     out.event(std::string("{\"event\":\"auth\",\"ok\":") + (ok ? "true" : "false") + ",\"code\":" + std::to_string(r) + "}");
-    if (ok) join();
+    // Join from the main loop, after this callback has returned: calling into the SDK from inside its own
+    // callback can stall the join on Linux.
+    if (ok) g_idle_add([](gpointer) -> gboolean { join(); return G_SOURCE_REMOVE; }, nullptr);
     else finish(1);
   }
   void onLoginReturnWithReason(LOGINSTATUS, IAccountInfo*, LoginFailReason) override {}

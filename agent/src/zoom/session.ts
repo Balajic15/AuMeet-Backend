@@ -87,16 +87,14 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
     }
   };
 
-  // Until she is in the call, the latest waiting state is reported on every heartbeat too, so the host sees where
-  // she is and "Ask Maaya to leave" works while she waits.
-  let waiting: Exclude<StatusReport, 'ended' | 'failed' | 'in_meeting'> | null = null;
-  const wait = (status: NonNullable<typeof waiting>) => {
-    waiting = status;
+  // Where she is, reported on every heartbeat from the start – also while Zoom is still connecting – so the host sees
+  // it and "Ask Maaya to leave" works at any point, not only once she is in the call.
+  let phase: Exclude<StatusReport, 'ended' | 'failed'> = 'joining';
+  beat = setInterval(() => void report(phase), heartbeatMs);
+  timers.push(beat);
+  const enter = (status: typeof phase) => {
+    phase = status;
     void report(status);
-    if (!beat) {
-      beat = setInterval(() => void report(inMeeting ? 'in_meeting' : (waiting ?? 'waiting_permission')), heartbeatMs);
-      timers.push(beat);
-    }
   };
 
   native.onEvent((e: BotEvent) => {
@@ -106,14 +104,10 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
     if (e.event === 'auth' && !e.ok) return leave({ status: 'failed', error: `Zoom refused the app's credentials (code ${e.code})` }, 'auth failed');
     if (e.event !== 'status') return;
     if (inMeeting && e.status !== 'ended' && e.status !== 'failed') return;
-    if (e.status === 'waiting_host' || e.status === 'waiting_room' || e.status === 'waiting_permission') wait(e.status);
+    if (e.status === 'waiting_host' || e.status === 'waiting_room' || e.status === 'waiting_permission') enter(e.status);
     else if (e.status === 'in_meeting') {
       inMeeting = true;
-      void report('in_meeting');
-      if (!beat) {
-        beat = setInterval(() => void report('in_meeting'), heartbeatMs);
-        timers.push(beat);
-      }
+      enter('in_meeting');
     } else if (e.status === 'ended') result ??= { status: 'ended' };
     else if (e.status === 'failed') {
       result ??= { status: 'failed', error: (e.reason && REASONS[e.reason]) || e.reason || `Could not join the Zoom call (code ${e.code ?? '?'})` };

@@ -12,7 +12,8 @@ import { defaultBehaviour, resolve } from './aiBehaviour.js';
  * The Zoom bot's side of a meeting (called through the signed internal API, never by browsers):
  *  claim   – a bot takes the oldest meeting where the host pressed "Send Maaya" and gets everything it needs to join:
  *            meeting number, passcode, the Meeting SDK signature and the inviter's "on behalf of" token. A claim left
- *            in `joining` for CLAIM_STALE_MS (crashed bot) can be claimed again.
+ *            in `joining` with no report for CLAIM_STALE_MS (crashed bot; a live one reports every heartbeat, also
+ *            while still connecting) can be claimed again.
  *  tokens  – LiveKit tokens for the bridge: one hidden listener (hears Maaya, dispatches the AI) and one per Zoom
  *            participant, so the AI hears each person on their own track, as in an AuMeet room.
  *  status  – what the bot reports (waiting for the host / in the waiting room / for recording permission, in the
@@ -26,7 +27,7 @@ const CLAIM_STALE_MS = 5 * 60_000;
 /** Bot states in which it may mint bridge tokens. */
 const ACTIVE: ZoomBotStatus[] = ['joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting'];
 /** What a bot may report. */
-export const BOT_REPORTS = ['waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting', 'ended', 'failed'] as const;
+export const BOT_REPORTS = ['joining', 'waiting_host', 'waiting_room', 'waiting_permission', 'in_meeting', 'ended', 'failed'] as const;
 export type BotReport = (typeof BOT_REPORTS)[number];
 
 export interface ZoomJob {
@@ -76,7 +77,7 @@ export async function claimZoomJob(botId: string): Promise<ZoomJob | null> {
     {
       platform: 'zoom',
       status: { $ne: 'ended' },
-      $or: [{ 'zoom.bot.status': 'requested' }, { 'zoom.bot.status': 'joining', 'zoom.bot.claimedAt': { $lt: new Date(now.getTime() - CLAIM_STALE_MS) } }],
+      $or: [{ 'zoom.bot.status': 'requested' }, { 'zoom.bot.status': 'joining', 'zoom.bot.updatedAt': { $lt: new Date(now.getTime() - CLAIM_STALE_MS) } }],
     },
     { $set: { 'zoom.bot.status': 'joining', 'zoom.bot.claimedBy': botId, 'zoom.bot.claimedAt': now, 'zoom.bot.updatedAt': now }, $unset: { 'zoom.bot.error': 1 } },
     { sort: { 'zoom.bot.updatedAt': 1 }, returnDocument: 'after' },

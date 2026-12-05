@@ -228,7 +228,7 @@ describe('Maaya in a Zoom meeting', () => {
     expect((await internal('/zoom/token', { botId: 'bot-2', code })).status).toBe(409);
 
     // Before she is in the call: the host sees where she waits; the meeting is not live yet.
-    for (const status of ['waiting_host', 'waiting_room'] as const) {
+    for (const status of ['joining', 'waiting_host', 'waiting_room'] as const) {
       expect((await internal('/zoom/status', { botId: 'bot-1', code, status })).body.leave).toBe(false);
       expect((await request(app).get(`/api/meetings/${code}`)).body.meeting).toMatchObject({ status: 'idle', zoom: { bot: { status } } });
     }

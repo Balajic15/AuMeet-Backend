@@ -259,6 +259,18 @@ describe('a Zoom session', () => {
     expect(logged).toEqual(expect.arrayContaining(['zoom auth true', 'zoom status connecting', 'zoom status waiting_host', 'zoom status waiting_room']));
   });
 
+  it('checks in from the start, so she leaves when asked while Zoom is still connecting', async () => {
+    const native = fakeNative();
+    const { api, calls } = fakeApi([{ leave: true, issuesAt: 0 }]);
+    const s = runZoomSession(job, { api, vad: {} as never, startNative: () => native as unknown as NativeBot, runMeeting: async () => {}, log: () => {}, heartbeatMs: 5, leaveGraceMs: 10 });
+    native.emit({ event: 'auth', ok: true, code: 0 });
+    native.emit({ event: 'status', status: 'connecting' });
+    await vi.waitFor(() => expect(native.leaves).toBe(1));
+    native.exit(0);
+    expect(await s.done).toEqual({ status: 'ended' });
+    expect(calls.map((c) => c.status)).toEqual(['joining', 'ended']);
+  });
+
   it('gives up with a readable reason when nobody lets Maaya in', async () => {
     const native = fakeNative();
     const { api, calls } = fakeApi();
