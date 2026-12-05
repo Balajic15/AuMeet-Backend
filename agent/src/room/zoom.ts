@@ -5,7 +5,7 @@ import type { Insights } from '../intel/schema.js';
 import type { LiveState } from '../zoom/api.js';
 import type { NativeBot } from '../zoom/native.js';
 import type { AudioChunk } from '../zoom/protocol.js';
-import type { AudioIn, MeetingInfo, MeetingRoom, Person, RoomHandlers, VideoKind } from './types.js';
+import type { AudioIn, MeetingInfo, MeetingRoom, Person, PlayoutGap, RoomHandlers, VideoKind } from './types.js';
 
 /*
  * Maaya in a Zoom call. The Zoom Meeting SDK program (zoom-bot/native) is the call: it hands over each person's
@@ -19,10 +19,18 @@ import type { AudioIn, MeetingInfo, MeetingRoom, Person, RoomHandlers, VideoKind
  *  - Chat: Zoom's meeting chat, both ways.
  */
 
-/** Maaya's voice into Zoom: 32 kHz mono, in 20 ms frames paced in real time. */
+/** Maaya's voice into Zoom: 32 kHz mono, in 20 ms frames. */
 export const ZOOM_SPEAK_RATE = 32_000;
 const FRAME_MS = 20;
 const FRAME_SAMPLES = (ZOOM_SPEAK_RATE * FRAME_MS) / 1000;
+/**
+ * How far ahead of real time Maaya's voice is handed to Zoom. Zoom's virtual microphone buffers what it is given, so
+ * a timer tick that comes late (other work on the event loop, garbage collection) is absorbed instead of heard as a
+ * gap; an interruption still stops her within this much. ZOOM_PLAYOUT_LEAD_MS overrides it.
+ */
+const DEFAULT_LEAD_MS = 80;
+/** The pacer looks every 10 ms (it sends by the clock, not by counting ticks). */
+const TICK_MS = 10;
 
 /** One person's audio: frames from Zoom, resampled to the listener's rate, as a stream that can be reopened. */
 class AudioFeed {
@@ -88,13 +96,30 @@ interface Segment {
   flushed: boolean;
   interrupted: boolean;
   started: boolean;
-  playedMs: number;
+  /** Clock time that frame 0 of this segment is due (moved forward after a gap). */
+  t0: number;
+  /** Frames handed to Zoom. */
+  sent: number;
+  /** Waiting for the voice to produce more audio (counted once per wait). */
+  dry: boolean;
+}
+
+export interface ZoomAudioOutputOptions {
+  now?: () => number;
+  leadMs?: number;
+  onGap?: (gap: PlayoutGap) => void;
 }
 
 /**
- * The voice session's audio output, played into Zoom. Frames are queued and sent every 20 ms (real time), so an
- * interruption (clearBuffer) stops Maaya at once and the session learns exactly how much was heard – that is what
- * the transcript keeps of an interrupted reply.
+ * The voice session's audio output, played into Zoom.
+ *
+ * Paced by the clock, not by counting timer ticks: Node timers only ever fire late, and sending one frame per tick
+ * fell behind real time with every late tick – Zoom's microphone then ran dry and the voice broke up. Now each look
+ * sends every frame that is due plus a small lead (DEFAULT_LEAD_MS) that Zoom buffers. When Zoom's buffer did run
+ * dry anyway, the clock restarts from there (catching up in a burst would only pile audio into Zoom that an
+ * interruption can no longer stop) and the gap is reported, so voice quality is measured, not guessed.
+ * An interruption (clearBuffer) drops everything not yet sent; the session learns how much was heard, which is
+ * what the transcript keeps of an interrupted reply.
  */
 export class ZoomAudioOutput extends voice.AudioOutput {
   private readonly segments: Segment[] = [];
@@ -102,20 +127,34 @@ export class ZoomAudioOutput extends voice.AudioOutput {
   private inRate = 0;
   private carry = new Int16Array(0);
   private readonly timer: NodeJS.Timeout;
+  private readonly now: () => number;
+  private readonly leadFrames: number;
 
   constructor(
     private readonly speak: (pcm: Int16Array, sampleRate: number) => void,
-    private readonly now: () => number = Date.now,
+    private readonly o: ZoomAudioOutputOptions = {},
   ) {
     super(ZOOM_SPEAK_RATE, undefined, { pause: false });
-    this.timer = setInterval(() => this.tick(), FRAME_MS);
+    this.now = o.now ?? Date.now;
+    const lead = o.leadMs ?? (Number(process.env['ZOOM_PLAYOUT_LEAD_MS']) || DEFAULT_LEAD_MS);
+    this.leadFrames = Math.max(0, Math.round(lead / FRAME_MS));
+    this.timer = setInterval(() => this.tick(), TICK_MS);
     this.timer.unref?.();
+  }
+
+  /** Report a gap (never let a report break the voice). */
+  private gap(kind: PlayoutGap['kind'], ms: number): void {
+    try {
+      this.o.onGap?.({ kind, ms });
+    } catch {
+      /* diagnostics only */
+    }
   }
 
   private current(): Segment {
     const last = this.segments[this.segments.length - 1];
     if (last && !last.flushed) return last;
-    const s: Segment = { chunks: [], flushed: false, interrupted: false, started: false, playedMs: 0 };
+    const s: Segment = { chunks: [], flushed: false, interrupted: false, started: false, t0: 0, sent: 0, dry: false };
     this.segments.push(s);
     return s;
   }
@@ -133,6 +172,8 @@ export class ZoomAudioOutput extends voice.AudioOutput {
       frames = this.resampler.push(frame);
     }
     for (const f of frames) this.append(seg, f.channels === 1 ? f.data : downmix(f.data, f.channels));
+    // Start sending now rather than at the next look: the first words come out as soon as they exist.
+    if (this.segments[0] === seg) this.tick();
   }
 
   /** Cut into 20 ms chunks; a remainder waits for the next frame (or is padded at flush). */
@@ -160,7 +201,7 @@ export class ZoomAudioOutput extends voice.AudioOutput {
     this.carry = new Int16Array(0);
     seg.flushed = true;
     // Nothing left to play (empty, or already interrupted): finished now.
-    if (!seg.chunks.length) this.finish(seg);
+    if (!seg.chunks.length && !seg.sent) this.finish(seg);
   }
 
   override clearBuffer(): void {
@@ -176,24 +217,48 @@ export class ZoomAudioOutput extends voice.AudioOutput {
     const i = this.segments.indexOf(seg);
     if (i < 0) return;
     this.segments.splice(i, 1);
-    this.onPlaybackFinished({ playbackPosition: seg.playedMs / 1000, interrupted: seg.interrupted });
+    // What was handed to Zoom is what is heard (at most the lead is still playing when interrupted).
+    this.onPlaybackFinished({ playbackPosition: (seg.sent * FRAME_MS) / 1000, interrupted: seg.interrupted });
   }
 
-  /** Every 20 ms: the next chunk of the oldest segment into Zoom. */
+  /** Send every frame of the oldest segment that is due by the clock, plus the lead. */
   tick(): void {
     const seg = this.segments[0];
     if (!seg) return;
-    const chunk = seg.chunks.shift();
-    if (chunk) {
-      if (!seg.started) {
-        seg.started = true;
-        this.onPlaybackStarted(this.now());
+    const now = this.now();
+    if (!seg.started) {
+      if (!seg.chunks.length) {
+        if (seg.flushed) this.finish(seg);
+        return;
       }
-      this.speak(chunk, ZOOM_SPEAK_RATE);
-      seg.playedMs += FRAME_MS;
-      return;
+      seg.started = true;
+      seg.t0 = now;
+      this.onPlaybackStarted(now);
     }
-    if (seg.flushed) this.finish(seg);
+    // Frames Zoom has played by now.
+    let played = Math.floor((now - seg.t0) / FRAME_MS);
+    if (seg.sent < played) {
+      if (seg.chunks.length) {
+        // The audio was here but went out late (the lead was not enough): Zoom was silent for this long.
+        this.gap('late', (played - seg.sent) * FRAME_MS);
+      } else if (!seg.flushed && !seg.dry) {
+        // Zoom has played everything; the voice has not produced the next audio yet.
+        seg.dry = true;
+        this.gap('starved', 0);
+      }
+      seg.t0 = now - seg.sent * FRAME_MS;
+      played = seg.sent;
+    }
+    const due = played + 1 + this.leadFrames;
+    while (seg.sent < due) {
+      const chunk = seg.chunks.shift();
+      if (!chunk) break;
+      seg.dry = false;
+      this.speak(chunk, ZOOM_SPEAK_RATE);
+      seg.sent++;
+    }
+    // Finished once everything was sent AND Zoom has had time to play it.
+    if (seg.flushed && !seg.chunks.length && played >= seg.sent) this.finish(seg);
   }
 
   close(): void {
@@ -296,7 +361,7 @@ export class ZoomRoom implements MeetingRoom {
   }
 
   async startSession(session: voice.AgentSession, agent: voice.Agent): Promise<void> {
-    this.output = new ZoomAudioOutput((pcm, rate) => this.native.speak(pcm, rate));
+    this.output = new ZoomAudioOutput((pcm, rate) => this.native.speak(pcm, rate), { onGap: (g) => this.h?.playoutGap?.(g) });
     session.output.audio = this.output;
     await session.start({ agent });
     this.h?.settings(JSON.stringify({ aiProactive: this.info.proactive }));

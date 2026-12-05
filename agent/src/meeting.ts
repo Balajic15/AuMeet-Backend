@@ -73,6 +73,12 @@ function pairedToolCalls<T extends { items: Array<{ type: string; callId?: strin
 const screenAllowed = (p: Person) => p.screenAi && p.transcribe;
 const cameraAllowed = (p: Person) => p.cameraAi && p.transcribe;
 
+/** Below the voice plugin's 5-minute connection lifetime (Cartesia): an older connection is replaced before a reply. */
+const VOICE_CONNECTION_FRESH_MS = 4 * 60_000;
+
+/** Silence (ms) that ends an utterance for speech-to-text when the AI settings don't say (voice.endpointingMs). */
+const DEFAULT_ENDPOINTING_MS = 300;
+
 export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     const cfg = config();
     const info = room.info;
@@ -93,13 +99,20 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
 
     // ---------- models ----------
     // Speech-to-text gets the AI's configured name as a key term (set once the behaviour is loaded).
-    const makeStt = (keyterm: string[], diarize: boolean) =>
+    // End of speech: the plugin's default (25 ms of silence) ended an utterance at every breath – a sentence with a
+    // pause became several lines, each routed (a model call) on its own, and a fragment without its full stop made
+    // the reply wait limits.pauseMs. AI settings → voice.endpointingMs sets it; below the voice-activity silence
+    // (500 ms, main.ts) it costs the reply no time, because the reply waits for that anyway. utteranceEndMs ends an
+    // utterance by the gap between words when noise keeps Deepgram from ever hearing silence.
+    const makeStt = (keyterm: string[], diarize: boolean, endpointingMs: number) =>
       new deepgram.STT({
         apiKey: cfg.DEEPGRAM_API_KEY,
         model: 'nova-3',
         language: 'multi', // automatic language detection, incl. switching mid-meeting
         smartFormat: true,
         punctuate: true,
+        endpointing: endpointingMs,
+        utteranceEndMs: 1000,
         keyterm,
         // Speaker separation only for devices marked as shared by several people.
         ...(diarize ? { diarize: true } : {}),
@@ -114,8 +127,8 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
             attemptTimeoutMs: 10_000,
           })
         : primary;
-    let sttEngine = withSttFallback(makeStt([], false));
-    let sttShared = withSttFallback(makeStt([], true));
+    let sttEngine = withSttFallback(makeStt([], false, DEFAULT_ENDPOINTING_MS));
+    let sttShared = withSttFallback(makeStt([], true, DEFAULT_ENDPOINTING_MS));
     const voices = new SharedDeviceVoices();
     // Speaker embeddings for shared devices (models/… from scripts/download-speaker-model.mjs); without the file,
     // Deepgram's diarization alone is used.
@@ -185,8 +198,9 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       }
       isWake = b ? wakeMatcher(b) : () => false;
       const terms = b ? [b.name, ...b.wakeWords.filter((w) => /^[\p{Script=Latin}\s'-]+$/u.test(w))].slice(0, 20) : [];
-      sttEngine = withSttFallback(makeStt(terms, false));
-      sttShared = withSttFallback(makeStt(terms, true));
+      const endpointing = b?.voice?.endpointingMs ?? DEFAULT_ENDPOINTING_MS;
+      sttEngine = withSttFallback(makeStt(terms, false, endpointing));
+      sttShared = withSttFallback(makeStt(terms, true, endpointing));
     };
     const reloadBehaviour = async () => {
       if (!mongo) return;
@@ -840,7 +854,32 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     };
     room.onShutdown(async () => replyStarted());
 
+    /**
+     * The reply being prepared and whom it answers. If that person keeps talking before it has said a word (they had
+     * only paused), it is cancelled – and asked for again once they finish, so it answers the whole turn instead of
+     * being lost.
+     */
+    let preparing: { identity: string; again: () => void } | null = null;
+
+    /**
+     * The voice's connection (Cartesia) is closed by its pool after 5 minutes unused, and the next reply then opens a
+     * new one while the person waits for it (prewarm() does nothing while the stale one is still in the pool). When
+     * someone starts talking after a quiet stretch, the stale connection is replaced in the background – done long
+     * before any reply to what they are saying.
+     */
+    let voiceUsedAt = Date.now();
+    const keepVoiceWarm = () => {
+      if (Date.now() - voiceUsedAt < VOICE_CONNECTION_FRESH_MS) return;
+      voiceUsedAt = Date.now();
+      void voiceOut
+        .releaseIdleConnections()
+        .then(() => voiceOut.prewarm())
+        .catch((err) => logger.debug({ err }, 'could not refresh the voice connection'));
+    };
+
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+      if (ev.newState !== 'thinking') preparing = null;
+      if (ev.newState === 'speaking') voiceUsedAt = Date.now();
       // What the reply being prepared could draw on (it may be added to the context only after someone joined).
       if (ev.newState === 'thinking' || (ev.newState === 'speaking' && ev.oldState !== 'thinking')) {
         replySources = contextSessions();
@@ -946,6 +985,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       return job;
     };
     const onSpeechStart = (p: Person) => {
+      keepVoiceWarm();
       turnGate.speechStart(p.identity);
       voiceMeter.humanSpeechStart(p.identity);
       moderator.humanSpeechStarted(p.identity);
@@ -961,6 +1001,13 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       if (words < ((behaviour as Behaviour | null)?.voice?.interruptMinWords ?? 2)) return;
       if (session.agentState === 'speaking' || session.agentState === 'thinking') {
         logger.debug({ who: p.identity, words }, 'interrupted by participant');
+        const again = session.agentState === 'thinking' && preparing?.identity === p.identity ? preparing.again : null;
+        preparing = null;
+        if (again) {
+          // They paused, the reply started, they went on: answer once the turn is really over.
+          voiceMeter.note('reply_deferred');
+          turnGate.request(p.identity, again);
+        }
         try {
           session.interrupt().await.catch(() => {});
         } catch {
@@ -970,6 +1017,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     };
 
     const onUtterance = async (p: Person, text: string, language: string, dgVoice: string | null = null, speechMs = 0, spokenAt?: number, audio?: { pcm: Int16Array; sampleRate: number }) => {
+      voiceMeter.transcribed(p.identity);
       // Shared device: which voice this is – speaker embedding first, Deepgram's diarization as fallback.
       let voice = dgVoice;
       if (p.shared) {
@@ -1019,8 +1067,9 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         lastAddressedBy = speakerKey;
         lastAddressedName = who;
         lastSpeaker = speaker;
-        const reply = () =>
+        const reply = (): void => {
           queueReply(p.identity, () => {
+            preparing = { identity: p.identity, again: reply };
             const lang = languageBy.get(p.identity) || language;
             voiceOut.updateOptions({ language: voiceLanguage(lang) });
             voiceMeter.replyRequested('answer', p.identity);
@@ -1037,6 +1086,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
               return null;
             }
           });
+        };
         if (turnOver) reply();
         else turnGate.request(p.identity, reply);
       };
@@ -1394,6 +1444,10 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         else stopListening(p.identity);
       },
       settings: (raw) => applyRoomSettings(raw),
+      playoutGap: (g) => {
+        voiceMeter.playoutGap(g);
+        if (g.kind === 'late') logger.debug({ ms: g.ms }, 'voice sent late: a gap in the call');
+      },
       reconnected: () => {
         logger.info('call connection restored');
         voiceMeter.note('room_reconnected');

@@ -11,10 +11,15 @@
 #include <glib.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "auth_service_interface.h"
 #include "frames.h"
@@ -110,7 +115,14 @@ void announceUser(unsigned int id) {
   out.event("{\"event\":\"user_join\",\"id\":" + std::to_string(id) + ",\"name\":" + frames::quote(nameOf(id)) + "}");
 }
 
-// ---------- Maaya's voice: the SDK pulls it through a virtual microphone ----------
+// ---------- Maaya's voice: a virtual microphone, fed by its own thread ----------
+//
+// The bot sends her voice in 20 ms frames, paced by its clock with a small lead (agent/src/room/zoom.ts). Zoom
+// accepts audio only about as fast as it plays it: a send() that comes too early returns SDKERR_TOO_FREQUENT_CALL
+// ("not a genuine error; wait briefly and retry", rawdata_audio_helper_interface.h). That result used to be
+// ignored, so every early frame was thrown away – holes in the middle of words. Frames now wait in a short queue and
+// a sender thread retries each one until Zoom takes it. Voice that is lost anyway (microphone off, a real error, a
+// queue Zoom stopped draining) is reported once per episode with how much, never silently.
 
 class VirtualMic : public IZoomSDKVirtualAudioMicEvent {
  public:
@@ -121,14 +133,83 @@ class VirtualMic : public IZoomSDKVirtualAudioMicEvent {
     sending_.store(false);
     sender_.store(nullptr);
   }
+
+  /** From the command thread: queue a frame for the sender thread. */
   void play(const char* pcm, unsigned int len, int sampleRate) {
-    IZoomSDKAudioRawDataSender* s = sender_.load();
-    if (s && sending_.load() && len) s->send(const_cast<char*>(pcm), len, sampleRate, ZoomSDKAudioChannel_Mono);
+    if (len < 2 || sampleRate <= 0) return;
+    len &= ~1u;  // whole 16-bit samples
+    const unsigned long ms = msOf(len, sampleRate);
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (queuedMs_ + ms <= kMaxQueuedMs) {
+        queue_.push_back(Chunk{std::vector<char>(pcm, pcm + len), sampleRate, ms});
+        queuedMs_ += ms;
+        cv_.notify_one();
+        return;
+      }
+    }
+    lost(ms, "Zoom is not taking Maaya's voice (her queue is full)");
+  }
+
+  /** The sender thread: one frame at a time, each retried until Zoom takes it. */
+  void run() {
+    for (;;) {
+      Chunk c;
+      {
+        std::unique_lock<std::mutex> lock(mu_);
+        cv_.wait(lock, [this] { return !queue_.empty(); });
+        c = std::move(queue_.front());
+        queue_.pop_front();
+        queuedMs_ -= c.ms;
+      }
+      send(c);
+    }
   }
 
  private:
+  struct Chunk {
+    std::vector<char> pcm;
+    int rate = 0;
+    unsigned long ms = 0;
+  };
+  /** More than this queued means Zoom stopped taking audio: newer voice is dropped rather than played late. */
+  static constexpr unsigned long kMaxQueuedMs = 2000;
+  /** Retry an early frame every few ms, for at most about half a second. */
+  static constexpr int kRetryMs = 5;
+  static constexpr int kMaxRetries = 100;
+
+  static unsigned long msOf(unsigned int bytes, int rate) { return static_cast<unsigned long>(bytes / 2) * 1000UL / static_cast<unsigned long>(rate); }
+
+  void send(Chunk& c) {
+    for (int tries = 0;; tries++) {
+      IZoomSDKAudioRawDataSender* s = sender_.load();
+      if (!s || !sending_.load()) return lost(c.ms, "Zoom's microphone for Maaya is not on");
+      SDKError r = s->send(c.pcm.data(), static_cast<unsigned int>(c.pcm.size()), c.rate, ZoomSDKAudioChannel_Mono);
+      if (r == SDKERR_SUCCESS) return heard();
+      if (r == SDKERR_TOO_FREQUENT_CALL && tries < kMaxRetries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kRetryMs));
+        continue;
+      }
+      return lost(c.ms, "Zoom refused Maaya's voice (error " + std::to_string(static_cast<int>(r)) + ")");
+    }
+  }
+
+  void lost(unsigned long ms, const std::string& why) {
+    if (droppedMs_.fetch_add(ms) == 0) logLine("warn", why + ": her voice is not heard");
+  }
+
+  void heard() {
+    const unsigned long was = droppedMs_.exchange(0);
+    if (was) logLine("warn", "Maaya's voice reaches Zoom again; " + std::to_string(was) + " ms were not heard");
+  }
+
   std::atomic<IZoomSDKAudioRawDataSender*> sender_{nullptr};
   std::atomic<bool> sending_{false};
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::deque<Chunk> queue_;
+  unsigned long queuedMs_ = 0;
+  std::atomic<unsigned long> droppedMs_{0};
 } mic;
 
 // ---------- everyone's audio, one stream per participant ----------
@@ -443,6 +524,7 @@ int main() {
     return 1;
   }
 
+  std::thread([] { mic.run(); }).detach();
   std::thread(readCommands).detach();
   loop = g_main_loop_new(nullptr, FALSE);
   const char* limit = getenv("ZOOM_JOIN_WATCHDOG_SECONDS");

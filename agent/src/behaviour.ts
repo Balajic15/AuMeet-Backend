@@ -68,6 +68,7 @@ export const Behaviour = z.object({
       maxTurnWaitMs: z.number().int().min(1000).max(60_000).optional(),
       noWordsPauseMs: z.number().int().min(300).max(10_000).optional(),
       interruptMinWords: z.number().int().min(1).max(10).optional(),
+      endpointingMs: z.number().int().min(10).max(2000).optional(),
       greet: z.boolean().optional(),
     })
     .optional(),

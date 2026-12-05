@@ -72,6 +72,8 @@ const Voice = z.object({
   noWordsPauseMs: z.number().int().min(300).max(10_000).optional(),
   /** Words someone must say before the AI stops talking for them (sound alone never interrupts it). */
   interruptMinWords: z.number().int().min(1).max(10).optional(),
+  /** Silence that ends an utterance for speech-to-text (a breath must not split a sentence). */
+  endpointingMs: z.number().int().min(10).max(2000).optional(),
   /** Greet when the AI joins, and people who arrive before the conversation has started (never later). */
   greet: z.boolean().optional(),
 });

@@ -186,6 +186,10 @@ export interface VoiceFeel {
   speakP50Ms: number | null;
   llmP50Ms?: number | null;
   ttsP50Ms?: number | null;
+  /** End of speech → its final transcript (median). */
+  sttP50Ms?: number | null;
+  /** Gaps in the AI's voice during playback (Zoom). */
+  playout?: { late: number; lateMs: number; starved: number };
   slow?: number;
   interrupted: number;
   interruptedAfterP50Ms: number | null;
@@ -223,6 +227,12 @@ export function voiceSummary(sessions: Array<{ voice: VoiceFeel | null }>) {
     speakP50Ms: median(v.filter((x) => x.speakP50Ms !== null).map((x) => x.speakP50Ms!)),
     llmP50Ms: median(v.filter((x) => x.llmP50Ms !== null && x.llmP50Ms !== undefined).map((x) => x.llmP50Ms!)),
     ttsP50Ms: median(v.filter((x) => x.ttsP50Ms !== null && x.ttsP50Ms !== undefined).map((x) => x.ttsP50Ms!)),
+    sttP50Ms: median(v.filter((x) => x.sttP50Ms !== null && x.sttP50Ms !== undefined).map((x) => x.sttP50Ms!)),
+    playout: {
+      late: v.reduce((a, x) => a + (x.playout?.late ?? 0), 0),
+      lateMs: v.reduce((a, x) => a + (x.playout?.lateMs ?? 0), 0),
+      starved: v.reduce((a, x) => a + (x.playout?.starved ?? 0), 0),
+    },
     slow: v.reduce((a, x) => a + (x.slow ?? 0), 0),
     interrupted: v.reduce((a, x) => a + x.interrupted, 0),
     talkedOver: v.reduce((a, x) => a + x.talkedOver, 0),

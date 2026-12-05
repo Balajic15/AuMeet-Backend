@@ -39,6 +39,13 @@ export type AudioIn = ReadableStream<AudioFrame>;
 
 export type VideoKind = 'screen' | 'camera';
 
+/** A gap in the AI's voice: the call had nothing to play for `ms`. */
+export interface PlayoutGap {
+  /** "late": the audio was there but was sent late; "starved": the voice had not produced it yet. */
+  kind: 'late' | 'starved';
+  ms: number;
+}
+
 export interface RoomHandlers {
   join(p: Person): void;
   leave(p: Person): void;
@@ -57,6 +64,8 @@ export interface RoomHandlers {
   /** A Jira draft changed outside the meeting (the panel): reload it. */
   issueChanged(): void;
   reconnected(): void;
+  /** The AI's voice had a gap (calls that pace the voice themselves report this: Zoom). */
+  playoutGap?(gap: PlayoutGap): void;
 }
 
 export interface MeetingRoom {

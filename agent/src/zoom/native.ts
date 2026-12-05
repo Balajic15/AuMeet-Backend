@@ -2,6 +2,9 @@ import { spawn } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { decodeAudio, encodeFrame, encodeJson, encodeSpeak, FrameReader, FrameType, type AudioChunk, type BotEvent, type JoinConfig } from './protocol.js';
 
+/** About one second of Maaya's voice (32 kHz, 16-bit): more than that queued for the Zoom program means it is stuck. */
+const SPEAK_BACKLOG_MAX = 64_000;
+
 /** The native Zoom program as the session sees it (a fake in tests). */
 export interface NativeBot {
   onEvent(cb: (e: BotEvent) => void): void;
@@ -62,9 +65,20 @@ export function spawnNative(bin: string, config: JoinConfig, env: NodeJS.Process
     }
   });
 
-  const send = (buf: Buffer) => {
-    // Voice is real-time: if the pipe is backed up, drop rather than build latency.
-    if (writable && !toNative.writableNeedDrain) toNative.write(buf);
+  // Voice frames are never dropped for ordinary pipe backpressure: the stream's 16 KB mark is a quarter second of
+  // voice, and dropping there cut words in half. The pacer (room/zoom.ts) only sends what is due plus a small lead,
+  // so the pipe stays short; only if the Zoom program stops reading (more than SPEAK_BACKLOG_MAX queued) is voice
+  // dropped instead of piling up – and that is reported once per episode.
+  let dropping = false;
+  const speak = (buf: Buffer) => {
+    if (!writable) return;
+    if (toNative.writableLength > SPEAK_BACKLOG_MAX) {
+      if (!dropping) for (const cb of events) cb({ event: 'log', level: 'warn', msg: `the Zoom program is not taking Maaya's voice (${toNative.writableLength} bytes queued): dropping it` });
+      dropping = true;
+      return;
+    }
+    dropping = false;
+    toNative.write(buf);
   };
   toNative.write(encodeJson(FrameType.CONFIG, config));
 
@@ -72,7 +86,7 @@ export function spawnNative(bin: string, config: JoinConfig, env: NodeJS.Process
     onEvent: (cb) => events.push(cb),
     onAudio: (cb) => audio.push(cb),
     exited,
-    speak: (pcm, sampleRate) => send(encodeSpeak(sampleRate, pcm)),
+    speak: (pcm, sampleRate) => speak(encodeSpeak(sampleRate, pcm)),
     chat: (text) => {
       if (writable) toNative.write(encodeJson(FrameType.CHAT, { text: text.slice(0, 4000) }));
     },

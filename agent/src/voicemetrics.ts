@@ -5,7 +5,9 @@
  *    audio starts: model + text-to-speech);
  *  - interruptions: a person starting to talk while the AI speaks (the AI stops), with how far into its reply;
  *  - talking over: the AI starting to speak while someone is still talking;
- *  - abandoned replies: requested but never heard (cancelled before any audio).
+ *  - abandoned replies: requested but never heard (cancelled before any audio);
+ *  - speech-to-text: from the end of speech to the final transcript of it (part of "decide");
+ *  - playback: gaps in the AI's voice (sent late, or the voice not producing audio fast enough).
  * Saved per session (meeting_insights.voiceMetrics) for the notes page and analytics.
  */
 
@@ -17,8 +19,19 @@ export interface VoiceSample {
   /** Within "speak": the model's time to its first words, and the voice's time to its first audio (when known). */
   llmMs: number | null;
   ttsMs: number | null;
+  /** Within "decide": end of speech → its final transcript (0 when the transcript came first). */
+  sttMs?: number | null;
   trigger: string;
   at: number;
+}
+
+/** Gaps in the AI's voice during playback. */
+export interface PlayoutMetrics {
+  /** Audio was ready but went out late: the call was silent for lateMs in total. */
+  late: number;
+  lateMs: number;
+  /** The voice had not produced the next audio yet (mid-reply). */
+  starved: number;
 }
 
 export interface VoiceMetrics {
@@ -32,6 +45,8 @@ export interface VoiceMetrics {
   speakP50Ms: number | null;
   llmP50Ms: number | null;
   ttsP50Ms: number | null;
+  sttP50Ms?: number | null;
+  playout?: PlayoutMetrics;
   /** Replies slower than the configured threshold. */
   slow: number;
   /** The AI was interrupted by a person (count, and median ms into its speech). */
@@ -64,6 +79,8 @@ interface Pending {
   speechEndAt: number | null;
   /** The transcript can arrive before voice activity confirms the end: then this person's end is still to come. */
   awaiting: string | null;
+  /** Who the reply answers (their transcript timing). */
+  to: string | null;
   llmMs: number | null;
   ttsMs: number | null;
 }
@@ -90,6 +107,22 @@ export class VoiceMeter {
   private slowCount = 0;
   private counters: Record<string, number> = {};
   private lastSample: VoiceSample | null = null;
+  private lastTranscript = new Map<string, number>();
+  private playout: PlayoutMetrics = { late: 0, lateMs: 0, starved: 0 };
+
+  /** A final transcript of this person's speech arrived. */
+  transcribed(identity: string): void {
+    this.lastTranscript.set(identity, this.now());
+  }
+
+  /** A gap in the AI's voice (room/zoom.ts). */
+  playoutGap(gap: { kind: 'late' | 'starved'; ms: number }): void {
+    if (gap.kind === 'late') {
+      this.playout.late++;
+      this.playout.lateMs += Math.max(0, Math.round(gap.ms));
+    } else this.playout.starved++;
+    this.dirty = true;
+  }
 
   /** Count a pipeline event (see VoiceMetrics.pipeline). */
   note(kind: string): void {
@@ -152,12 +185,12 @@ export class VoiceMeter {
     }
     // Still talking by voice activity: the end of THIS utterance is what the reply answers (it comes next).
     if (to && this.speaking.has(to)) {
-      this.pending = { trigger, requestedAt: this.now(), speechEndAt: null, awaiting: to, llmMs: null, ttsMs: null };
+      this.pending = { trigger, requestedAt: this.now(), speechEndAt: null, awaiting: to, to, llmMs: null, ttsMs: null };
       return;
     }
     const end = to ? this.lastSpeechEnd.get(to) ?? null : null;
     // A speech end long before the request is not what this reply answers.
-    this.pending = { trigger, requestedAt: this.now(), speechEndAt: end !== null && this.now() - end < 60_000 ? end : null, awaiting: null, llmMs: null, ttsMs: null };
+    this.pending = { trigger, requestedAt: this.now(), speechEndAt: end !== null && this.now() - end < 60_000 ? end : null, awaiting: null, to: to ?? null, llmMs: null, ttsMs: null };
   }
 
   /** The AI's audio started. */
@@ -171,7 +204,9 @@ export class VoiceMeter {
     if (p && p.speechEndAt !== null) {
       // Decided before voice activity confirmed the end: deciding took no extra time.
       const decideMs = Math.max(0, p.requestedAt - p.speechEndAt);
-      const sample: VoiceSample = { totalMs: t - p.speechEndAt, decideMs, speakMs: t - Math.max(p.requestedAt, p.speechEndAt), llmMs: p.llmMs, ttsMs: p.ttsMs, trigger: p.trigger, at: t };
+      const heard = p.to ? this.lastTranscript.get(p.to) : undefined;
+      const sttMs = heard === undefined ? null : Math.max(0, heard - p.speechEndAt);
+      const sample: VoiceSample = { totalMs: t - p.speechEndAt, decideMs, speakMs: t - Math.max(p.requestedAt, p.speechEndAt), llmMs: p.llmMs, ttsMs: p.ttsMs, sttMs, trigger: p.trigger, at: t };
       this.samples.push(sample);
       this.lastSample = sample;
       if (this.samples.length > this.maxSamples) this.samples.shift();
@@ -224,6 +259,8 @@ export class VoiceMeter {
       speakP50Ms: pct(this.samples.map((s) => s.speakMs), 50),
       llmP50Ms: pct(this.samples.filter((s) => s.llmMs !== null).map((s) => s.llmMs!), 50),
       ttsP50Ms: pct(this.samples.filter((s) => s.ttsMs !== null).map((s) => s.ttsMs!), 50),
+      sttP50Ms: pct(this.samples.filter((s) => s.sttMs != null).map((s) => s.sttMs!), 50),
+      playout: { ...this.playout },
       slow: this.slowCount,
       pipeline: { ...this.counters },
       interrupted: this.interruptedAfter.length,

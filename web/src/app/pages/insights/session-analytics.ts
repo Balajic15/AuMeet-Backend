@@ -30,11 +30,16 @@ import { InsightsService, type SessionMetrics } from '../../core/insights';
               <div class="tile" title="9 in 10 replies started faster than this"><span class="v">{{ secs(v.p90Ms) }}</span><span class="l">Slowest 10%</span></div>
               <div class="tile" title="19 in 20 replies started faster than this (p95)"><span class="v">{{ secs(v.p95Ms ?? null) }}</span><span class="l">Slowest 5%</span></div>
               <div class="tile" title="Noticing they stopped and deciding to answer"><span class="v">{{ secs(v.decideP50Ms) }}</span><span class="l">Deciding</span></div>
+              <div class="tile" title="End of their speech → its final transcript (part of deciding)"><span class="v">{{ secs(v.sttP50Ms ?? null) }}</span><span class="l">Speech-to-text</span></div>
               <div class="tile" title="The model's time to its first words"><span class="v">{{ secs(v.llmP50Ms ?? null) }}</span><span class="l">Model</span></div>
               <div class="tile" title="The voice's time to its first audio"><span class="v">{{ secs(v.ttsP50Ms ?? null) }}</span><span class="l">Voice</span></div>
               <div class="tile"><span class="v">{{ v.slow ?? 0 }}</span><span class="l">Slow replies</span></div>
               <div class="tile"><span class="v">{{ v.interrupted }}</span><span class="l">Times interrupted</span></div>
               <div class="tile"><span class="v">{{ v.talkedOver }}</span><span class="l">Talked over someone</span></div>
+              @if (v.playout; as g) {
+                <div class="tile" title="Moments the AI's voice had nothing to play: sent late (with the total silence), or the voice not producing audio fast enough">
+                  <span class="v">{{ g.late + g.starved }}</span><span class="l">Voice gaps ({{ g.lateMs }} ms late, {{ g.starved }} waiting)</span></div>
+              }
               <div class="tile"><span class="v">{{ v.replies }}</span><span class="l">Spoken replies</span></div>
             </div>
           </div>

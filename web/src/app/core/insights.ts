@@ -328,6 +328,8 @@ export interface VoiceFeel {
   speakP50Ms: number | null;
   llmP50Ms?: number | null;
   ttsP50Ms?: number | null;
+  sttP50Ms?: number | null;
+  playout?: { late: number; lateMs: number; starved: number };
   slow?: number;
   interrupted: number;
   interruptedAfterP50Ms: number | null;

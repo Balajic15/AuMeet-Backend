@@ -20,6 +20,34 @@ describe('voice feel', () => {
     expect(s).toMatchObject({ replies: 1, p50Ms: 1800, decideP50Ms: 600, speakP50Ms: 1200, agentSpeakingMs: 2200, interrupted: 0, talkedOver: 0 });
   });
 
+  it('measures speech-to-text: end of speech → its final transcript (0 when the transcript came first)', () => {
+    const c = clock();
+    const m = new VoiceMeter(c.now);
+    c.at(1000); m.humanSpeechStart('ravi');
+    c.at(3000); m.humanSpeechEnd('ravi');
+    c.at(3350); m.transcribed('ravi');
+    c.at(3400); m.replyRequested('answer', 'ravi');
+    c.at(4400); m.agentSpeaking();
+    m.agentStopped();
+    c.at(5000); m.humanSpeechStart('asha');
+    c.at(5900); m.transcribed('asha'); // the transcript came before voice activity ended
+    c.at(6000); m.humanSpeechEnd('asha');
+    c.at(6100); m.replyRequested('answer', 'asha');
+    c.at(7000); m.agentSpeaking();
+    const s = m.summary();
+    expect(s.samples.map((x) => x.sttMs)).toEqual([350, 0]);
+    expect(s.sttP50Ms).toBe(350);
+  });
+
+  it('counts gaps in the voice during playback', () => {
+    const m = new VoiceMeter(() => 0);
+    m.playoutGap({ kind: 'late', ms: 120 });
+    m.playoutGap({ kind: 'late', ms: 60 });
+    m.playoutGap({ kind: 'starved', ms: 0 });
+    expect(m.summary().playout).toEqual({ late: 2, lateMs: 180, starved: 1 });
+    expect(m.takeDirty()).toBe(true);
+  });
+
   it('counts interruptions (and how far in), talking over someone, and replies never heard', () => {
     const c = clock();
     const m = new VoiceMeter(c.now);

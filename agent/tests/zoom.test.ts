@@ -46,29 +46,91 @@ describe('frames between the bot and the Zoom program', () => {
 });
 
 describe("Maaya's voice into Zoom", () => {
-  it('is paced in 20 ms frames and reports the segment as played', async () => {
-    const sent: number[] = [];
-    const out = new ZoomAudioOutput((p) => sent.push(p.length));
-    const finished: Array<{ playbackPosition: number; interrupted: boolean }> = [];
-    out.on('playbackFinished', (e) => finished.push(e));
-    await out.captureFrame(new AudioFrame(pcm(3200), ZOOM_SPEAK_RATE, 1, 3200)); // 100 ms
-    out.flush();
-    for (let i = 0; i < 6; i++) out.tick();
-    expect(sent).toEqual([640, 640, 640, 640, 640]);
-    expect(finished).toEqual([{ playbackPosition: 0.1, interrupted: false }]);
-    out.close();
-  });
+  /** A clock the test moves by hand. */
+  const clock = () => {
+    let t = 1_000;
+    return { now: () => t, advance: (ms: number) => (t += ms) };
+  };
 
-  it('stops at once when interrupted, reporting what was heard', async () => {
+  it('starts at once with a small lead, then follows the clock in 20 ms frames, and reports the segment as played', async () => {
+    const c = clock();
     const sent: number[] = [];
-    const out = new ZoomAudioOutput((p) => sent.push(p.length));
+    const out = new ZoomAudioOutput((p) => sent.push(p.length), { now: c.now, leadMs: 40 });
     const finished: Array<{ playbackPosition: number; interrupted: boolean }> = [];
     out.on('playbackFinished', (e) => finished.push(e));
     await out.captureFrame(new AudioFrame(pcm(6400), ZOOM_SPEAK_RATE, 1, 6400)); // 200 ms
     out.flush();
+    // The first frame plus 40 ms of lead go out as soon as the audio exists – no waiting for a timer.
+    expect(sent).toEqual([640, 640, 640]);
+    c.advance(20);
     out.tick();
+    expect(sent.length).toBe(4);
+    for (let i = 0; i < 20; i++) {
+      c.advance(10);
+      out.tick();
+    }
+    expect(sent.length).toBe(10);
+    expect(sent.every((n) => n === 640)).toBe(true);
+    expect(finished).toEqual([{ playbackPosition: 0.2, interrupted: false }]);
+    out.close();
+  });
+
+  it('catches up after a late timer without losing audio, and reports the gap', async () => {
+    const c = clock();
+    const sent: number[] = [];
+    const gaps: Array<{ kind: string; ms: number }> = [];
+    const out = new ZoomAudioOutput((p) => sent.push(p.length), { now: c.now, leadMs: 40, onGap: (g) => gaps.push(g) });
+    await out.captureFrame(new AudioFrame(pcm(16_000), ZOOM_SPEAK_RATE, 1, 16_000)); // 500 ms
+    out.flush();
+    expect(sent.length).toBe(3);
+    // Ticks that come late but within the lead: no gap.
+    c.advance(45);
+    out.tick();
+    expect(gaps).toEqual([]);
+    // The event loop was busy for 200 ms: Zoom ran dry; the rest goes on from now, nothing skipped.
+    c.advance(200);
+    out.tick();
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]!.kind).toBe('late');
+    expect(gaps[0]!.ms).toBeGreaterThan(100);
+    for (let i = 0; i < 60; i++) {
+      c.advance(10);
+      out.tick();
+    }
+    expect(sent.length).toBe(25); // every frame of the 500 ms
+    expect(gaps).toHaveLength(1);
+    out.close();
+  });
+
+  it('reports when the voice could not keep up mid-reply, and resumes without a burst', async () => {
+    const c = clock();
+    const sent: number[] = [];
+    const gaps: Array<{ kind: string }> = [];
+    const out = new ZoomAudioOutput((p) => sent.push(p.length), { now: c.now, leadMs: 40, onGap: (g) => gaps.push(g) });
+    await out.captureFrame(new AudioFrame(pcm(1280), ZOOM_SPEAK_RATE, 1, 1280)); // 40 ms, then nothing for a while
+    for (let i = 0; i < 10; i++) {
+      c.advance(10);
+      out.tick();
+    }
+    expect(gaps.map((g) => g.kind)).toEqual(['starved']);
+    await out.captureFrame(new AudioFrame(pcm(6400), ZOOM_SPEAK_RATE, 1, 6400)); // 200 ms more
+    // Resumes with the lead only, not everything at once (an interruption must still be able to stop it).
+    expect(sent.length).toBe(2 + 3);
+    out.close();
+  });
+
+  it('stops at once when interrupted, reporting what was heard', async () => {
+    const c = clock();
+    const sent: number[] = [];
+    const out = new ZoomAudioOutput((p) => sent.push(p.length), { now: c.now, leadMs: 0 });
+    const finished: Array<{ playbackPosition: number; interrupted: boolean }> = [];
+    out.on('playbackFinished', (e) => finished.push(e));
+    await out.captureFrame(new AudioFrame(pcm(6400), ZOOM_SPEAK_RATE, 1, 6400)); // 200 ms
+    out.flush();
+    c.advance(20);
     out.tick();
     out.clearBuffer();
+    c.advance(20);
     out.tick();
     expect(sent.length).toBe(2);
     expect(finished).toEqual([{ playbackPosition: 0.04, interrupted: true }]);
@@ -76,14 +138,21 @@ describe("Maaya's voice into Zoom", () => {
   });
 
   it('resamples voices at other rates (the TTS speaks 24 kHz)', async () => {
+    const c = clock();
     const sent: Int16Array[] = [];
-    const out = new ZoomAudioOutput((p, rate) => {
-      expect(rate).toBe(ZOOM_SPEAK_RATE);
-      sent.push(p);
-    });
+    const out = new ZoomAudioOutput(
+      (p, rate) => {
+        expect(rate).toBe(ZOOM_SPEAK_RATE);
+        sent.push(p);
+      },
+      { now: c.now },
+    );
     for (let i = 0; i < 10; i++) await out.captureFrame(new AudioFrame(pcm(480), 24000, 1, 480)); // 10 × 20 ms
     out.flush();
-    for (let i = 0; i < 20; i++) out.tick();
+    for (let i = 0; i < 30; i++) {
+      c.advance(10);
+      out.tick();
+    }
     const samples = sent.reduce((n, p) => n + p.length, 0);
     expect(samples).toBeGreaterThanOrEqual(5800); // ~200 ms at 32 kHz (resampler latency aside)
     expect(sent.every((p) => p.length === 640)).toBe(true);
