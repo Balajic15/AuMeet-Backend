@@ -111,7 +111,7 @@ describe('Meeting SDK signature', () => {
     const now = 1_800_000_000;
     const sig = meetingSdkSignature('81234567890', now);
     const p = jwt.verify(sig, 'zoom-test-secret', { algorithms: ['HS256'], clockTimestamp: now }) as Record<string, unknown>;
-    expect(p).toMatchObject({ appKey: 'zoom-test-id', sdkKey: 'zoom-test-id', mn: '81234567890', role: 0 });
+    expect(p).toMatchObject({ appKey: 'zoom-test-id', sdkKey: 'zoom-test-id', mn: 81234567890, role: 0 });
     expect((p['exp'] as number) - now).toBeLessThanOrEqual(2 * 3600);
     expect(() => jwt.verify(sig, 'other-secret')).toThrow();
   });
@@ -211,7 +211,7 @@ describe('Maaya in a Zoom meeting', () => {
     expect(claim.status).toBe(200);
     const job = claim.body.job;
     expect(job).toMatchObject({ code, meetingNumber: '81234567890', passcode: '424242', linkPwd: 'SECRETPWD', obfToken: 'obf-token-123', botName: expect.any(String), proactive: true });
-    expect((jwt.decode(job.signature) as { mn: string }).mn).toBe('81234567890');
+    expect((jwt.decode(job.signature) as { mn: number }).mn).toBe(81234567890); // a number: see meetingSdkSignature
     expect((await internal('/zoom/claim', { botId: 'bot-2' })).body.job).toBeNull();
 
     // Bridge tokens: only for the bot that claimed it.

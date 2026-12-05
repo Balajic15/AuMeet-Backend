@@ -113,7 +113,9 @@ export function meetingSdkSignature(meetingNumber: string, now = Math.floor(Date
   const iat = now - 30; // tolerate a little clock skew
   const exp = iat + ttlS;
   const head = b64url({ alg: 'HS256', typ: 'JWT' });
-  const body = b64url({ appKey: env.ZOOM_CLIENT_ID, sdkKey: env.ZOOM_CLIENT_ID, mn: meetingNumber, role: 0, iat, exp, tokenExp: exp });
+  // `mn` must be a number: with `sdkKey` and a string `mn`, the Linux SDK's SDKAuth never calls back (measured on
+  // 7.1.5 and 7.2.1 arm64: the same token with a numeric `mn` is accepted in ~1 s). Meeting numbers fit a double.
+  const body = b64url({ appKey: env.ZOOM_CLIENT_ID, sdkKey: env.ZOOM_CLIENT_ID, mn: Number(meetingNumber), role: 0, iat, exp, tokenExp: exp });
   const sig = createHmac('sha256', env.ZOOM_CLIENT_SECRET!).update(`${head}.${body}`).digest('base64url');
   return `${head}.${body}.${sig}`;
 }
