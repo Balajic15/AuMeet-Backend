@@ -117,11 +117,7 @@ const ACTIONS: Record<string, string> = {
   'PUT /api/integrations/:provider/config': 'integration.configured',
   'PATCH /api/integrations/:provider': 'integration.switched',
   'DELETE /api/integrations/:provider': 'integration.disconnected',
-  'POST /api/data-sources/': 'data_source.added',
   'PUT /api/ai/budget': 'ai.budget_changed',
-  'PATCH /api/data-sources/:id': 'data_source.changed',
-  'POST /api/data-sources/:id/test': 'data_source.tested',
-  'DELETE /api/data-sources/:id': 'data_source.removed',
 };
 
 /** Body keys whose VALUES are safe and useful to keep (statuses, switches); other keys are listed by name only. */

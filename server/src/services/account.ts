@@ -5,7 +5,6 @@ import { MemoryChunkModel } from '../models/MemoryChunk.js';
 import { MeetingDocumentModel } from '../models/MeetingDocument.js';
 import { UserModel } from '../models/User.js';
 import { KnowledgeModel } from '../models/Knowledge.js';
-import { DataSourceModel, ExternalRecordModel } from '../models/DataSource.js';
 import { IssueAttachmentModel, IssueDraftModel } from '../models/IssueDraft.js';
 import { closeRoom } from './livekit.js';
 import { deleteRecordings } from './recording.js';
@@ -79,9 +78,6 @@ async function removeAccountData(userId: string, codes: string[], hosted: Array<
     KnowledgeModel.deleteMany({ 'source.meetingCode': { $in: codes } }),
     IssueDraftModel.deleteMany({ meetingCode: { $in: codes } }),
     IssueAttachmentModel.deleteMany({ meetingCode: { $in: codes } }),
-    // Connected databases (encrypted connection strings) and anything synced from them.
-    DataSourceModel.find({ ownerId: String(userId) }).select({ _id: 1 }).lean()
-      .then((ds) => Promise.all([ExternalRecordModel.deleteMany({ sourceId: { $in: ds.map((d) => String(d._id)) } }), DataSourceModel.deleteMany({ ownerId: String(userId) })])),
   ]);
 
   // Other people's meetings: anonymise.

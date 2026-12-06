@@ -4,27 +4,23 @@ import { RouterLink } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-/** "#integrations" (back from Google) belongs to Follow-through. */
+/** The tab is kept in the URL fragment ("#integrations" is also where Google and Zoom send people back). */
 function tabFromHash(hash: string): string {
   const h = hash.replace(/^#/, '');
-  if (h === 'integrations') return 'follow-through';
-  return ['profile', 'ai', 'follow-through', 'security'].includes(h) ? h : 'profile';
+  return ['profile', 'ai', 'integrations', 'security'].includes(h) ? h : 'profile';
 }
 import { AuthService, apiErrorMessage } from '../../core/auth.service';
 import { Icon } from '../../shared/icon';
 import { AiService, behaviourDiff, type Behaviour } from '../../core/ai.service';
 import { BehaviourEditor } from '../../shared/behaviour-editor';
-import { FollowThroughSettingsCard } from './follow-through-settings';
 import { IntegrationsCard } from './integrations-card';
-import { DataSourcesCard } from './data-sources-card';
-import { AiUsageCard } from './ai-usage-card';
 import { Modal } from '../../shared/modal';
 import { ToastService } from '../../shared/toast';
 
 @Component({
   selector: 'app-account-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, Modal, BehaviourEditor, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard, AiUsageCard],
+  imports: [ReactiveFormsModule, Modal, BehaviourEditor, IntegrationsCard],
   template: `
 
     @if (auth.user(); as u) {
@@ -83,15 +79,9 @@ import { ToastService } from '../../shared/toast';
           }
 
         </section>
-
-        <section class="card"><app-ai-usage-card /></section>
         }
-        @case ('follow-through') {
-        <section class="card"><app-follow-through-settings /></section>
+        @case ('integrations') {
         <section class="card"><app-integrations-card /></section>
-        }
-        @case ('data') {
-        <section class="card"><app-data-sources-card /></section>
         }
         @case ('security') {
 
@@ -227,8 +217,7 @@ export class AccountPage implements OnInit {
   protected readonly tabs = computed(() => [
     { id: 'profile', label: 'Profile' },
     { id: 'ai', label: `${this.aiName()} (AI)` },
-    { id: 'follow-through', label: 'Follow-through' },
-    { id: 'data', label: 'Data sources' },
+    { id: 'integrations', label: 'Integrations' },
     { id: 'security', label: 'Security' },
   ]);
   protected readonly tab = signal(tabFromHash(typeof location !== 'undefined' ? location.hash : ''));

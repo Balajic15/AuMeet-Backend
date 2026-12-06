@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { AiClient } from '../ai/gemini.js';
 import { fence, UNTRUSTED_RULES } from '../ai/untrusted.js';
 import { MeetingInsightModel, TranscriptLineModel } from '../models/Insights.js';
-import type { ExternalRecord } from '../services/dataSources.js';
 import type { AccessScope } from './access.js';
 import { CITED_SYSTEM, citedAnswer, relatedThreads, type CitedSource, type MeetingEvidence } from './knowledge.js';
 import { buildLedger, ledgerEntries } from './ledger.js';
@@ -174,16 +173,13 @@ export async function answerFromMeetings(
   ai: AiClient,
   scope: AccessScope,
   question: string,
-  opts: { now?: Date; currentCode?: string; ledger?: boolean; external?: ExternalRecord[]; asker?: string } = {},
+  opts: { now?: Date; currentCode?: string; ledger?: boolean; asker?: string } = {},
 ): Promise<MeetingAnswer> {
   const now = opts.now ?? new Date();
   // One cheap version read; every cached piece below is only used if it was built from exactly this data.
   const version = await dataVersion(scope.sessionIds);
   const skey = scopeKey(scope);
-  const external = opts.external ?? [];
   const compute = () => answerUncached(ai, scope, question, now, opts, version, skey);
-  // Answers that include connected databases are not cached (that data changes outside AuMeet).
-  if (external.length) return compute();
   let built = false;
   // Cache key: exactly these sessions + the day ("last week" moves) + the live meeting + who asked + the answering
   // logic + the question. The data version is checked separately (memoryCache.get), so edits are never served stale.
@@ -201,7 +197,7 @@ async function answerUncached(
   scope: AccessScope,
   question: string,
   now: Date,
-  opts: { currentCode?: string; ledger?: boolean; external?: ExternalRecord[]; asker?: string },
+  opts: { currentCode?: string; ledger?: boolean; asker?: string },
   version: string,
   skey: string,
 ): Promise<MeetingAnswer> {
@@ -214,12 +210,11 @@ async function answerUncached(
   ]);
   const evidence = await cachedEvidence(ai, targets, question, version);
   const entries = ledger ? ledgerEntries(ledger, 120) : [];
-  const external = opts.external ?? [];
-  if (!catalog.length && !threads.length && !hits.length && !entries.length && !external.length) {
+  if (!catalog.length && !threads.length && !hits.length && !entries.length) {
     return { answer: '', found: false, sources: [], meetings: [] };
   }
   const label = new Map(catalog.map((c) => [c.sessionId, `meeting #${c.n} ${day(c.startedAt)}`]));
-  const out = await citedAnswer(ai, question, threads, hits, entries, external, {
+  const out = await citedAnswer(ai, question, threads, hits, entries, {
     meetings: evidence,
     catalog: renderCatalog(catalog.slice(-60), opts.currentCode),
     today: now,

@@ -2,7 +2,11 @@ import { col } from '../db/stores.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { escapeHtml, sendMail } from './mailer.js';
-import { redact } from './dataSources.js';
+
+/** Connection strings and credentials in URLs never reach an alert. */
+function redact(text: string): string {
+  return text.replace(/mongodb(\+srv)?:\/\/[^\s'"]+/gi, 'mongodb://[redacted]').replace(/\/\/[^/\s:@]+:[^@\s]+@/g, '//[redacted]@');
+}
 
 /*
  * Operational alerts for whoever runs AuMeet: email (ALERT_EMAILS) and/or a chat webhook (ALERT_WEBHOOK_URL –

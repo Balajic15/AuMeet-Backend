@@ -17,7 +17,6 @@ export const COLLECTION_STORE: Readonly<Record<string, Store>> = {
   memory_chunks: 'memory',
   knowledge: 'memory',
   meeting_documents: 'memory',
-  external_records: 'memory',
   issue_attachments: 'files',
   ai_usage: 'files',
 };

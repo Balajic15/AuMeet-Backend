@@ -102,13 +102,6 @@ describe('memory cache', () => {
     const narrowed = await answerFromMeetings(ai, { meetingCodes: ['org-a'], sessionIds: ['a1'] }, 'What did we decide in the kickoff?', { now });
     expect(narrowed.cached).toBeUndefined();
   });
-
-  it('answers that used connected databases are never cached', async () => {
-    const ext = [{ ref: 'D1', sourceId: 's', sourceName: 'CRM', provider: 'mongodb', database: 'crm', collection: 'deals', recordId: '1', title: 'Deal', text: 'x', timestamp: null, org: '', alsoIn: [], conflictsWith: [] }] as never;
-    await answerFromMeetings(ai, orgA, 'Kickoff?', { now, external: ext });
-    const again = await answerFromMeetings(ai, orgA, 'Kickoff?', { now, external: ext });
-    expect(again.cached).toBeUndefined();
-  });
 });
 
 describe('shared (second-level) cache between processes', () => {

@@ -15,7 +15,6 @@ import { publicAction, reportTaskProgress } from '../services/followThrough.js';
 import { KNOWLEDGE_KINDS } from '../models/Knowledge.js';
 import { markThread, MARKS, summarise, syncTaskStatus, visibleThreads } from '../memory/knowledge.js';
 import { badRequest } from '../utils/httpError.js';
-import { federatedSearch, sourcesFor, type FederatedResult } from '../services/dataSources.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -161,17 +160,12 @@ router.post('/ask', async (req, res) => {
   const { question } = AskBody.parse(req.body);
   const ai = getAi(); // 503 if not configured
   const scope = await accessScope(req.auth!.sub);
-  const sources = await sourcesFor([req.auth!.sub]);
-  const noExternal: FederatedResult = { records: [], unavailable: [], queried: 0 };
-  // Connected databases are queried first (in parallel with nothing heavy); a failing one never fails the answer.
-  const external = sources.length ? await federatedSearch(ai, sources, question).catch(() => noExternal) : noExternal;
   // Meeting catalog + the meeting(s) the question is about + knowledge + task ledger + search (memory/answer.ts).
   const me = await UserModel.findById(req.auth!.sub).select({ name: 1 }).lean();
-  const out = await answerFromMeetings(ai, scope, question, { external: external.records, asker: me?.name ?? undefined });
+  const out = await answerFromMeetings(ai, scope, question, { asker: me?.name ?? undefined });
   res.json({
     ...out,
     answer: out.answer || (out.found ? '' : "I couldn't find anything about that in your meetings."),
-    unavailable: external.unavailable,
   });
 });
 

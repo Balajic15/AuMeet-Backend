@@ -11,7 +11,6 @@ import { defaultBehaviour, resolve, type Behaviour } from '../services/aiBehavio
 import { accessScope, type AccessScope } from './access.js';
 import { dot } from './search.js';
 import type { LedgerEntry } from './ledger.js';
-import { renderRecords, type ExternalRecord } from '../services/dataSources.js';
 import type { SessionDoc, TranscriptRow } from './types.js';
 import { ownInsights, ownLines } from './provenance.js';
 
@@ -506,17 +505,13 @@ export const CitedAnswer = z.object({
 
 export const CITED_SYSTEM = `You answer questions about a team's meetings using ONLY the KNOWLEDGE (K refs: decisions, commitments,
 updates, dependencies and issues with their current state and history), the TASK STATUS LEDGER (L refs: the latest
-open/done/overdue status of every task, decision and open risk), the EXCERPTS (X refs) and EXTERNAL RECORDS (D refs:
-rows from the team's connected databases – tickets, project records … – with their source and time).
+open/done/overdue status of every task, decision and open risk) and the EXCERPTS (X refs).
 - Prefer the knowledge for who owns what, what was decided, what changed, progress and what is pending. Say what is
   currently valid and, when relevant, what was true before and when it changed.
 - "now" is what is currently valid. An UNRESOLVED CONFLICT is a later statement that contradicts it and was never
   settled: it does NOT change what is valid – mention it as a contradiction to clear up.
 - Point out conflicts, possibly outdated knowledge and overdue items when they matter for the answer.
 - For whether a task is open, done or overdue, the ledger is authoritative.
-- Connect meeting knowledge with external records when they are about the same thing (a decision and its ticket).
-  When sources disagree (records marked DIFFERS, or a record vs the meetings), say so and prefer the newest,
-  naming both sources.
 - MEETINGS (M refs) hold the evidence of the specific meeting(s) the question is about – its recap, decisions,
   tasks and transcript lines ([M3-L5] = line 5 of meeting M3). When the question names a meeting ("the first
   meeting", "last week", "the design review"), answer ONLY from that meeting's evidence and say which meeting it
@@ -540,8 +535,6 @@ export interface CitedSource {
   line: number | null;
   speaker: string | null;
   thread: { threadId: string; title: string; state: string; change: string } | null;
-  /** For a record from a connected database: where exactly it came from. */
-  external?: { sourceId: string; sourceName: string; provider: string; database: string; collection: string; recordId: string; org: string; alsoIn: string[] };
 }
 
 export interface ExcerptHit {
@@ -592,7 +585,6 @@ export async function citedAnswer(
   threads: ThreadView[],
   excerpts: ExcerptHit[],
   ledger: LedgerEntry[] = [],
-  external: ExternalRecord[] = [],
   opts: { meetings?: MeetingEvidence[]; catalog?: string; today?: Date; labelOf?: (sessionId: string) => string; asker?: string } = {},
 ): Promise<{ answer: string; found: boolean; sources: CitedSource[] }> {
   const meetings = opts.meetings ?? [];
@@ -606,12 +598,11 @@ export async function citedAnswer(
     fence('KNOWLEDGE', threads.length ? renderThreads(threads, undefined, labelOf) : '(none)'),
     fence('EXCERPTS', excerpts.length ? excerpts.map((h, i) => `[X${i + 1}] (${labelOf(h.sessionId) || day(h.startedAt)} "${h.title}", ${h.kind}) ${h.text}`).join('\n\n') : '(none)'),
     ledger.length ? fence('TASK STATUS LEDGER', ledger.map((l, i) => `[L${i + 1}] ${l.text}`).join('\n')) : '',
-    external.length ? fence('EXTERNAL RECORDS', renderRecords(external)) : '',
   ]
     .filter(Boolean)
     .join('\n\n');
   const out = await ai.structured(CitedAnswer, { system: CITED_SYSTEM, prompt, temperature: 0.2, task: 'memory' });
-  const refs = new Set([...out.citations, ...(out.answer.match(/\b(?:[KXLD]\d+|M\d+(?:-L\d+)?)\b/g) ?? [])].map((r) => r.trim().toUpperCase()));
+  const refs = new Set([...out.citations, ...(out.answer.match(/\b(?:[KXL]\d+|M\d+(?:-L\d+)?)\b/g) ?? [])].map((r) => r.trim().toUpperCase()));
   const sources: CitedSource[] = [];
   for (const r of refs) {
     const n = Number(r.slice(1)) - 1;
@@ -649,13 +640,6 @@ export async function citedAnswer(
           thread: { threadId: t.threadId, title: t.title, state: h.state, change: h.change },
         });
       }
-    } else if (r.startsWith('D') && external.find((e) => e.ref === r)) {
-      const e = external.find((x) => x.ref === r)!;
-      sources.push({
-        ref: r, kind: 'external', meetingCode: '', sessionId: '', meetingTitle: `${e.sourceName} › ${e.collection}`, meetingDate: e.timestamp,
-        excerpt: `${e.title ? `${e.title}: ` : ''}${e.text}`.slice(0, 400), line: null, speaker: null, thread: null,
-        external: { sourceId: e.sourceId, sourceName: e.sourceName, provider: e.provider, database: e.database, collection: e.collection, recordId: e.recordId, org: e.org, alsoIn: e.alsoIn },
-      });
     } else if (r.startsWith('L') && ledger[n]) {
       const l = ledger[n]!;
       sources.push({

@@ -68,7 +68,7 @@ async function user(email: string, name: string) {
 function routes(): Array<{ method: 'get' | 'post' | 'patch' | 'put' | 'delete'; path: string }> {
   const mounts: Record<string, string> = {
     'auth.ts': '/api/auth', 'meetings.ts': '/api/meetings', 'memory.ts': '/api/memory', 'ai.ts': '/api/ai',
-    'analytics.ts': '/api/analytics', 'integrations.ts': '/api/integrations', 'dataSources.ts': '/api/data-sources',
+    'analytics.ts': '/api/analytics', 'integrations.ts': '/api/integrations',
   };
   const out: Array<{ method: 'get' | 'post' | 'patch' | 'put' | 'delete'; path: string }> = [];
   for (const [file, prefix] of Object.entries(mounts)) {
@@ -85,7 +85,7 @@ describe('a signed-in stranger and someone else\'s data', () => {
     const code = (await request(app).post('/api/meetings').set(hana.auth).send({ title: 'Board meeting' })).body.meeting.code as string;
     await request(app).post('/api/meetings').set(bob.auth).send({ title: "Bob's own" });
     const past = new Date(Date.now() - 3 * 86_400_000);
-    const ids = { draft: new mongoose.Types.ObjectId(), rec: new mongoose.Types.ObjectId(), doc: new mongoose.Types.ObjectId(), src: new mongoose.Types.ObjectId(), action: new mongoose.Types.ObjectId(), corr: new mongoose.Types.ObjectId() };
+    const ids = { draft: new mongoose.Types.ObjectId(), rec: new mongoose.Types.ObjectId(), doc: new mongoose.Types.ObjectId(), action: new mongoose.Types.ObjectId(), corr: new mongoose.Types.ObjectId() };
     await db().collection('meeting_insights').insertOne({
       sessionId: 'sA', meetingCode: code, title: 'Board meeting', startedAt: past, endedAt: past, updatedAt: past, participantUserIds: [hana.id],
       insights: {
@@ -108,7 +108,6 @@ describe('a signed-in stranger and someone else\'s data', () => {
     await db().collection('meeting_documents').insertOne({ _id: ids.doc, meetingCode: code, filename: 'plan.pdf', text: `Doc ${MARK}`, sizeBytes: 10, createdAt: past });
     await db().collection('recordings').insertOne({ _id: ids.rec, meetingCode: code, sessionId: 'sA', status: 'complete', key: `rec/${MARK}.mp4`, startedAt: past, endedAt: past });
     await db().collection('follow_actions').insertOne({ _id: ids.action, hostId: hana.id, meetingCode: code, sessionId: 'sA', kind: 'email', status: 'proposed', title: `Action ${MARK}`, body: MARK, createdAt: past });
-    await db().collection('data_sources').insertOne({ _id: ids.src, ownerId: hana.id, name: `Source ${MARK}`, provider: 'mongodb', enabled: true, access: { emails: [], domains: [] }, collections: [] });
     await db().collection('ai_corrections').insertOne({ _id: ids.corr, hostId: hana.id, meetingCode: code, excerpt: MARK, createdAt: past });
     await db().collection('integrations').insertOne({ userId: hana.id, provider: 'jira', status: 'connected', account: `${MARK}@acme.dev`, enabled: true, config: { site: 'acme.atlassian.net', projectKey: 'SHOP' } });
 
@@ -127,7 +126,6 @@ describe('a signed-in stranger and someone else\'s data', () => {
         docs: await db().collection('meeting_documents').countDocuments({ meetingCode: code }),
         recordings: await db().collection('recordings').countDocuments({ meetingCode: code }),
         action: strip(await db().collection('follow_actions').findOne({ _id: ids.action })),
-        source: strip(await db().collection('data_sources').findOne({ _id: ids.src })),
         integration: strip(await db().collection('integrations').findOne({ userId: hana.id })),
         hana: await db().collection('users').countDocuments({ email: 'hana@test.dev' }),
       };
@@ -142,7 +140,7 @@ describe('a signed-in stranger and someone else\'s data', () => {
       docId: String(ids.doc), aid: 'att1', threadId: 'k1', provider: 'jira',
     };
     const idFor = (path: string) =>
-      path.includes('/issues/') ? String(ids.draft) : path.includes('/recordings/') ? String(ids.rec) : path.includes('data-sources') ? String(ids.src) : path.includes('/corrections/') ? String(ids.corr) : String(ids.action);
+      path.includes('/issues/') ? String(ids.draft) : path.includes('/recordings/') ? String(ids.rec) : path.includes('/corrections/') ? String(ids.corr) : String(ids.action);
     const leaks: string[] = [];
     const tried: string[] = [];
     for (const r of routes()) {

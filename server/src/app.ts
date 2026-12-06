@@ -1,7 +1,6 @@
 import express from 'express';
 import cors from 'cors';
 import { startUsageContext } from './ai/usageContext.js';
-import dataSourceRoutes from './routes/dataSources.js';
 import { storeHealth } from './db/stores.js';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -114,7 +113,6 @@ export function createApp() {
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/integrations', limiter(120), integrationRoutes);
   app.use('/api/zoom', limiter(60), zoomRoutes);
-  app.use('/api/data-sources', limiter(120), dataSourceRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

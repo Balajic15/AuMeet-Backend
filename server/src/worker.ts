@@ -11,7 +11,6 @@ import { connectDb, disconnectDb } from './db.js';
 import { getAi } from './ai/gemini.js';
 import { closeAbandonedSessions, findSessionsToProcess, MAX_ATTEMPTS, processSession } from './memory/process.js';
 import { consolidateWithRetryCount, findSessionsForKnowledge } from './memory/knowledge.js';
-import { checkAllSources, syncAllSources } from './services/dataSources.js';
 import { sendFollowUps } from './memory/followup.js';
 import { purgeOldContent } from './memory/retention.js';
 import { planFollowThrough, planOverdueNudges, runDueActions } from './services/followThrough.js';
@@ -57,8 +56,8 @@ async function main() {
     await queue.removeJobScheduler('backup');
     logger.warn('backups are off: set BACKUP_S3_BUCKET (or RECORDING_S3_BUCKET)');
   }
-  // Connected databases: health check + selective sync.
-  await queue.upsertJobScheduler('data-sources', { every: 5 * 60_000 }, { name: 'data-sources', opts: { removeOnComplete: true, removeOnFail: 20 } });
+  // Connected databases were removed: drop their schedule left in Redis by older versions.
+  await queue.removeJobScheduler('data-sources');
   await queue.upsertJobScheduler('learn', { every: env.LEARN_SWEEP_SECONDS * 1000 }, { name: 'learn', opts: { removeOnComplete: true, removeOnFail: 50 } });
   if (env.DATA_RETENTION_DAYS > 0) {
     // Daily at 03:00 UTC.
@@ -97,12 +96,6 @@ async function main() {
         const r = await checkBudgets();
         if (r.emailed || r.over) logger.info(r, 'AI budgets checked');
         return r;
-      }
-      if (job.name === 'data-sources') {
-        const health = await checkAllSources();
-        const sync = await syncAllSources(ai);
-        if (health.checked || sync.synced) logger.info({ ...health, ...sync }, 'data sources');
-        return { ...health, ...sync };
       }
       if (job.name === 'learn') {
         const hosts = await hostsToLearn();

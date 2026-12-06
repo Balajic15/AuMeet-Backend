@@ -18,7 +18,6 @@ import { UserModel } from '../models/User.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { defaultBehaviour, resolve } from '../services/aiBehaviour.js';
 import { emailHtml, escapeHtml, sendMail } from '../services/mailer.js';
-import { federatedSearch, sourcesFor } from '../services/dataSources.js';
 import { BOT_REPORTS, bridgeListenerToken, bridgeParticipantToken, claimZoomJob, reportZoomStatus } from '../services/zoomBot.js';
 
 /*
@@ -240,12 +239,9 @@ router.post('/memory/ask', async (req, res) => {
   setUsageHost(host?.host ? String(host.host) : null);
   const ai = getAi();
   const scope = await roomScope(body.meetingCode, body.sessionId, body);
-  // Connected databases: only sources every person present may use (and none while someone without access is here).
-  const sources = !scope.audience.unverifiedPeople && scope.audience.userIds.length ? await sourcesFor(scope.audience.userIds) : [];
-  const external = sources.length ? await federatedSearch(ai, sources, body.question).catch(() => ({ records: [], unavailable: [], queried: 0 })) : { records: [], unavailable: [], queried: 0 };
   // Same pipeline as Ask: the room's meeting catalog ("our first meeting" = this series), the meeting(s) asked
   // about, knowledge, task ledger and search – limited to what everyone present may see.
-  const out = await answerFromMeetings(ai, scope, body.question, { currentCode: body.meetingCode, external: external.records, asker: body.asker });
+  const out = await answerFromMeetings(ai, scope, body.question, { currentCode: body.meetingCode, asker: body.asker });
   res.json({
     ...out,
     withheld: scope.withheld,

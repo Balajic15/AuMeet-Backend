@@ -1,11 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { apiErrorMessage } from '../../core/auth.service';
 import { ToastService } from '../../shared/toast';
+import { AiService } from '../../core/ai.service';
+import { Modal } from '../../shared/modal';
 
 type Provider = 'google' | 'jira' | 'linear' | 'asana' | 'zoom';
 type Tool = Exclude<Provider, 'google' | 'zoom'>;
@@ -52,163 +54,215 @@ const TOOLS: Array<{ id: Tool; name: string; help: string; fields: Array<{ key: 
   },
 ];
 
-/** Account → Integrations: where approved follow-ups are carried out. */
+/** Everything that can be connected, in the order the "Add connector" menu lists them. */
+type ConnectorId = Provider | 'webhook';
+const CONNECTORS: Array<{ id: ConnectorId; name: string; what: string; group: string }> = [
+  { id: 'zoom', name: 'Zoom', what: 'Maaya joins your Zoom calls', group: 'Meetings' },
+  { id: 'google', name: 'Gmail & Google Calendar', what: 'Follow-up emails and invites, sent as you', group: 'Email & calendar' },
+  { id: 'jira', name: 'Jira', what: 'Tasks become Jira issues', group: 'Tasks' },
+  { id: 'linear', name: 'Linear', what: 'Tasks become Linear issues', group: 'Tasks' },
+  { id: 'asana', name: 'Asana', what: 'Tasks become Asana tasks', group: 'Tasks' },
+  { id: 'webhook', name: 'Webhook', what: 'Send tasks to Zapier, Make, n8n or Slack', group: 'Tasks' },
+];
+
+/** Account → Integrations: only what is connected is listed; "Add connector" offers the rest. */
 @Component({
   selector: 'app-integrations-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, DatePipe, NgTemplateOutlet],
+  imports: [FormsModule, DatePipe, Modal],
+  host: { '(document:click)': 'onDocClick($event)', '(document:keydown.escape)': 'menu.set(false)' },
   template: `
-    <h2 id="integrations">Integrations</h2>
-    <p class="hint">
-      Approved follow-ups are carried out in these services: emails from your Gmail, events in your Google Calendar,
-      and tasks in your project tool (closed there when they're done in AuMeet). Credentials are encrypted and never
-      shown again.
-    </p>
-    @if (v(); as v) {
-      <!-- Zoom: Maaya joins your Zoom calls -->
-      <div class="int">
-        <div class="int-head">
-          <div><strong>Zoom</strong>
-            @if (info('zoom'); as z) { @if (z.connected) { <span class="tag" [class.err]="z.status === 'error'">{{ z.status === 'error' ? 'Needs reconnecting' : 'Connected' }}</span> } }
-          </div>
-          @if (info('zoom')?.connected) {
-            <button type="button" class="link" [disabled]="busy()" (click)="disconnect('zoom')">Disconnect</button>
-          }
-        </div>
-        @if (info('zoom'); as z) {
-          @if (z.connected) {
-            <p class="meta">As {{ z.account }}@if (z.lastUsedAt) { · Maaya last joined {{ z.lastUsedAt | date: 'd MMM, HH:mm' }} }</p>
-            @if (z.lastError) { <p class="error">{{ z.lastError }}</p> }
-          } @else if (v.zoom?.available) {
-            <p class="meta">Maaya joins your Zoom meetings on your behalf when you send her (you need to be in the call). Zoom shows everyone that the meeting is being recorded.</p>
-          }
-        }
-        @if (!info('zoom')?.connected || info('zoom')?.status === 'error') {
-          @if (v.zoom?.available) {
-            <a class="btn btn-outline small" href="/api/integrations/zoom/start">Connect Zoom</a>
-          } @else {
-            <p class="meta">Zoom isn't configured on this server.</p>
-          }
-        }
+    <div class="head">
+      <div>
+        <h2 id="integrations">Integrations</h2>
+        <p class="hint">Services AuMeet works with on your behalf. Credentials are encrypted and never shown again.</p>
       </div>
-
-      <!-- Google -->
-      <div class="int">
-        <div class="int-head">
-          <div><strong>Gmail &amp; Google Calendar</strong>
-            @if (info('google'); as g) { @if (g.connected) { <span class="tag" [class.err]="g.status === 'error'">{{ g.status === 'error' ? 'Needs reconnecting' : 'Connected' }}</span> } }
-          </div>
-          @if (info('google')?.connected) {
-            <button type="button" class="link" [disabled]="busy()" (click)="disconnect('google')">Disconnect</button>
-          }
-        </div>
-        @if (info('google'); as g) {
-          @if (g.connected) {
-            <p class="meta">As {{ g.account }}@if (g.lastUsedAt) { · last used {{ g.lastUsedAt | date: 'd MMM, HH:mm' }} }</p>
-            @if (g.lastError) { <p class="error">{{ g.lastError }}</p> }
-            <label class="check"><input type="checkbox" [ngModel]="g.enabled" (ngModelChange)="toggle('google', $event)" /> Use for follow-ups</label>
-          } @else if (v.google.available) {
-            <p class="meta">Sends follow-up emails as you and creates calendar events with invitations. AuMeet can't read your mail or other events.</p>
-          }
-        }
-        @if (!info('google')?.connected || info('google')?.status === 'error') {
-          @if (v.google.available) {
-            <a class="btn btn-outline small" href="/api/integrations/google/start">Connect Google</a>
-          } @else {
-            <p class="meta">Google isn't configured on this server.</p>
-          }
-        }
-      </div>
-
-      <!-- Project tools -->
-      @for (t of tools; track t.id) {
-        <div class="int">
-          <div class="int-head">
-            <div><strong>{{ t.name }}</strong>
-              @if (info(t.id); as i) {
-                @if (i.connected) {
-                  <span class="tag" [class.err]="i.status === 'error'">{{ i.status === 'error' ? 'Needs reconnecting' : i.enabled ? 'In use' : 'Connected' }}</span>
+      @if (v()) {
+        <div class="add-wrap">
+          <button type="button" class="btn btn-primary add" (click)="menu.set(!menu())" aria-haspopup="menu" [attr.aria-expanded]="menu()" [disabled]="!available().length">
+            Add connector
+          </button>
+          @if (menu()) {
+            <div class="menu" role="menu">
+              @for (g of menuGroups(); track g.name) {
+                <p class="group">{{ g.name }}</p>
+                @for (c of g.items; track c.id) {
+                  <button type="button" role="menuitem" class="item" [disabled]="!canConnect(c.id)" (click)="add(c.id)">
+                    <span class="name">{{ c.name }}</span>
+                    <span class="what">{{ canConnect(c.id) ? c.what : 'Not set up on this server' }}</span>
+                  </button>
                 }
               }
             </div>
-            @if (info(t.id)?.connected) {
-              <button type="button" class="link" [disabled]="busy()" (click)="disconnect(t.id)">Disconnect</button>
-            }
-          </div>
-          @if (info(t.id); as i) {
-            @if (i.connected && i.status !== 'error') {
-              <p class="meta">As {{ i.account }}@if (i.lastUsedAt) { · last used {{ i.lastUsedAt | date: 'd MMM, HH:mm' }} }</p>
-              @if (i.lastError) { <p class="error">{{ i.lastError }}</p> }
-              <div class="row">
-                <label class="grow">
-                  <span>{{ t.id === 'linear' ? 'Team' : 'Project' }} for new tasks</span>
-                  <select class="input" [ngModel]="selected(t.id, i)" (focus)="loadChoices(t.id)" (ngModelChange)="configure(t.id, $event)">
-                    <option value="" disabled>{{ choices()[t.id] ? 'Choose…' : 'Loading…' }}</option>
-                    @for (c of choices()[t.id] ?? fallbackChoice(t.id, i); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
-                  </select>
-                </label>
-              </div>
-              @if (!i.enabled) {
-                <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="toggle(t.id, true)">Use {{ t.name }} for tasks</button>
-              }
-            } @else {
-              <ng-container *ngTemplateOutlet="connectForm; context: { $implicit: t }" />
-            }
-          } @else {
-            <ng-container *ngTemplateOutlet="connectForm; context: { $implicit: t }" />
           }
         </div>
       }
-      <p class="meta">One project tool is used at a time. Tasks still go to your webhook too, if you set one below.</p>
+    </div>
 
-      <ng-template #connectForm let-t>
-        @if (open() === t.id) {
-          <p class="meta">{{ t.help }}</p>
+    @if (v(); as v) {
+      @if (!connected().length) {
+        <div class="empty">
+          <p><strong>No connectors yet</strong></p>
+          <p class="meta">Add Zoom so Maaya can join your calls, Google for follow-up emails and invites, or a project tool for tasks.</p>
+        </div>
+      }
+
+      @for (c of connected(); track c.id) {
+        @if (c.id === 'webhook') {
+          <div class="int">
+            <div class="int-head">
+              <div class="grow">
+                <strong>Webhook</strong>
+                <p class="meta">Tasks and their progress are posted to {{ webhookHost() }}</p>
+              </div>
+              <button type="button" class="link danger" [disabled]="busy()" (click)="disconnectWebhook()">Disconnect</button>
+            </div>
+          </div>
+        } @else if (info(c.id); as i) {
+          <div class="int">
+            <div class="int-head">
+              <div class="grow">
+                <strong>{{ c.name }}</strong>
+                @if (i.status === 'error') { <span class="tag err">Needs reconnecting</span> }
+                <p class="meta">
+                  As {{ i.account }}
+                  @if (i.lastUsedAt) { · {{ c.id === 'zoom' ? 'Maaya last joined' : 'last used' }} {{ i.lastUsedAt | date: 'd MMM, HH:mm' }} }
+                </p>
+              </div>
+              @if (i.status === 'error') {
+                <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="add(c.id)">Reconnect</button>
+              }
+              <button type="button" class="link danger" [disabled]="busy()" (click)="disconnect($any(c.id))">Disconnect</button>
+            </div>
+            @if (i.lastError) { <p class="error">{{ i.lastError }}</p> }
+
+            @if (c.id === 'google' && i.status !== 'error') {
+              <label class="check"><input type="checkbox" [ngModel]="i.enabled" (ngModelChange)="toggle('google', $event)" /> Enable auto follow-ups</label>
+            }
+            @if (isTool(c.id) && i.status !== 'error') {
+              <div class="row">
+                <label class="grow">
+                  <span>{{ c.id === 'linear' ? 'Team' : 'Project' }} for new tasks</span>
+                  <select class="input" [ngModel]="selected($any(c.id), i)" (focus)="loadChoices($any(c.id))" (ngModelChange)="configure($any(c.id), $event)">
+                    <option value="" disabled>{{ choicesFor(c.id) ? 'Choose…' : 'Loading…' }}</option>
+                    @for (o of choicesFor(c.id) ?? fallbackChoice($any(c.id), i); track o.id) { <option [value]="o.id">{{ o.name }}</option> }
+                  </select>
+                </label>
+                @if (!i.enabled) {
+                  <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="toggle($any(c.id), true)">Use for tasks</button>
+                }
+              </div>
+            }
+          </div>
+        }
+      }
+      @if (toolCount() > 1) { <p class="meta foot">One project tool is used for tasks at a time.</p> }
+    } @else {
+      <p class="hint">Loading…</p>
+    }
+
+    @if (open() === 'webhook') {
+      <app-modal heading="Connect a webhook" (closed)="open.set(null)">
+        <p class="meta">An HTTPS address from Zapier, Make, n8n, Slack or similar. AuMeet posts each task, and later its progress, as JSON – the service then creates it in Trello, Monday, ClickUp or wherever you like.</p>
+        <form (submit)="$event.preventDefault(); connectWebhook()" class="form" autocomplete="off">
+          <label class="field"><span>Webhook URL</span>
+            <input class="input" type="url" placeholder="https://hooks.zapier.com/…" name="webhook" [(ngModel)]="draft['url']" />
+          </label>
+          <div class="btns">
+            <button type="button" class="btn btn-outline small" (click)="open.set(null)">Cancel</button>
+            <button type="submit" class="btn btn-primary small" [disabled]="busy()">Connect</button>
+          </div>
+        </form>
+      </app-modal>
+    }
+    @if (openTool(); as t) {
+      <app-modal [heading]="'Connect ' + t.name" (closed)="open.set(null)">
+        <p class="meta">{{ t.help }}</p>
+        <form (submit)="$event.preventDefault(); connect(t.id)" class="form" autocomplete="off">
           @for (f of t.fields; track f.key) {
             <label class="field"><span>{{ f.label }}</span>
-              <input class="input" [type]="f.type" [placeholder]="f.placeholder" autocomplete="off" [(ngModel)]="draft[f.key]" />
+              <input class="input" [type]="f.type" [placeholder]="f.placeholder" autocomplete="off" [name]="f.key" [(ngModel)]="draft[f.key]" />
             </label>
           }
           <div class="btns">
             <button type="button" class="btn btn-outline small" (click)="open.set(null)">Cancel</button>
-            <button type="button" class="btn btn-primary small" [disabled]="busy()" (click)="connect(t.id)">
+            <button type="submit" class="btn btn-primary small" [disabled]="busy()">
               @if (busy()) { <span class="spinner"></span> } Connect
             </button>
           </div>
-        } @else {
-          <button type="button" class="btn btn-outline small" (click)="startConnect(t.id)">Connect {{ t.name }}</button>
-        }
-      </ng-template>
-    } @else {
-      <p class="hint">Loading…</p>
+        </form>
+      </app-modal>
     }
   `,
   styles: `
     :host { display: block; }
-    h2 { margin: 0 0 18px; font-size: 18px; font-weight: 600; }
-    .hint { margin: -6px 0 16px; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
-    .int { padding: 14px 0; border-top: 1px solid #222; }
-    .int-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; strong { font-size: 15px; } }
-    .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--brand); color: var(--brand); font-size: 11.5px; }
-    .tag.err { border-color: var(--danger); color: var(--danger); }
-    .meta { margin: 6px 0 10px; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
-    .error { margin: 4px 0 8px; color: var(--danger); font-size: 13px; }
-    .link { background: none; border: none; padding: 0; color: var(--link); font-size: 13px; cursor: pointer; }
-    .btn.small { width: auto; height: 36px; padding: 0 14px; font-size: 13.5px; display: inline-flex; align-items: center; gap: 6px; }
-    .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
-    .field, .row label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; color: var(--text-muted); }
-    .row { display: flex; gap: 10px; } .grow { flex: 1; }
-    .btns { display: flex; gap: 8px; justify-content: flex-end; }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 8px; }
+    h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+    .hint { margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
+    .add-wrap { position: relative; flex: none; }
+    .btn.add { width: auto; height: 38px; padding: 0 18px; font-size: 14px; white-space: nowrap; border-radius: 8px; }
+    .menu {
+      position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: 300px; max-width: calc(100vw - 32px); padding: 6px 6px 8px;
+      background: #141414; border: 1px solid #2a2a2a; border-radius: 10px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+      animation: pop 0.14s var(--ease-out);
+    }
+    .group { margin: 10px 10px 4px; color: var(--text-placeholder); font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
+    .group:first-child { margin-top: 6px; }
+    @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
+    .item {
+      display: block; width: 100%; padding: 8px 10px; border: none; border-radius: 6px; background: none;
+      color: var(--text); text-align: left; font: inherit; cursor: pointer;
+      &:hover:not(:disabled), &:focus-visible { background: #1f1f1f; outline: none; }
+      &:disabled { opacity: 0.45; cursor: not-allowed; }
+    }
+    .name { display: block; font-size: 14px; font-weight: 500; }
+    .what { display: block; margin-top: 1px; color: var(--text-muted); font-size: 12.5px; line-height: 1.4; white-space: normal; }
+    .int { padding: 16px 0; border-top: 1px solid #222; }
+    .head + .int, .head + .empty { margin-top: 16px; }
+    .int-head { display: flex; align-items: center; gap: 12px; strong { font-size: 15px; } }
+    .grow { flex: 1; min-width: 0; }
+    .tag { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: rgba(61, 242, 177, 0.1); color: var(--brand); font-size: 11.5px; }
+    .tag.err { background: var(--danger-bg); color: var(--danger); }
+    .meta { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+    .foot { margin-top: 12px; }
+    .error { margin: 8px 0 0; color: var(--danger); font-size: 13px; }
+    .link { background: none; border: none; padding: 0; color: var(--link); font-size: 13px; cursor: pointer; white-space: nowrap; }
+    .link.danger { color: var(--text-muted); &:hover { color: var(--danger); } }
+    .btn.small { width: auto; height: 34px; padding: 0 14px; font-size: 13.5px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .check { display: flex; gap: 8px; align-items: center; margin: 12px 0 0; font-size: 14px; }
+    .row { display: flex; align-items: flex-end; gap: 10px; margin: 12px 0 0; }
+    .row label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+    .row select.input { height: 34px; font-size: 13px; padding-top: 0; padding-bottom: 0; }
+    .empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 28px 16px 12px; border-top: 1px solid #222; p { margin: 0; } }
+    .empty .meta { max-width: 420px; margin-top: 6px; }
+    .form { display: grid; gap: 4px; margin-top: 12px; }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; color: var(--text-muted); }
+    .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+    @media (max-width: 600px) {
+      .head { flex-direction: column; }
+      .menu { left: 0; right: auto; }
+      .row { flex-direction: column; align-items: stretch; }
+    }
   `,
 })
 export class IntegrationsCard {
   private readonly http = inject(HttpClient);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
-  protected readonly tools = TOOLS;
+  private readonly host = inject(ElementRef<HTMLElement>);
+  protected readonly menu = signal(false);
   protected readonly v = signal<View | null>(null);
   protected readonly busy = signal(false);
-  protected readonly open = signal<Tool | null>(null);
+  protected readonly open = signal<Tool | 'webhook' | null>(null);
+  private readonly ai = inject(AiService);
+  private readonly webhookUrl = signal<string | null>(null);
+  protected readonly webhookHost = computed(() => {
+    try {
+      return new URL(this.webhookUrl() ?? '').host;
+    } catch {
+      return 'your webhook';
+    }
+  });
   protected readonly choices = signal<Partial<Record<Tool, Array<{ id: string; name: string; parent?: string }>>>>({});
   protected draft: Record<string, string> = {};
   private readonly byProvider = computed(() => new Map((this.v()?.integrations ?? []).map((i) => [i.provider, i])));
@@ -225,11 +279,96 @@ export class IntegrationsCard {
     }
   }
 
-  protected info(p: Provider): IntegrationInfo | undefined {
-    return this.byProvider().get(p);
+  /** Connected (or needing a reconnect), in menu order. */
+  protected readonly connected = computed(() => CONNECTORS.filter((c) => this.isConnected(c.id)));
+  /** What "Add connector" offers: everything not connected yet. */
+  protected readonly available = computed(() => CONNECTORS.filter((c) => !this.isConnected(c.id)));
+
+  private isConnected(id: ConnectorId): boolean {
+    return id === 'webhook' ? !!this.webhookUrl() : !!this.byProvider().get(id)?.connected;
+  }
+  /** The menu, grouped (Meetings / Email & calendar / Tasks), only with what is not connected yet. */
+  protected readonly menuGroups = computed(() => {
+    const groups: Array<{ name: string; items: typeof CONNECTORS }> = [];
+    for (const c of this.available()) {
+      const g = groups.find((x) => x.name === c.group) ?? groups[groups.push({ name: c.group, items: [] }) - 1]!;
+      g.items.push(c);
+    }
+    return groups;
+  });
+  protected readonly toolCount = computed(() => this.connected().filter((c) => this.isTool(c.id)).length);
+  protected readonly openTool = computed(() => TOOLS.find((t) => t.id === this.open()) ?? null);
+
+  protected choicesFor(p: ConnectorId): Array<{ id: string; name: string }> | undefined {
+    return this.isTool(p) ? this.choices()[p] : undefined;
+  }
+
+  protected isTool(p: ConnectorId): p is Tool {
+    return p === 'jira' || p === 'linear' || p === 'asana';
+  }
+
+  /** Zoom and Google need the server's app credentials; the project tools only need yours. */
+  protected canConnect(p: ConnectorId): boolean {
+    const v = this.v();
+    if (p === 'google') return !!v?.google.available;
+    if (p === 'zoom') return !!v?.zoom?.available;
+    return true;
+  }
+
+  /** From the menu (or "Reconnect"): Zoom and Google go to their sign-in page, project tools ask for a key. */
+  protected add(p: ConnectorId): void {
+    this.menu.set(false);
+    if (p === 'webhook') {
+      this.draft = {};
+      this.open.set('webhook');
+      return;
+    }
+    if (p === 'google' || p === 'zoom') {
+      location.href = `/api/integrations/${p}/start`;
+      return;
+    }
+    this.startConnect(p);
+  }
+
+  protected onDocClick(e: MouseEvent): void {
+    if (this.menu() && !(this.host.nativeElement as HTMLElement).querySelector('.add-wrap')?.contains(e.target as Node)) this.menu.set(false);
+  }
+
+  protected info(p: ConnectorId): IntegrationInfo | undefined {
+    return p === 'webhook' ? undefined : this.byProvider().get(p);
+  }
+
+  protected async connectWebhook(): Promise<void> {
+    const url = (this.draft['url'] ?? '').trim();
+    if (!url) return;
+    this.busy.set(true);
+    try {
+      const r = await this.ai.saveFollowThrough({ webhookUrl: url });
+      this.webhookUrl.set(r.settings.webhookUrl);
+      this.open.set(null);
+      this.toast.show('Webhook connected');
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err, 'That address cannot be used.'));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async disconnectWebhook(): Promise<void> {
+    this.busy.set(true);
+    try {
+      const r = await this.ai.saveFollowThrough({ webhookUrl: null });
+      this.webhookUrl.set(r.settings.webhookUrl);
+      this.toast.show('Disconnected');
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   private async load(): Promise<void> {
+    void this.ai.followThrough().then((r) => this.webhookUrl.set(r.settings.webhookUrl), () => {});
     try {
       this.v.set(await firstValueFrom(this.http.get<View>('/api/integrations')));
     } catch {
@@ -293,7 +432,7 @@ export class IntegrationsCard {
   }
 
   protected toggle(p: Provider, enabled: boolean): Promise<boolean> {
-    return this.run(() => firstValueFrom(this.http.patch<View>(`/api/integrations/${p}`, { enabled })), enabled ? 'In use' : 'Paused');
+    return this.run(() => firstValueFrom(this.http.patch<View>(`/api/integrations/${p}`, { enabled })), enabled ? 'Enabled' : 'Paused');
   }
 
   protected disconnect(p: Provider): Promise<boolean> {
