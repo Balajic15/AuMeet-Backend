@@ -91,34 +91,6 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
       }
     </section>
 
-    <section class="sec">
-      <h3>Screen understanding</h3>
-      <p class="hint">When someone shares their screen and allows it, the AI looks at it to understand what is shown – only when the screen changes meaningfully or someone asks, never every frame.</p>
-      <label class="check"><input type="checkbox" [checked]="screen().enabled" (change)="setScreen({ enabled: $any($event.target).checked })" /> Understand shared screens</label>
-      @if (screen().enabled) {
-        <div class="grid">
-          <label>Look at most every <input class="input num" type="number" min="3" max="600" [value]="screen().minIntervalSeconds" (change)="setScreen({ minIntervalSeconds: clampInt($event, 3, 600) })" /> s</label>
-          <label>At most <input class="input num" type="number" min="1" max="120" [value]="screen().maxPerTenMinutes" (change)="setScreen({ maxPerTenMinutes: clampInt($event, 1, 120) })" /> looks per 10 min</label>
-        </div>
-      }
-    </section>
-
-    <section class="sec">
-      <h3>Learning</h3>
-      <label class="check"><input type="checkbox" [checked]="b.learnFromReactions" (change)="set({ learnFromReactions: $any($event.target).checked })" /> Learn from how people react to its remarks and suggestions</label>
-    </section>
-
-    <details class="sec">
-      <summary>Advanced limits</summary>
-      <div class="grid">
-        <label>At least <input class="input num" type="number" min="5" max="900" [value]="b.limits.minGapSeconds" (change)="setLimit('minGapSeconds', $event)" /> s between remarks</label>
-        <label>At most <input class="input num" type="number" min="0" max="30" [value]="b.limits.maxPerTenMinutes" (change)="setLimit('maxPerTenMinutes', $event)" /> remarks per 10 min</label>
-        <label>A pause is <input class="input num" type="number" min="400" max="8000" step="100" [value]="b.limits.pauseMs" (change)="setLimit('pauseMs', $event)" /> ms of silence</label>
-        <label>Quiet for the first <input class="input num" type="number" min="0" max="600" [value]="b.limits.warmupSeconds" (change)="setLimit('warmupSeconds', $event)" /> s</label>
-        <label>Don't repeat an issue for <input class="input num" type="number" min="1" max="240" [value]="b.limits.repeatTopicMinutes" (change)="setLimit('repeatTopicMinutes', $event)" /> min</label>
-        <label>Re-assess at most every <input class="input num" type="number" min="3" max="300" [value]="b.limits.minCheckSeconds" (change)="setLimit('minCheckSeconds', $event)" /> s</label>
-      </div>
-    </details>
   `,
   styles: `
     :host { display: block; }
@@ -138,7 +110,6 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
     legend { margin-bottom: 8px; }
     .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 8px; }
     .inline { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-    details summary { cursor: pointer; font-weight: 600; font-size: 15px; margin-bottom: 10px; }
     .grid { display: grid; gap: 8px; font-size: 14px; label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } }
     .num { width: 84px; height: 34px; }
   `,
@@ -159,14 +130,6 @@ export class BehaviourEditor {
     return this.value().copilot ?? { enabled: true, minRelevance: 0.6, maxSuggestions: 4 };
   }
 
-  protected screen(): Behaviour['screen'] {
-    return this.value().screen ?? { enabled: true, minIntervalSeconds: 20, maxPerTenMinutes: 12, changeThreshold: 0.08, maxSide: 1280 };
-  }
-
-  protected setScreen(patch: Partial<Behaviour['screen']>): void {
-    this.set({ screen: { ...this.screen(), ...patch } });
-  }
-
   protected setCopilot(patch: Partial<Behaviour['copilot']>): void {
     this.set({ copilot: { ...this.copilot(), ...patch } });
   }
@@ -182,11 +145,6 @@ export class BehaviourEditor {
 
   protected setWatch(key: WatchKey, on: boolean): void {
     this.set({ watchFor: { ...this.value().watchFor, [key]: on } });
-  }
-
-  protected setLimit(key: keyof Behaviour['limits'], e: Event): void {
-    const n = Math.round(Number((e.target as HTMLInputElement).value));
-    if (Number.isFinite(n)) this.set({ limits: { ...this.value().limits, [key]: n } });
   }
 
   protected splitWords(text: string): string[] {
