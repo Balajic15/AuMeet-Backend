@@ -74,22 +74,6 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
       </div>
     </section>
 
-    <section class="sec">
-      <h3>Copilot suggestions</h3>
-      <p class="hint">Quiet tips on screen during the meeting: questions to ask, things nobody has considered, links to earlier meetings, time advice.</p>
-      <label class="check"><input type="checkbox" [checked]="copilot().enabled" (change)="setCopilot({ enabled: $any($event.target).checked })" /> Show copilot suggestions</label>
-      @if (copilot().enabled) {
-        <div class="field">
-          <label for="be-rel">Show: <strong>{{ picky(copilot().minRelevance) }}</strong></label>
-          <input id="be-rel" type="range" min="0.3" max="0.9" step="0.05" [value]="copilot().minRelevance"
-                 (input)="setCopilot({ minRelevance: +$any($event.target).value })" />
-          <span class="scale"><span>More suggestions</span><span>Only essential</span></span>
-        </div>
-        <label class="inline">At most
-          <input class="input num" type="number" min="1" max="8" [value]="copilot().maxSuggestions" (change)="setCopilot({ maxSuggestions: clampInt($event, 1, 8) })" />
-          at a time</label>
-      }
-    </section>
 
   `,
   styles: `
@@ -123,24 +107,6 @@ export class BehaviourEditor {
 
   protected set(patch: Partial<Behaviour>): void {
     this.changed.emit({ ...this.value(), ...patch });
-  }
-
-  /** Older profiles may not have copilot settings yet. */
-  protected copilot(): Behaviour['copilot'] {
-    return this.value().copilot ?? { enabled: true, minRelevance: 0.6, maxSuggestions: 4 };
-  }
-
-  protected setCopilot(patch: Partial<Behaviour['copilot']>): void {
-    this.set({ copilot: { ...this.copilot(), ...patch } });
-  }
-
-  protected picky(v: number): string {
-    return v >= 0.8 ? 'only essential suggestions' : v >= 0.6 ? 'important suggestions' : 'anything that may help';
-  }
-
-  protected clampInt(e: Event, min: number, max: number): number {
-    const n = Math.round(Number((e.target as HTMLInputElement).value));
-    return Math.min(max, Math.max(min, Number.isFinite(n) ? n : min));
   }
 
   protected setWatch(key: WatchKey, on: boolean): void {
