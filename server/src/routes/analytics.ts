@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { aiConfigured, getAi } from '../ai/gemini.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAdmin } from '../middleware/auth.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { accessibleSessionIds } from '../memory/access.js';
 import type { SessionDoc } from '../memory/types.js';
@@ -10,7 +10,7 @@ import { notFound } from '../utils/httpError.js';
 
 /** Meeting effectiveness over the meetings the user may see (same access rule as notes and Ask). */
 const router = Router();
-router.use(requireAuth);
+router.use(requireAdmin); // Analytics is for administrators only.
 
 const Period = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
 

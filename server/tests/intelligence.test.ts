@@ -232,6 +232,9 @@ describe('organisational memory', () => {
 describe('meeting analytics', () => {
   it('measures participation, agenda, decisions and follow-through', async () => {
     const { host } = await setup();
+    // Analytics is for administrators only.
+    expect((await request(app).get('/api/analytics?days=365').set(host.auth)).status).toBe(403);
+    await mongoose.connection.db!.collection('users').updateOne({ _id: new mongoose.Types.ObjectId(host.id) }, { $set: { role: 'admin' } });
     const r = await request(app).get('/api/analytics?days=365').set(host.auth);
     expect(r.status).toBe(200);
     const s = r.body.sessions[0];

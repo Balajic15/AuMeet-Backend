@@ -12,9 +12,6 @@ import {
 import { Icon } from '../../shared/icon';
 import { Modal } from '../../shared/modal';
 import { ToastService } from '../../shared/toast';
-import { TeamCommitments } from './team-commitments';
-import { MemoryService, type MyTask, type Overview } from '../../core/memory.service';
-import { MyTasks } from './my-tasks';
 import { PrepareDialog } from './prepare-dialog';
 import { MeetingAiDialog } from './meeting-ai-dialog';
 
@@ -44,7 +41,7 @@ function nextHalfHour(): Date {
 @Component({
   selector: 'app-dashboard',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, Modal, ReactiveFormsModule, RouterLink, NgTemplateOutlet, MyTasks, PrepareDialog, MeetingAiDialog, TeamCommitments],
+  imports: [Icon, Modal, ReactiveFormsModule, RouterLink, NgTemplateOutlet, PrepareDialog, MeetingAiDialog],
   host: { '(document:click)': 'closeMenus($event)' },
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.scss',
@@ -59,7 +56,6 @@ export class Dashboard {
   private readonly meetings = inject(MeetingsService);
   private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
-  private readonly memory = inject(MemoryService);
 
   protected readonly all = signal<Meeting[]>([]);
   protected readonly loading = signal(true);
@@ -113,10 +109,24 @@ export class Dashboard {
   /** The meeting to put first on Home: one that is live, else the next scheduled one. */
   protected readonly spotlight = computed(() => this.upcoming()[0] ?? null);
 
-  /** Meetings page: Today / Upcoming / Past, filtered by title or code. */
+  /** Meetings page tabs (All / Upcoming / Past) with a sliding indicator. */
+  protected readonly tabs = [
+    { id: 'all', label: 'All' },
+    { id: 'upcoming', label: 'Upcoming' },
+    { id: 'past', label: 'Past' },
+  ] as const;
+  protected readonly tab = signal<'all' | 'upcoming' | 'past'>('all');
+  protected readonly tabIndex = computed(() => this.tabs.findIndex((t) => t.id === this.tab()));
+
+  /** Home: the last few meetings that have notes. */
+  protected readonly lastNotes = computed(() => this.recent().filter((m) => m.status === 'ended' && m.settings.aiEnabled).slice(0, 3));
+
+  /** Meetings page: Today / Upcoming / Past, filtered by the tab and by title or code. */
   protected readonly groups = computed(() => {
     const q = this.filter().trim().toLowerCase();
-    const match = (m: Meeting) => !q || m.title.toLowerCase().includes(q) || m.code.includes(q);
+    const tab = this.tab();
+    const inTab = (m: Meeting) => tab === 'all' || (tab === 'past') === (m.status === 'ended' || !this.upcoming().some((u) => u.id === m.id));
+    const match = (m: Meeting) => inTab(m) && (!q || m.title.toLowerCase().includes(q) || m.code.includes(q));
     const todayIds = new Set(this.today().map((m) => m.id));
     const upcoming = this.upcoming().filter((m) => !todayIds.has(m.id));
     const past = this.recent().filter((m) => !todayIds.has(m.id));
@@ -134,29 +144,9 @@ export class Dashboard {
   });
   protected readonly todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 
-  protected readonly overview = signal<Overview | null>(null);
-  protected readonly openTaskCount = computed(() => this.overview()?.tasks.filter((t) => t.status === 'open').length ?? 0);
-  protected readonly pendingApprovals = signal<number | null>(null);
-
-  /** "Needs you": overdue tasks, decisions waiting, follow-ups to approve. */
-  protected readonly needs = computed(() => {
-    const o = this.overview();
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const overdue = (o?.tasks ?? []).filter((t) => t.status === 'open' && !!t.dueDate && t.dueDate < todayStr);
-    const decisions = o?.openDecisions ?? [];
-    return [
-      { key: 'overdue', count: overdue.length, title: overdue.length === 1 ? 'Overdue task' : 'Overdue tasks', detail: overdue.slice(0, 2).map((t) => t.task).join(' · ') || 'Nothing overdue', warn: overdue.length > 0, link: '/memory' },
-      { key: 'decisions', count: decisions.length, title: decisions.length === 1 ? 'Decision waiting' : 'Decisions waiting', detail: decisions[0]?.statement ?? 'Nothing waiting', warn: false, link: '/memory' },
-      { key: 'approvals', count: this.pendingApprovals() ?? 0, title: 'Follow-ups to approve', detail: (this.pendingApprovals() ?? 0) ? 'Emails and invites drafted after meetings' : 'Nothing to approve', warn: false, link: '' },
-    ];
-  });
-
   protected readonly scheduleForm = new FormGroup({
     title: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.maxLength(120)] }),
     when: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    allowGuests: new FormControl(true, { nonNullable: true }),
-    aiEnabled: new FormControl(true, { nonNullable: true }),
-    aiProactive: new FormControl(true, { nonNullable: true }),
   });
 
   protected readonly settingsForm = new FormGroup({
@@ -164,49 +154,21 @@ export class Dashboard {
     when: new FormControl('', { nonNullable: true }),
     waitingRoom: new FormControl(false, { nonNullable: true }),
     aiReplyMode: new FormControl<'named' | 'any'>('named', { nonNullable: true }),
-    aiFacilitator: new FormControl(false, { nonNullable: true }),
-    followUpEmail: new FormControl(true, { nonNullable: true }),
-    allowGuests: new FormControl(true, { nonNullable: true }),
-    aiEnabled: new FormControl(true, { nonNullable: true }),
-    aiProactive: new FormControl(true, { nonNullable: true }),
   });
 
   constructor() {
     void this.load();
-    void this.loadOverview();
-    void this.memory.pendingActions().then((r) => this.pendingApprovals.set(r.actions.length), () => this.pendingApprovals.set(0));
     // "New meeting" from the navbar (on any page) lands here.
     effect(() => {
       const kind = this.newParam();
       if (!kind) return;
       untracked(() => {
         void this.router.navigate([], { queryParams: { new: null }, queryParamsHandling: 'merge', replaceUrl: true });
-        if (kind === 'instant') void this.startInstant();
-        else if (kind === 'later') void this.createForLater();
-        else if (kind === 'schedule') this.openSchedule();
-        else if (kind === 'menu') this.dialog.set({ kind: 'new' });
+        if (kind === 'schedule') this.openSchedule();
         else if (kind === 'zoom') this.openAddZoom();
+        else this.dialog.set({ kind: 'new' }); // 'menu', and old links to removed choices
       });
     });
-  }
-
-  protected scrollToTeam(): void {
-    document.getElementById('team')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  /** My tasks + decisions waiting on the team (from the memory API). */
-  protected async loadOverview(): Promise<void> {
-    try {
-      this.overview.set(await this.memory.overview());
-    } catch {
-      /* the tab simply stays empty */
-    }
-  }
-
-  protected onTaskChanged(t: MyTask): void {
-    this.overview.update((o) =>
-      o ? { ...o, tasks: o.tasks.map((x) => (x.sessionId === t.sessionId && x.id === t.id ? t : x)) } : o,
-    );
   }
 
   protected async load(): Promise<void> {
@@ -259,37 +221,9 @@ export class Dashboard {
     if (!t.closest('.row-menu-wrap')) this.rowMenu.set(null);
   }
 
-  protected async startInstant(): Promise<void> {
-    this.dialog.set(null);
-    if (this.busy()) return;
-    this.busy.set(true);
-    try {
-      const m = await this.meetings.create({ title: `${this.firstName() || 'My'}'s meeting` });
-      await this.router.navigate(['/', m.code]);
-    } catch (err) {
-      this.toast.error(apiErrorMessage(err, 'Could not start a meeting.'));
-    } finally {
-      this.busy.set(false);
-    }
-  }
-
-  protected async createForLater(): Promise<void> {
-    if (this.busy()) return;
-    this.busy.set(true);
-    try {
-      const m = await this.meetings.create({ title: `${this.firstName() || 'My'}'s meeting` });
-      this.all.update((l) => [m, ...l]);
-      this.dialog.set({ kind: 'link', meeting: m });
-    } catch (err) {
-      this.toast.error(apiErrorMessage(err, 'Could not create a meeting.'));
-    } finally {
-      this.busy.set(false);
-    }
-  }
-
   protected openSchedule(): void {
     this.dialogError.set(null);
-    this.scheduleForm.reset({ title: '', when: toLocalInput(nextHalfHour()), allowGuests: true, aiEnabled: true, aiProactive: true });
+    this.scheduleForm.reset({ title: '', when: toLocalInput(nextHalfHour()) });
     this.dialog.set({ kind: 'schedule' });
   }
 
@@ -308,7 +242,6 @@ export class Dashboard {
       const m = await this.meetings.create({
         title: v.title.trim(),
         scheduledFor: when.toISOString(),
-        settings: { allowGuests: v.allowGuests, aiEnabled: v.aiEnabled, aiProactive: v.aiProactive },
       });
       this.all.update((l) => [m, ...l]);
       this.dialog.set({ kind: 'link', meeting: m });
@@ -325,13 +258,8 @@ export class Dashboard {
     this.settingsForm.reset({
       title: m.title,
       when: m.scheduledFor ? toLocalInput(new Date(m.scheduledFor)) : '',
-      allowGuests: m.settings.allowGuests,
-      aiEnabled: m.settings.aiEnabled,
-      aiProactive: m.settings.aiProactive ?? true,
       waitingRoom: m.settings.waitingRoom ?? false,
       aiReplyMode: m.settings.aiReplyMode ?? 'named',
-      aiFacilitator: m.settings.aiFacilitator ?? false,
-      followUpEmail: m.settings.followUpEmail ?? true,
     });
     this.dialog.set({ kind: 'settings', meeting: m });
   }
@@ -346,7 +274,7 @@ export class Dashboard {
       const updated = await this.meetings.update(m.code, {
         title: v.title.trim(),
         scheduledFor: v.when ? new Date(v.when).toISOString() : null,
-        settings: { allowGuests: v.allowGuests, aiEnabled: v.aiEnabled, aiProactive: v.aiProactive, waitingRoom: v.waitingRoom, aiReplyMode: v.aiReplyMode, aiFacilitator: v.aiFacilitator, followUpEmail: v.followUpEmail },
+        settings: { waitingRoom: v.waitingRoom, aiReplyMode: v.aiReplyMode },
       });
       this.replace(updated);
       this.dialog.set(null);

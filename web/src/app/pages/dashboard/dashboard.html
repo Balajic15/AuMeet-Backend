@@ -93,30 +93,28 @@
 </ng-template>
 
 <!-- Join by code or link (both views). -->
-<ng-template #joinForm>
-  <button type="button" class="btn btn-brand small add-zoom" (click)="openAddZoom()"><app-icon name="video" [size]="16" /> Add Maaya to a Zoom meeting</button>
-  <form class="join" (submit)="$event.preventDefault(); submitJoin()" novalidate>
-    <input class="input" type="text" placeholder="Join with a code or link" aria-label="Meeting code or link"
-           [formControl]="joinInput" (input)="joinError.set(null)" [class.invalid]="joinError()" />
-    <button type="submit" class="btn btn-outline join-btn" [disabled]="!joinInput.value.trim()">Join</button>
-  </form>
-</ng-template>
 
 <main class="page">
   @if (view() === 'meetings') {
-    <!-- ======= Meetings ======= -->
-    <div class="page-head am-in">
-      <h1>Meetings</h1>
-      <div class="head-tools">
-        <label class="filter">
-          <app-icon name="search" [size]="15" />
-          <span class="sr-only">Filter meetings</span>
-          <input type="search" placeholder="Filter by title or code" [value]="filter()" (input)="filter.set($any($event.target).value)" />
-        </label>
-        <ng-container *ngTemplateOutlet="joinForm" />
+    <!-- ======= Meetings: the full list ======= -->
+    <div class="m-head am-in">
+      <div>
+        <h1>Meetings</h1>
+        <p class="m-sub">@if (!loading()) { {{ all().length }} {{ all().length === 1 ? 'meeting' : 'meetings' }} · {{ upcoming().length }} coming up } @else { &nbsp; }</p>
       </div>
+      <label class="filter">
+        <app-icon name="search" [size]="15" />
+        <span class="sr-only">Filter meetings</span>
+        <input type="search" placeholder="Filter by title or code" [value]="filter()" (input)="filter.set($any($event.target).value)" />
+      </label>
     </div>
-    @if (joinError()) { <p class="field-error join-error">{{ joinError() }}</p> }
+
+    <div class="m-tabs am-in" role="tablist" aria-label="Show">
+      <span class="m-slider" [style.--i]="tabIndex()" aria-hidden="true"></span>
+      @for (t of tabs; track t.id) {
+        <button type="button" role="tab" [attr.aria-selected]="tab() === t.id" [class.on]="tab() === t.id" (click)="tab.set(t.id)">{{ t.label }}</button>
+      }
+    </div>
 
     @if (loading()) {
       <div class="skel-list" aria-hidden="true">@for (i of [1, 2, 3, 4]; track i) { <div class="am-skel sk-row"></div> }</div>
@@ -124,51 +122,55 @@
       <div class="empty"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
     } @else if (groups().length === 0) {
       <div class="empty am-in">
-        <app-icon name="calendar" [size]="28" />
-        <p class="empty-title">{{ filter() ? 'No meetings match' : 'No meetings yet' }}</p>
-        <p>{{ filter() ? 'Try another title or code.' : 'Start or schedule one with New meeting.' }}</p>
+        <p class="empty-title">{{ filter() ? 'No meetings match' : tab() === 'upcoming' ? 'Nothing coming up' : tab() === 'past' ? 'No past meetings' : 'No meetings yet' }}</p>
+        <p>{{ filter() ? 'Try another title or code.' : 'Schedule one, or add Maaya to a Zoom meeting, with New meeting.' }}</p>
       </div>
     } @else {
-      @for (g of groups(); track g.label; let gi = $index) {
-        <section class="group" [attr.aria-label]="g.label">
-          <h2 class="section-label am-in" [style.--i]="gi * 3">{{ g.label }} <span class="count">{{ g.items.length }}</span></h2>
-          <ul class="rows">
-            @for (m of g.items; track m.id; let i = $index) {
-              <ng-container *ngTemplateOutlet="row; context: { $implicit: m, i: gi * 3 + i + 1 }" />
-            }
-          </ul>
-        </section>
+      @for (t of [tab()]; track t) {
+        <div class="m-list">
+          @for (g of groups(); track g.label; let gi = $index) {
+            <section class="group" [attr.aria-label]="g.label">
+              <h2 class="section-label am-in" [style.--i]="gi * 3">{{ g.label }} <span class="count">{{ g.items.length }}</span></h2>
+              <ul class="rows">
+                @for (m of g.items; track m.id; let i = $index) {
+                  <ng-container *ngTemplateOutlet="row; context: { $implicit: m, i: gi * 3 + i + 1 }" />
+                }
+              </ul>
+            </section>
+          }
+        </div>
       }
     }
   } @else {
-    <!-- ======= Home ======= -->
-    <div class="page-head am-in">
-      <div>
-        <p class="date">{{ todayLabel }}</p>
-        <h1>{{ greeting() }}</h1>
-      </div>
-      <ng-container *ngTemplateOutlet="joinForm" />
-    </div>
-    @if (joinError()) { <p class="field-error join-error">{{ joinError() }}</p> }
+    <!-- ======= Home: a starting point, not a list ======= -->
+    <section class="hero am-in">
+      <p class="date">{{ todayLabel }}</p>
+      <h1>{{ greeting() }}</h1>
+      <p class="hero-sub">Maaya listens, takes notes and follows up – you just meet.</p>
+      <form class="hero-join" (submit)="$event.preventDefault(); submitJoin()" novalidate>
+        <input class="input" type="text" placeholder="Paste a meeting code or link" aria-label="Meeting code or link"
+               [formControl]="joinInput" (input)="joinError.set(null)" [class.invalid]="joinError()" />
+        <button type="submit" class="btn btn-brand" [disabled]="!joinInput.value.trim()">Join</button>
+      </form>
+      @if (joinError()) { <p class="field-error">{{ joinError() }}</p> }
+    </section>
 
     @if (loading()) {
       <div class="skel-home" aria-hidden="true">
         <div class="am-skel sk-hero"></div>
-        <div class="needs">@for (i of [1, 2, 3]; track i) { <div class="am-skel sk-card"></div> }</div>
-        <div class="am-skel sk-block"></div>
+        <div class="starts">@for (i of [1, 2]; track i) { <div class="am-skel sk-card"></div> }</div>
       </div>
     } @else {
-      <!-- Live now / next -->
       @if (spotlight(); as s) {
         @let d = dateParts(s);
         <section class="spot am-in am-lift" style="--i: 1" aria-label="Next meeting">
           <div class="spot-main">
             @if (s.status === 'live') { <span class="live-dot big am-live" aria-hidden="true"></span> }
             <div>
-              <p class="spot-kicker" [class.live]="s.status === 'live'">{{ s.status === 'live' ? 'Live now' : 'Next · ' + d.label + ' ' + d.time }}</p>
+              <p class="spot-kicker" [class.live]="s.status === 'live'">{{ s.status === 'live' ? 'Live now' : 'Up next · ' + d.label + ' ' + d.time }}</p>
               <p class="spot-title">{{ s.title }}</p>
               <p class="spot-meta">
-                {{ s.code }}
+                {{ s.platform === 'zoom' ? 'Zoom' : s.code }}
                 @if (s.settings.aiEnabled) { · Maaya joins and takes notes }
                 @if (s.prep?.goal) { · Goal: {{ s.prep?.goal }} }
               </p>
@@ -183,68 +185,38 @@
             <button type="button" class="btn btn-brand" (click)="join(s)">Join</button>
           </div>
         </section>
-      } @else {
-        <section class="spot quiet am-in" style="--i: 1">
-          <div class="spot-main"><div>
-            <p class="spot-title">Nothing scheduled</p>
-            <p class="spot-meta">Start an instant meeting or schedule one – use New meeting at the top.</p>
-          </div></div>
-          <div class="spot-actions"><button type="button" class="btn btn-outline" (click)="openSchedule()">Schedule a meeting</button></div>
-        </section>
       }
 
-      <!-- Needs you -->
-      <section aria-labelledby="needs-h">
-        <h2 id="needs-h" class="section-label am-in" style="--i: 2">Needs you</h2>
-        <div class="needs">
-          @for (n of needs(); track n.key; let i = $index) {
-            @if (n.link) {
-              <a class="need am-in am-lift" [style.--i]="i + 3" [routerLink]="n.link">
-                <span class="n-count" [class.warn]="n.warn">{{ n.count }}</span>
-                <span class="n-title">{{ n.title }}</span>
-                <span class="n-detail">{{ n.detail }}</span>
-              </a>
-            } @else {
-              <button type="button" class="need am-in am-lift" [style.--i]="i + 3" (click)="scrollToTeam()">
-                <span class="n-count brand">{{ n.count }}</span>
-                <span class="n-title">{{ n.title }}</span>
-                <span class="n-detail">{{ n.detail }}</span>
-              </button>
-            }
-          }
-        </div>
-      </section>
-
-      <!-- Today -->
-      <section aria-labelledby="today-h">
-        <div class="sec-head am-in" style="--i: 6">
-          <h2 id="today-h" class="section-label">Today</h2>
-          <a routerLink="/meetings" class="more">All meetings</a>
-        </div>
-        @if (loadError()) {
-          <div class="empty"><p>{{ loadError() }}</p><button type="button" class="btn btn-outline small" (click)="load()">Try again</button></div>
-        } @else if (today().length === 0) {
-          <p class="none am-in" style="--i: 7">No meetings today.</p>
-        } @else {
-          <ul class="rows">
-            @for (m of today(); track m.id; let i = $index) {
-              <ng-container *ngTemplateOutlet="row; context: { $implicit: m, i: i + 7 }" />
-            }
-          </ul>
-        }
-      </section>
-
-      <!-- My tasks | Team -->
-      <div class="cols">
-        <section class="col am-in" style="--i: 9" aria-labelledby="tasks-h">
-          <h2 id="tasks-h" class="section-label">My tasks <span class="count">{{ openTaskCount() }}</span></h2>
-          <app-my-tasks [tasks]="overview()?.tasks ?? []" [decisions]="overview()?.openDecisions ?? []" (changed)="onTaskChanged($event)" />
-        </section>
-        <section id="team" class="col am-in" style="--i: 10" aria-labelledby="team-h">
-          <h2 id="team-h" class="section-label">Team</h2>
-          <app-team-commitments />
-        </section>
+      <div class="starts">
+        <button type="button" class="start am-in am-lift" style="--i: 2" (click)="openSchedule()">
+          <span class="start-title">Schedule a meeting</span>
+          <span class="start-text">Pick a time and share the link. Maaya joins and keeps the notes.</span>
+          <span class="start-go">Schedule →</span>
+        </button>
+        <button type="button" class="start zoom am-in am-lift" style="--i: 3" (click)="openAddZoom()">
+          <span class="start-title">Add Maaya to a Zoom meeting</span>
+          <span class="start-text">Paste the Zoom invite link. She joins, listens and writes up what was decided.</span>
+          <span class="start-go">Add to Zoom →</span>
+        </button>
       </div>
+
+      @if (lastNotes().length) {
+        <section class="notes" aria-labelledby="notes-h">
+          <div class="sec-head am-in" style="--i: 4">
+            <h2 id="notes-h" class="section-label">Latest notes</h2>
+            <a routerLink="/meetings" class="more">All meetings →</a>
+          </div>
+          <div class="note-grid">
+            @for (m of lastNotes(); track m.id; let i = $index) {
+              <a class="note am-in am-lift" [style.--i]="i + 5" [routerLink]="['/', m.code, 'insights']">
+                <span class="note-date">{{ dateParts(m).label }} {{ dateParts(m).day }} {{ dateParts(m).month }}</span>
+                <span class="note-title">{{ m.title }}</span>
+                <span class="note-go">Open notes →</span>
+              </a>
+            }
+          </div>
+        </section>
+      }
     }
   }
 </main>
@@ -254,9 +226,8 @@
   @case ('new') {
     <app-modal heading="New meeting" (closed)="dialog.set(null)">
       <div class="new-choices">
-        <button type="button" class="btn btn-outline" (click)="startInstant()"><app-icon name="video" /> Start an instant meeting</button>
-        <button type="button" class="btn btn-outline" (click)="dialog.set(null); createForLater()"><app-icon name="link" /> Create a meeting for later</button>
         <button type="button" class="btn btn-outline" (click)="openSchedule()"><app-icon name="calendar" /> Schedule a meeting</button>
+        <button type="button" class="btn btn-outline" (click)="openAddZoom()"><app-icon name="video" /> Add Maaya to a Zoom meeting</button>
       </div>
     </app-modal>
   }
@@ -355,11 +326,6 @@
           <label for="s-when">Date &amp; time</label>
           <input id="s-when" class="input" type="datetime-local" formControlName="when" />
         </div>
-        <label class="check"><input type="checkbox" formControlName="aiEnabled" /> AI participant joins the meeting</label>
-        <label class="check sub"><input type="checkbox" formControlName="aiProactive" /> AI can speak up on its own (e.g. to confirm decisions)</label>
-        <label class="check sub"><input type="checkbox" formControlName="aiFacilitator" /> AI facilitates: opens the meeting, moves through the agenda, wraps up</label>
-        <label class="check"><input type="checkbox" formControlName="followUpEmail" /> Email the recap and each person's tasks after the meeting</label>
-        <label class="check"><input type="checkbox" formControlName="allowGuests" /> Allow guests without an account</label>
         <div class="dlg-actions">
           <button type="button" class="btn btn-outline" (click)="dialog.set(null)">Cancel</button>
           <button type="submit" class="btn btn-primary" [disabled]="busy()">
@@ -384,16 +350,13 @@
           <label for="e-when">Date &amp; time <span class="opt">(optional)</span></label>
           <input id="e-when" class="input" type="datetime-local" formControlName="when" />
         </div>
-        <label class="check"><input type="checkbox" formControlName="aiEnabled" /> AI participant joins the meeting</label>
-        <label class="check sub"><input type="checkbox" formControlName="aiProactive" /> AI can speak up on its own (e.g. to confirm decisions)</label>
-        <div class="field sub-field">
+        <div class="field">
           <label for="e-reply">The AI answers</label>
           <select id="e-reply" class="input" formControlName="aiReplyMode">
             <option value="named">Only when someone says “AuMeet”</option>
             <option value="any">Also questions asked to the room</option>
           </select>
         </div>
-        <label class="check"><input type="checkbox" formControlName="allowGuests" /> Allow guests without an account</label>
         <label class="check"><input type="checkbox" formControlName="waitingRoom" /> Waiting room: I admit people before they join</label>
         <div class="dlg-actions">
           <button type="button" class="btn btn-outline" (click)="dialog.set(null)">Cancel</button>

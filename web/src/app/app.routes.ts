@@ -73,7 +73,7 @@ export const routes: Routes = [
   },
   {
     path: 'analytics',
-    canActivate: [authGuard],
+    canActivate: [authGuard, adminGuard],
     title: 'Analytics · AuMeet',
     loadComponent: () => import('./pages/analytics/analytics-page').then((m) => m.AnalyticsPage),
   },

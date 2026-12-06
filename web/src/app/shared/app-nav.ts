@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { AuthService } from '../core/auth.service';
 import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { AskBox } from '../pages/dashboard/ask-box';
 import { Icon } from './icon';
@@ -6,7 +7,7 @@ import { UserMenu } from './user-menu';
 
 /**
  * The app shell's navigation: a slim top bar on wide screens and a bottom tab bar on phones, with
- * "New meeting" (handled by the home page: /?new=instant|later|schedule) and "Ask your meetings" (Ctrl/⌘ K).
+ * "New meeting" (handled by the home page: /?new=schedule|zoom) and "Ask your meetings" (Ctrl/⌘ K).
  */
 @Component({
   selector: 'app-nav',
@@ -21,7 +22,7 @@ import { UserMenu } from './user-menu';
       <nav class="inner" aria-label="Main">
         <a routerLink="/" class="brand" aria-label="AuMeet home"><img src="aumeet-logo.png" alt="AuMeet" class="wordmark" /></a>
         <div class="links">
-          @for (l of links; track l.path) {
+          @for (l of links(); track l.path) {
             <a [routerLink]="l.path" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: l.exact }" ariaCurrentWhenActive="page">{{ l.label }}</a>
           }
         </div>
@@ -37,10 +38,8 @@ import { UserMenu } from './user-menu';
           </button>
           @if (newOpen()) {
             <div class="menu new-menu am-pop" role="menu">
-              <button type="button" role="menuitem" (click)="create('zoom')"><app-icon name="sparkles" /> Add Maaya to a Zoom meeting</button>
-              <button type="button" role="menuitem" (click)="create('instant')"><app-icon name="video" /> Start an instant meeting</button>
-              <button type="button" role="menuitem" (click)="create('later')"><app-icon name="link" /> Create a meeting for later</button>
               <button type="button" role="menuitem" (click)="create('schedule')"><app-icon name="calendar" /> Schedule a meeting</button>
+              <button type="button" role="menuitem" (click)="create('zoom')"><app-icon name="video" /> Add Maaya to a Zoom meeting</button>
             </div>
           }
         </div>
@@ -54,7 +53,9 @@ import { UserMenu } from './user-menu';
       <a routerLink="/meetings" routerLinkActive="on" ariaCurrentWhenActive="page"><app-icon name="calendar" [size]="22" /><span>Meetings</span></a>
       <button type="button" class="plus" aria-label="New meeting" (click)="create('instant-menu')"><app-icon name="plus" [size]="22" /></button>
       <button type="button" (click)="openAsk()"><app-icon name="search" [size]="22" /><span>Ask</span></button>
-      <a routerLink="/analytics" routerLinkActive="on" ariaCurrentWhenActive="page"><app-icon name="chart" [size]="22" /><span>Analytics</span></a>
+      @if (isAdmin()) {
+        <a routerLink="/analytics" routerLinkActive="on" ariaCurrentWhenActive="page"><app-icon name="chart" [size]="22" /><span>Analytics</span></a>
+      }
     </nav>
 
     @if (askOpen()) {
@@ -106,7 +107,7 @@ import { UserMenu } from './user-menu';
       .links, .new-wrap { display: none; }
       .inner { gap: 12px; }
       .tabbar {
-        display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+        display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
         height: var(--tabbar-h); padding: 0 4px env(safe-area-inset-bottom); background: rgba(10, 10, 10, 0.95); backdrop-filter: blur(10px); border-top: 1px solid #1c1c1c;
       }
       .tabbar a, .tabbar button {
@@ -122,11 +123,14 @@ export class AppNav {
   private readonly router = inject(Router);
   protected readonly newOpen = signal(false);
   protected readonly askOpen = signal(false);
-  protected readonly links = [
+  private readonly auth = inject(AuthService);
+  /** Analytics is for administrators only. */
+  protected readonly isAdmin = computed(() => !!this.auth.user()?.isAdmin);
+  protected readonly links = computed(() => [
     { path: '/', label: 'Home', exact: true },
     { path: '/meetings', label: 'Meetings', exact: false },
-    { path: '/analytics', label: 'Analytics', exact: false },
-  ];
+    ...(this.isAdmin() ? [{ path: '/analytics', label: 'Analytics', exact: false }] : []),
+  ]);
 
   protected openAsk(): void {
     this.newOpen.set(false);
