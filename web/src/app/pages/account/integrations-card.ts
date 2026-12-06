@@ -136,9 +136,6 @@ const CONNECTORS: Array<{ id: ConnectorId; name: string; what: string; group: st
             </div>
             @if (i.lastError) { <p class="error">{{ i.lastError }}</p> }
 
-            @if (c.id === 'google' && i.status !== 'error') {
-              <label class="check"><input type="checkbox" [ngModel]="i.enabled" (ngModelChange)="toggle('google', $event)" /> Enable auto follow-ups</label>
-            }
             @if (isTool(c.id) && i.status !== 'error') {
               <div class="row">
                 <label class="grow">
