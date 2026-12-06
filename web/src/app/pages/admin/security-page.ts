@@ -57,10 +57,8 @@ interface Overview {
 /** YYYY-MM-DD in UTC (the server reads the dates as UTC days). */
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
-const KIND: Record<Restriction['kind'], string> = { ip_ban: 'Address banned', gate_cooling: 'Invitation attempts paused', account_cooling: 'Account cooling period' };
-
 /**
- * Security administration: invitation keys, active restrictions (with early lifting), and the security trail.
+ * Security administration: invitation keys and the security trail. Restrictions are automatic (only their count is shown).
  * Administrators only; every action here is recorded in the audit log by the server.
  */
 @Component({
@@ -141,26 +139,6 @@ const KIND: Record<Restriction['kind'], string> = { ip_ban: 'Address banned', ga
         }
       </section>
 
-      <section class="card">
-        <h2>Active restrictions</h2>
-        <p class="muted">Everything here was applied automatically and ends on its own. Lift one early if it is keeping out someone legitimate.</p>
-        @if (overview()?.restrictions?.length) {
-          <table>
-            <thead><tr><th>What</th><th>Who</th><th>Until</th><th>Why</th><th></th></tr></thead>
-            <tbody>
-              @for (r of overview()!.restrictions; track r.kind + r.subject) {
-                <tr>
-                  <td>{{ kind(r) }}</td>
-                  <td><code>{{ r.account ?? r.subject }}</code></td>
-                  <td>{{ r.until | date: 'short' }}</td>
-                  <td>{{ r.reason ?? '' }}</td>
-                  <td><button type="button" class="link" (click)="lift(r)">Lift</button></td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        } @else { <p class="muted">None right now.</p> }
-      </section>
 
 
       <section class="card">
@@ -271,10 +249,6 @@ export class SecurityPage implements OnInit {
     return o.last24h[action] ?? 0;
   }
 
-  protected kind(r: Restriction): string {
-    return KIND[r.kind];
-  }
-
   protected meta(e: SecEvent): string {
     return Object.entries(e.meta ?? {})
       .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object')
@@ -324,10 +298,6 @@ export class SecurityPage implements OnInit {
   protected async revoke(i: Invitation): Promise<void> {
     if (!confirm(`Revoke "${i.label}"? Nobody can use this key any more.`)) return;
     await this.run(() => firstValueFrom(this.http.post(`/api/admin/security/invitations/${i.id}/revoke`, {})));
-  }
-
-  protected async lift(r: Restriction): Promise<void> {
-    await this.run(() => firstValueFrom(this.http.post('/api/admin/security/restrictions/lift', { kind: r.kind, subject: r.subject })));
   }
 
   protected async endChallenge(): Promise<void> {
