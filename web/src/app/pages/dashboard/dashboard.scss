@@ -20,20 +20,8 @@
   .btn { width: auto; height: 46px; padding: 0 24px; border-radius: 10px; }
 }
 
-/* ---------- Home: ways to start ---------- */
-.starts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-bottom: 34px; }
-.start {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 22px 22px 20px; min-width: 0;
-  background: var(--card); border: 1px solid var(--card-border); border-radius: 14px; color: inherit; font: inherit; text-align: left; cursor: pointer;
-  transition: border-color 0.2s ease, background-color 0.2s ease;
-  &:hover { border-color: rgba(61, 242, 177, 0.45); background: #151515; .start-go { color: var(--brand); transform: translateX(3px); } }
-  &.zoom:hover { border-color: rgba(106, 168, 255, 0.5); .start-go { color: #6aa8ff; } }
-}
-.start-title { font-size: 17px; font-weight: 600; }
-.start-text { color: var(--text-muted); font-size: 14px; line-height: 1.5; }
-.start-go { margin-top: 10px; color: var(--text); font-size: 13.5px; font-weight: 500; transition: transform 0.2s ease, color 0.2s ease; }
-
 /* ---------- Home: latest notes ---------- */
+.notes { margin-top: 8px; }
 .note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .note {
   display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; min-width: 0; min-height: 118px;
@@ -132,7 +120,6 @@
 .sk-card { height: 96px; }
 .sk-block { height: 220px; }
 .sk-row { height: 58px; }
-.skel-home .starts { margin: 0; }
 
 .empty {
   display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 64px 24px; text-align: center; color: var(--text-muted);

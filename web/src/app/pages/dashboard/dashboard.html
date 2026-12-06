@@ -158,7 +158,6 @@
     @if (loading()) {
       <div class="skel-home" aria-hidden="true">
         <div class="am-skel sk-hero"></div>
-        <div class="starts">@for (i of [1, 2]; track i) { <div class="am-skel sk-card"></div> }</div>
       </div>
     } @else {
       @if (spotlight(); as s) {
@@ -186,19 +185,6 @@
           </div>
         </section>
       }
-
-      <div class="starts">
-        <button type="button" class="start am-in am-lift" style="--i: 2" (click)="openSchedule()">
-          <span class="start-title">Schedule a meeting</span>
-          <span class="start-text">Pick a time and share the link. Maaya joins and keeps the notes.</span>
-          <span class="start-go">Schedule →</span>
-        </button>
-        <button type="button" class="start zoom am-in am-lift" style="--i: 3" (click)="openAddZoom()">
-          <span class="start-title">Add Maaya to a Zoom meeting</span>
-          <span class="start-text">Paste the Zoom invite link. She joins, listens and writes up what was decided.</span>
-          <span class="start-go">Add to Zoom →</span>
-        </button>
-      </div>
 
       @if (lastNotes().length) {
         <section class="notes" aria-labelledby="notes-h">
