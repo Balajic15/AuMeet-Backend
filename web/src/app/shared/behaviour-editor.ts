@@ -1,16 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { talkLabel, type Behaviour, type WatchKey } from '../core/ai.service';
-
-const WATCH: Array<{ key: WatchKey; label: string }> = [
-  { key: 'decisions', label: 'Unconfirmed decisions' },
-  { key: 'owners', label: 'Tasks without an owner' },
-  { key: 'disputes', label: 'Debates going in circles' },
-  { key: 'goal', label: 'Drifting from the goal' },
-  { key: 'time', label: 'Time and agenda' },
-  { key: 'followUps', label: 'Open items from last meeting' },
-  { key: 'contradictions', label: 'Reversing an earlier decision' },
-  { key: 'risks', label: 'Conflicts, risky deadlines, blockers' },
-];
+import { type Behaviour } from '../core/ai.service';
 
 /** Edits a full behaviour; the parent decides where it is saved (account or meeting). */
 @Component({
@@ -33,21 +22,6 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
                  (change)="set({ wakeWords: splitWords($any($event.target).value) })" />
         </div>
       </div>
-    </section>
-
-    <section class="sec">
-      <h3>Speaking up</h3>
-      <div class="field">
-        <label for="be-talk">Speaks up on its own: <strong>{{ talk(b.talkativeness) }}</strong></label>
-        <input id="be-talk" type="range" min="0" max="1" step="0.05" [value]="b.talkativeness"
-               (input)="set({ talkativeness: +$any($event.target).value })" />
-      </div>
-      <fieldset>
-        <legend>It may raise on its own</legend>
-        @for (w of watch; track w.key) {
-          <label class="check"><input type="checkbox" [checked]="b.watchFor[w.key]" (change)="setWatch(w.key, $any($event.target).checked)" /> {{ w.label }}</label>
-        }
-      </fieldset>
     </section>
 
     <section class="sec">
@@ -83,15 +57,13 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
     h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
     .hint { margin: -4px 0 12px; color: var(--text-muted); font-size: 13.5px; line-height: 1.5; }
     .field { margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
-    .field label, legend { font-weight: 500; font-size: 14px; }
+    .field label { font-weight: 500; font-size: 14px; }
     .opt { color: var(--text-muted); font-weight: 400; }
     .row { display: flex; gap: 12px; flex-wrap: wrap; .field { flex: 1; min-width: 140px; } .grow { flex: 2; } }
     select.input, .input { height: 40px; font-size: 14.5px; }
     .input.area { height: auto; padding: 10px 12px; line-height: 1.5; resize: vertical; }
     input[type='range'] { width: 100%; accent-color: var(--accent, #3df2b1); }
     .scale { display: flex; justify-content: space-between; color: var(--text-muted); font-size: 12px; }
-    fieldset { border: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; }
-    legend { margin-bottom: 8px; }
     .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 8px; }
     .inline { display: flex; align-items: center; gap: 8px; font-size: 14px; }
     .grid { display: grid; gap: 8px; font-size: 14px; label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } }
@@ -102,15 +74,8 @@ export class BehaviourEditor {
   readonly value = input.required<Behaviour>();
   readonly changed = output<Behaviour>();
 
-  protected readonly watch = WATCH;
-  protected talk = talkLabel;
-
   protected set(patch: Partial<Behaviour>): void {
     this.changed.emit({ ...this.value(), ...patch });
-  }
-
-  protected setWatch(key: WatchKey, on: boolean): void {
-    this.set({ watchFor: { ...this.value().watchFor, [key]: on } });
   }
 
   protected splitWords(text: string): string[] {
