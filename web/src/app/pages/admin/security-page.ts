@@ -55,7 +55,7 @@ interface Overview {
 
 
 /**
- * Security administration: invitation keys and the security trail. Restrictions are automatic (only their count is shown).
+ * Security administration: invitation keys and the security trail export. Restrictions are fully automatic.
  * Administrators only; every action here is recorded in the audit log by the server.
  */
 @Component({
@@ -67,23 +67,12 @@ interface Overview {
       <div class="head">
         <p class="eyebrow"><app-icon name="lock" [size]="14" /> Administration</p>
         <h1>Security &amp; invitations</h1>
-        <p class="sub">Who may reach AuMeet's sign-in pages, and what the protections are doing right now.</p>
+        <p class="sub">Who may reach AuMeet's sign-in pages. Protection against attacks runs automatically.</p>
       </div>
 
       @if (error()) { <p class="err" role="alert">{{ error() }}</p> }
 
       @if (overview(); as o) {
-        <section class="tiles">
-          <div class="tile" [class.bad]="!o.status.storeHealthy"><span class="n">{{ o.status.storeHealthy ? 'OK' : 'Down' }}</span><span class="m">Protection store ({{ o.status.store }})</span></div>
-          <div class="tile"><span class="n">{{ o.restrictions.length }}</span><span class="m">Active restrictions</span></div>
-          <div class="tile"><span class="n">{{ count(o, 'security.invitation_failed') }}</span><span class="m">Wrong invitation keys (24 h)</span></div>
-          <div class="tile"><span class="n">{{ count(o, 'auth.login_failed') }}</span><span class="m">Failed sign-ins (24 h)</span></div>
-          <div class="tile" [class.warn]="o.status.challengeEveryoneForMs > 0">
-            <span class="n">{{ o.status.challengeEveryoneForMs > 0 ? 'On' : 'Off' }}</span>
-            <span class="m">Challenge for everyone</span>
-            @if (o.status.challengeEveryoneForMs > 0) { <button type="button" class="link" (click)="endChallenge()">Turn off</button> }
-          </div>
-        </section>
         @if (!o.status.gateEnabled) { <p class="warn">The invitation gate is switched off on this server (development).</p> }
       }
 
@@ -150,16 +139,11 @@ interface Overview {
     .eyebrow { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--brand); font-size: 13px; font-weight: 600; }
     h1 { margin: 0; font-size: 30px; font-weight: 600; }
     h2 { margin: 0 0 12px; font-size: 18px; }
+    .head { margin-bottom: 24px; }
     .sub { margin: 8px 0 0; color: var(--text-muted); font-size: 14.5px; }
     .err { color: var(--danger); }
     .warn { color: #ffcf73; }
     .muted { color: var(--text-muted); font-size: 13.5px; }
-    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin: 24px 0; }
-    .tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
-    .tile .n { font-size: 22px; font-weight: 600; }
-    .tile .m { color: var(--text-muted); font-size: 13px; }
-    .tile.bad .n { color: var(--danger); }
-    .tile.warn .n { color: #ffcf73; }
     .card { margin: 0 0 18px; padding: 18px 20px; background: var(--card); border: 1px solid var(--card-border); border-radius: 12px; overflow-x: auto; }
     .row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 10px; }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
@@ -193,10 +177,6 @@ export class SecurityPage implements OnInit {
   });
   ngOnInit(): void {
     void this.load();
-  }
-
-  protected count(o: Overview, action: string): number {
-    return o.last24h[action] ?? 0;
   }
 
   private async load(): Promise<void> {
@@ -241,10 +221,6 @@ export class SecurityPage implements OnInit {
   protected async revoke(i: Invitation): Promise<void> {
     if (!confirm(`Revoke "${i.label}"? Nobody can use this key any more.`)) return;
     await this.run(() => firstValueFrom(this.http.post(`/api/admin/security/invitations/${i.id}/revoke`, {})));
-  }
-
-  protected async endChallenge(): Promise<void> {
-    await this.run(() => firstValueFrom(this.http.post('/api/admin/security/challenge/end', {})));
   }
 
   private async run(action: () => Promise<unknown>): Promise<void> {
