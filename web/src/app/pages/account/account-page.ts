@@ -15,7 +15,6 @@ import { Icon } from '../../shared/icon';
 import { AiService, behaviourDiff, type Behaviour, type LearningStat } from '../../core/ai.service';
 import { BehaviourEditor } from '../../shared/behaviour-editor';
 import { FollowThroughSettingsCard } from './follow-through-settings';
-import { NotesLearning } from './notes-learning';
 import { IntegrationsCard } from './integrations-card';
 import { DataSourcesCard } from './data-sources-card';
 import { AiUsageCard } from './ai-usage-card';
@@ -25,7 +24,7 @@ import { ToastService } from '../../shared/toast';
 @Component({
   selector: 'app-account-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, Modal, BehaviourEditor, NotesLearning, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard, AiUsageCard],
+  imports: [ReactiveFormsModule, Modal, BehaviourEditor, FollowThroughSettingsCard, IntegrationsCard, DataSourcesCard, AiUsageCard],
   template: `
 
     @if (auth.user(); as u) {
@@ -101,7 +100,6 @@ import { ToastService } from '../../shared/toast';
           }
         </section>
 
-        <section class="card"><app-notes-learning /></section>
         <section class="card"><app-ai-usage-card /></section>
         }
         @case ('follow-through') {
