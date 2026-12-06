@@ -538,32 +538,29 @@ describe('administration', () => {
     expect(JSON.stringify(trail)).not.toContain(normalizeKey(key));
   });
 
-  it('exports the trail as CSV for a date range and type, safe for spreadsheets, and audits the export', async () => {
+  it('exports the whole trail as CSV, safe for spreadsheets, and audits the export', async () => {
     const a = await admin();
     await a.post('/api/admin/security/invitations', { label: '=HYPERLINK("http://evil")', expiresInDays: 1, maxUses: 1 });
-    const today = new Date().toISOString().slice(0, 10);
-    const res = await a.get(`/api/admin/security/events.csv?from=${today}&to=${today}&type=security`);
+    await db().collection('audit_events').insertOne({ at: new Date(Date.now() - 200 * 86_400_000), action: 'auth.oauth_login', actorId: 'u-old', ip: '192.0.2.9', requestId: null, meta: { provider: 'google' } });
+    await db().collection('audit_events').insertOne({ at: new Date(), action: 'meeting.joined', actorId: 'u-x', ip: '192.0.2.10', requestId: null });
+    const res = await a.get('/api/admin/security/events.csv');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/^text\/csv/);
-    expect(res.headers['content-disposition']).toContain(`aumeet-security-security-${today}-to-${today}.csv`);
+    expect(res.headers['content-disposition']).toMatch(/attachment; filename="aumeet-security-trail-\d{4}-\d{2}-\d{2}\.csv"/);
     expect(res.headers['cache-control']).toBe('no-store');
-    const lines = res.text.replace(/^\uFEFF/, '').trim().split('\r\n');
+    const lines = res.text.replace(/^﻿/, '').trim().split('\r\n');
     expect(lines[0]).toBe('"time_utc","event","ip","user_id","request_id","details"');
-    expect(lines.some((l) => l.includes('"security.invitation_created"'))).toBe(true);
-    expect(lines.slice(1).every((l) => l.split('","')[1]!.startsWith('security.'))).toBe(true);
-    // The sign-in filter has the admin's login and no security events.
-    const signin = await a.get(`/api/admin/security/events.csv?from=${today}&to=${today}&type=signin`);
-    const rows = signin.text.trim().split('\r\n').slice(1);
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((l) => !l.includes('"security.'))).toBe(true);
-    // A date range with nothing in it: just the header.
-    expect((await a.get('/api/admin/security/events.csv?from=2020-01-01&to=2020-01-02')).text.trim().split('\r\n')).toHaveLength(1);
-    // Bad input, and non-admins.
-    expect((await a.get(`/api/admin/security/events.csv?from=${today}&to=2020-01-01`)).status).toBe(400);
-    expect((await a.get('/api/admin/security/events.csv?from=2020-01-01&to=2022-01-01')).status).toBe(400);
-    expect((await a.get('/api/admin/security/events.csv?from=x&to=y')).status).toBe(400);
-    expect((await browser('198.51.100.209').get(`/api/admin/security/events.csv?from=${today}&to=${today}`)).status).toBe(401);
-    expect(await db().collection('audit_events').countDocuments({ action: 'security.trail_exported' })).toBe(3);
+    const events = lines.slice(1).map((l) => l.split('","')[1]);
+    // Everything retained: security and sign-in events, old ones too – but not other activity.
+    expect(events).toContain('security.invitation_created');
+    expect(events).toContain('auth.login');
+    expect(lines.some((l) => l.includes('"192.0.2.9"') && l.includes('provider=google'))).toBe(true);
+    expect(events).not.toContain('meeting.joined');
+    // Newest first.
+    expect(lines[lines.length - 1]).toContain('192.0.2.9');
+    // Non-admins and visitors.
+    expect((await browser('198.51.100.209').get('/api/admin/security/events.csv')).status).toBe(401);
+    expect(await db().collection('audit_events').countDocuments({ action: 'security.trail_exported' })).toBe(1);
   }, 60_000);
 
   it('never lets a CSV cell start a formula', async () => {

@@ -1,9 +1,8 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
-import { toSignal } from '@angular/core/rxjs-interop';
 import { apiErrorMessage } from '../../core/auth.service';
 import { Icon } from '../../shared/icon';
 import { ToastService } from '../../shared/toast';
@@ -54,8 +53,6 @@ interface Overview {
   events: SecEvent[];
 }
 
-/** YYYY-MM-DD in UTC (the server reads the dates as UTC days). */
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
  * Security administration: invitation keys and the security trail. Restrictions are automatic (only their count is shown).
@@ -143,32 +140,8 @@ const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
       <section class="card">
         <h2>Security trail</h2>
-        <p class="muted">Newest first. Accounts appear as a pseudonym; keys, passwords and tokens are never recorded. Kept for a year.</p>
-        <form [formGroup]="exportForm" class="row export" (submit)="$event.preventDefault()">
-          <label>From <input class="input" type="date" formControlName="from" [max]="exportForm.controls.to.value" /></label>
-          <label>To <input class="input" type="date" formControlName="to" [max]="today" /></label>
-          <label>Events
-            <select class="input" formControlName="type">
-              <option value="all">Security and sign-ins</option>
-              <option value="security">Security only</option>
-              <option value="signin">Sign-ins only</option>
-            </select>
-          </label>
-          <a class="btn btn-outline" [href]="exportUrl()" download (click)="exported()"><app-icon name="download" [size]="15" /> Export CSV</a>
-        </form>
-        <table class="events">
-          <thead><tr><th>When</th><th>What</th><th>From</th><th>Details</th></tr></thead>
-          <tbody>
-            @for (e of events(); track $index) {
-              <tr>
-                <td>{{ e.at | date: 'short' }}</td>
-                <td>{{ e.action }}</td>
-                <td><code>{{ e.ip ?? '' }}</code></td>
-                <td class="meta">{{ meta(e) }}</td>
-              </tr>
-            }
-          </tbody>
-        </table>
+        <p class="muted">Every invitation, sign-in and security event of the last year, newest first. Accounts appear as a pseudonym; keys, passwords and tokens are never recorded.</p>
+        <a class="btn btn-outline export" href="/api/admin/security/events.csv" download><app-icon name="download" [size]="15" /> Export CSV</a>
       </section>
     </main>
   `,
@@ -194,13 +167,11 @@ const isoDay = (d: Date) => d.toISOString().slice(0, 10);
     table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #222; vertical-align: top; }
     th { color: var(--text-muted); font-weight: 500; }
-    .meta { color: var(--text-muted); font-size: 12.5px; word-break: break-word; }
     .badge { padding: 2px 8px; border-radius: 999px; background: #222; font-size: 12px; }
     .badge.ok { background: rgba(80, 200, 120, 0.15); color: #7ee2a0; }
+    .export { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; text-decoration: none; }
     .link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font: inherit; }
     .link.danger { color: var(--danger); }
-    .export { margin: 4px 0 14px; }
-    .export a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
     .newkey { margin-top: 16px; padding: 14px 16px; border: 1px solid #5a4a1a; background: rgba(255, 207, 115, 0.06); border-radius: 10px; }
     .newkey code { display: block; margin: 8px 0; font-size: 17px; letter-spacing: 0.04em; user-select: all; word-break: break-all; }
   `,
@@ -214,46 +185,18 @@ export class SecurityPage implements OnInit {
   protected readonly newKey = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
-  protected readonly events = computed(() => this.overview()?.events ?? []);
 
   protected readonly form = new FormGroup({
     label: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.maxLength(120)] }),
     days: new FormControl(14, { nonNullable: true, validators: [Validators.required, Validators.min(1), Validators.max(365)] }),
     uses: new FormControl('1', { nonNullable: true }),
   });
-  protected readonly today = isoDay(new Date());
-  protected readonly exportForm = new FormGroup({
-    from: new FormControl(isoDay(new Date(Date.now() - 30 * 86_400_000)), { nonNullable: true }),
-    to: new FormControl(this.today, { nonNullable: true }),
-    type: new FormControl<'all' | 'security' | 'signin'>('all', { nonNullable: true }),
-  });
-  private readonly exportValue = toSignal(this.exportForm.valueChanges, { initialValue: this.exportForm.getRawValue() });
-  /** A plain link: the browser downloads the file with the session cookie; nothing is held in the page. */
-  protected readonly exportUrl = computed(() => {
-    const v = { ...this.exportForm.getRawValue(), ...this.exportValue() };
-    const p = new URLSearchParams({ from: v.from ?? '', to: v.to ?? '', type: v.type ?? 'all' });
-    return `/api/admin/security/events.csv?${p}`;
-  });
-
-
-  /** The export is recorded in the trail: show it after the download has started. */
-  protected exported(): void {
-    setTimeout(() => void this.load(), 1500);
-  }
-
   ngOnInit(): void {
     void this.load();
   }
 
   protected count(o: Overview, action: string): number {
     return o.last24h[action] ?? 0;
-  }
-
-  protected meta(e: SecEvent): string {
-    return Object.entries(e.meta ?? {})
-      .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object')
-      .map(([k, v]) => `${k}: ${v}`)
-      .join(' · ');
   }
 
   private async load(): Promise<void> {

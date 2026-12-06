@@ -9,8 +9,8 @@
  *   POST /restrictions/lift         { kind, subject }
  *   POST /restrictions/ban          { subject, minutes } – ban an address or IPv6 /64 by hand
  *   POST /challenge/end             stop challenging every visitor
- *   GET  /events.csv?from&to&type   the security trail as CSV (from/to: YYYY-MM-DD, to inclusive; type: all |
- *                                   security | signin); the export itself is audited
+ *   GET  /events.csv                the whole security trail (security and sign-in events still retained) as CSV;
+ *                                   the export itself is audited
  */
 import { Router } from 'express';
 import { z } from 'zod';
@@ -99,13 +99,8 @@ router.post('/restrictions/ban', async (req, res) => {
   res.json({ ok: true, subject: s });
 });
 
-const DAY = 86_400_000;
-const ExportQuery = z.object({
-  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  type: z.enum(['all', 'security', 'signin']).default('all'),
-});
-const EXPORT_MAX_ROWS = 50_000;
+/** Events expire after AUDIT_RETENTION_DAYS; this only guards against a runaway export. */
+const EXPORT_MAX_ROWS = 200_000;
 
 /** One CSV cell: quoted, and never read as a formula by a spreadsheet (=, +, -, @, tab, CR at the start). */
 export function csvCell(v: unknown): string {
@@ -121,20 +116,16 @@ const details = (meta: Record<string, unknown> | undefined) =>
     .join('; ');
 
 router.get('/events.csv', async (req, res) => {
-  const q = ExportQuery.parse(req.query);
-  const from = new Date(`${q.from}T00:00:00.000Z`);
-  const to = new Date(new Date(`${q.to}T00:00:00.000Z`).getTime() + DAY);
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) throw badRequest('Choose a start date on or before the end date');
-  if (to.getTime() - from.getTime() > 400 * DAY) throw badRequest('Export at most 400 days at a time');
-  await securityEvent(req, 'trail_exported', { from: q.from, to: q.to, type: q.type });
+  await securityEvent(req, 'trail_exported', {});
+  const day = new Date().toISOString().slice(0, 10);
   res.set({
     'Content-Type': 'text/csv; charset=utf-8',
-    'Content-Disposition': `attachment; filename="aumeet-security-${q.type}-${q.from}-to-${q.to}.csv"`,
+    'Content-Disposition': `attachment; filename="aumeet-security-trail-${day}.csv"`,
     'Cache-Control': 'no-store',
   });
   // BOM: Excel then reads the file as UTF-8.
   res.write('\uFEFF' + ['time_utc', 'event', 'ip', 'user_id', 'request_id', 'details'].map(csvCell).join(',') + '\r\n');
-  for await (const e of auditBetween(TRAIL[q.type], from, to, EXPORT_MAX_ROWS)) {
+  for await (const e of auditBetween(TRAIL.all, new Date(0), new Date(Date.now() + 60_000), EXPORT_MAX_ROWS)) {
     res.write([e.at, e.action, e.ip, e.actorId, e.requestId, details(e.meta)].map(csvCell).join(',') + '\r\n');
   }
   res.end();
