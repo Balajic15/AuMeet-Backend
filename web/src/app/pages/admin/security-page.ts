@@ -236,7 +236,10 @@ function relative(iso: string | null, now = Date.now()): string {
     .title { display: flex; align-items: center; gap: 10px; }
     h2 { margin: 0; font-size: 18px; font-weight: 600; }
     .count { padding: 2px 9px; border-radius: 999px; background: #232323; color: var(--text-muted); font-size: 12.5px; font-weight: 600; }
-    .actions { display: flex; flex-wrap: nowrap; gap: 8px; }
+    /* The app's .btn is full-width (forms); here buttons size to their text. */
+    .btn { width: auto; }
+    a.btn-outline { color: var(--text); }
+    .actions { display: flex; flex-wrap: nowrap; gap: 8px; margin-left: auto; }
     .sm { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; font-size: 13px; text-decoration: none; border-radius: 8px; white-space: nowrap; flex: none; }
 
     .filters {
