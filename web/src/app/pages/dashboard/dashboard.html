@@ -70,6 +70,12 @@
               <div class="menu row-menu am-pop" role="menu">
                 <button type="button" role="menuitem" (click)="openPrepare(m)"><app-icon name="sparkles" [size]="18" /> Prepare (goal, agenda, files)</button>
                 <button type="button" role="menuitem" (click)="openAi(m)"><app-icon name="settings" [size]="18" /> AI behaviour</button>
+                @if (m.platform === 'zoom') {
+                  <button type="button" role="menuitemcheckbox" [attr.aria-checked]="!!m.settings.aiVision" (click)="toggleVision(m)"
+                          title="Maaya looks at cameras and shared screens when asked (and notices what is shown). Everyone in the Zoom meeting should know.">
+                    <app-icon name="video" [size]="18" /> {{ m.settings.aiVision ? 'Stop Maaya seeing cameras & screens' : 'Let Maaya see cameras & screens' }}
+                  </button>
+                }
                 @if (m.platform !== 'zoom') {
                   <button type="button" role="menuitem" (click)="openInvite(m)"><app-icon name="mail" [size]="18" /> Invite by email</button>
                 }

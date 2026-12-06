@@ -1,6 +1,7 @@
 import { log } from '@livekit/agents';
 import { VideoBufferType, VideoStream, type RemoteTrack, type VideoFrameEvent } from '@livekit/rtc-node';
 import { changeScore, thumbnail, type Rgba } from './image.js';
+import { isFrameFeed, type VideoSource } from '../room/types.js';
 
 /*
  * Watches one shared screen without processing every frame: one sample per `sampleMs`, compared on a 64×36 grey
@@ -21,7 +22,8 @@ export interface WatcherOptions {
 const SETTLED = 0.02;
 
 export class ScreenWatcher {
-  private readonly stream: VideoStream;
+  private readonly stream: ReadableStream<VideoFrameEvent> | ReadableStream<Rgba>;
+  private readonly feed: boolean;
   private closed = false;
   private lastSampleAt = 0;
   private prevThumb: Uint8Array | null = null;
@@ -31,8 +33,10 @@ export class ScreenWatcher {
   latest: Rgba | null = null;
   latestAt = 0;
 
-  constructor(track: RemoteTrack, private readonly o: WatcherOptions) {
-    this.stream = new VideoStream(track);
+  constructor(source: RemoteTrack | VideoSource, private readonly o: WatcherOptions) {
+    // A call's track (LiveKit: every frame, sampled here) or sampled pictures handed over by the call (Zoom).
+    this.feed = isFrameFeed(source as VideoSource);
+    this.stream = this.feed ? (source as { frames: ReadableStream<Rgba> }).frames : new VideoStream(source as RemoteTrack);
     void this.pump();
   }
 
@@ -54,14 +58,16 @@ export class ScreenWatcher {
         const { value, done } = await reader.read();
         if (done) break;
         const t = now();
-        if (t - this.lastSampleAt < this.o.sampleMs) continue; // drop frames between samples
+        // Drop frames between samples (a call that hands over pictures has already sampled them).
+        if (!this.feed && t - this.lastSampleAt < this.o.sampleMs) continue;
         this.lastSampleAt = t;
-        this.sample((value as VideoFrameEvent).frame.convert(VideoBufferType.RGBA), t);
+        this.sample(this.feed ? (value as Rgba) : (value as VideoFrameEvent).frame.convert(VideoBufferType.RGBA), t);
       }
     } catch (err) {
       if (!this.closed) log().warn({ err }, 'screen stream ended unexpectedly');
     } finally {
       reader.releaseLock();
+      if (this.closed) void this.stream.cancel().catch(() => {}); // now that it is unlocked: the source stops
     }
   }
 

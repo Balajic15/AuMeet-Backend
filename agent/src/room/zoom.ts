@@ -4,8 +4,9 @@ import { SAMPLE_RATE } from '../listener.js';
 import type { Insights } from '../intel/schema.js';
 import type { LiveState } from '../zoom/api.js';
 import type { NativeBot } from '../zoom/native.js';
-import type { AudioChunk } from '../zoom/protocol.js';
-import type { AudioIn, MeetingInfo, MeetingRoom, Person, PlayoutGap, RoomHandlers, VideoKind } from './types.js';
+import { i420ToRgba, type AudioChunk, type VideoChunk, type ZoomRole } from '../zoom/protocol.js';
+import type { Rgba } from '../screen/image.js';
+import { CONTROL_ACTIONS, type AudioIn, type CallRole, type ControlAction, type ControlResult, type ControlState, type MeetingInfo, type MeetingRoom, type Person, type PlayoutGap, type RoomControls, type RoomHandlers, type VideoKind } from './types.js';
 
 /*
  * Maaya in a Zoom call. The Zoom Meeting SDK program (zoom-bot/native) is the call: it hands over each person's
@@ -14,7 +15,10 @@ import type { AudioIn, MeetingInfo, MeetingRoom, Person, PlayoutGap, RoomHandler
  *  - People are Zoom participants (identity zoom:<id>), never AuMeet accounts – so Jira approvals go through the
  *    AuMeet panel (server: authorizeApproval).
  *  - Transcription is on for everyone in the call: Zoom shows its recording notice, and the host allowed it.
- *  - Screens and cameras are not looked at (yet).
+ *  - Cameras and shared screens: only when the host allowed it for this meeting (AuMeet → "Maaya may see cameras and
+ *    shared screens"), sampled pictures from the native program into the same vision code as AuMeet meetings.
+ *  - Host controls (mute, admit, remove, lock …) when Maaya is host or co-host – Zoom itself checks; the meeting
+ *    decides who may ask her (meeting.ts: the host).
  *  - Live notes reach AuMeet through the database (the dashboard reads them); there are no in-call panels.
  *  - Chat: Zoom's meeting chat, both ways.
  */
@@ -31,6 +35,22 @@ const FRAME_SAMPLES = (ZOOM_SPEAK_RATE * FRAME_MS) / 1000;
 const DEFAULT_LEAD_MS = 80;
 /** The pacer looks every 10 ms (it sends by the clock, not by counting ticks). */
 const TICK_MS = 10;
+/** How often a camera / a shared screen is sampled (the watcher compares pictures; it never needs every frame). */
+const CAMERA_EVERY_MS = 1500;
+const SCREEN_EVERY_MS = 1000;
+/** A control Zoom does not answer within this is reported as failed. */
+const CONTROL_TIMEOUT_MS = 10_000;
+
+/** Zoom's SDKError codes, in plain words for the host. */
+const ZOOM_ERRORS: Record<number, string> = {
+  2: 'Zoom refused it here (it may not apply to this person or this meeting right now)',
+  3: 'Zoom refused it here (it may not apply to this person or this meeting right now)',
+  12: 'Zoom did not allow it: Maaya needs to be host for this (co-host is enough for most controls, not for all)',
+  19: 'Zoom could not give that role',
+  20: 'This Zoom meeting does not support that',
+  31: 'Maaya is not in the meeting right now',
+};
+
 /** The longest a goodbye may take before Maaya leaves anyway (a stuck model must not keep her in the call). */
 export const FAREWELL_MAX_MS = 12_000;
 /** After the goodbye's last frame is sent: let Zoom play what it still holds before leaving cuts it off. */
@@ -297,6 +317,21 @@ export class ZoomRoom implements MeetingRoom {
   private farewell: (() => Promise<void>) | null = null;
   private leaving = false;
   private reconnecting = false;
+  // ----- host controls -----
+  private selfRole: CallRole = 'none';
+  private readonly roles = new Map<number, CallRole>();
+  private readonly hands = new Set<number>();
+  private readonly waiting = new Map<number, string>();
+  private readonly pendingControls = new Map<string, (r: ControlResult) => void>();
+  private controlSeq = 0;
+  // ----- video -----
+  /** The host allowed Maaya to see cameras and shared screens in this meeting. */
+  private vision = false;
+  /** Zoom user id → share source id of their current screen share. */
+  private readonly shares = new Map<number, number>();
+  /** Video the meeting asked for ("camera:16778240"). */
+  private readonly wanted = new Set<string>();
+  private readonly videoFeeds = new Map<string, ReadableStreamDefaultController<Rgba>>();
   private readonly farewellMaxMs: number;
   private readonly farewellTailMs: number;
 
@@ -317,7 +352,7 @@ export class ZoomRoom implements MeetingRoom {
   }
 
   private personOf(id: number, name: string): Person {
-    return { identity: ZoomRoom.identity(id), name: name || 'Zoom participant', userId: null, transcribe: true, shared: false, screenAi: false, cameraAi: false };
+    return { identity: ZoomRoom.identity(id), name: name || 'Zoom participant', userId: null, transcribe: true, shared: false, screenAi: this.vision, cameraAi: this.vision };
   }
 
   people(): Person[] {
@@ -335,6 +370,7 @@ export class ZoomRoom implements MeetingRoom {
 
   async connect(h: RoomHandlers): Promise<void> {
     this.h = h;
+    this.native.onVideo((v) => this.onVideo(v));
     this.native.onAudio((c) => {
       let feed = this.feeds.get(c.userId);
       if (!feed) {
@@ -347,8 +383,27 @@ export class ZoomRoom implements MeetingRoom {
       feed.push(c);
     });
     this.native.onEvent((e) => {
-      if (e.event === 'user_join') this.addPerson(e.id, e.name);
-      else if (e.event === 'user_name') {
+      if (e.event === 'user_join') {
+        this.addPerson(e.id, e.name);
+        if (e.role) this.roles.set(e.id, e.role);
+      } else if (e.event === 'role') this.onRole(e.id, e.role, e.self);
+      else if (e.event === 'hand') {
+        const p = this.members.get(e.id);
+        if (e.raised === this.hands.has(e.id)) return;
+        if (e.raised) this.hands.add(e.id);
+        else this.hands.delete(e.id);
+        if (p && e.raised) h.controlsChanged?.(`${p.name} raised their hand`, 'other');
+      } else if (e.event === 'waiting_join') {
+        const known = this.waiting.has(e.id);
+        this.waiting.set(e.id, e.name || this.waiting.get(e.id) || 'Someone');
+        if (!known) h.controlsChanged?.(`${this.waiting.get(e.id)} is waiting in the Zoom waiting room`, 'waiting_join');
+      } else if (e.event === 'waiting_left') this.waiting.delete(e.id);
+      else if (e.event === 'share') this.onShare(e.id, e.source, e.on);
+      else if (e.event === 'control') {
+        const done = this.pendingControls.get(e.id);
+        this.pendingControls.delete(e.id);
+        done?.({ ok: e.ok, code: e.code, ...(e.ok ? {} : { error: ZOOM_ERRORS[e.code] ?? `Zoom refused it (error ${e.code})` }) });
+      } else if (e.event === 'user_name') {
         const p = this.members.get(e.id);
         if (p && e.name) p.name = e.name;
       } else if (e.event === 'user_left') {
@@ -357,6 +412,13 @@ export class ZoomRoom implements MeetingRoom {
         this.members.delete(e.id);
         this.feeds.get(e.id)?.end();
         this.feeds.delete(e.id);
+        this.roles.delete(e.id);
+        this.hands.delete(e.id);
+        this.shares.delete(e.id);
+        for (const kind of ['camera', 'screen'] as const) {
+          if (this.wanted.delete(`${kind}:${e.id}`)) this.native.watch({ userId: e.id, kind, everyMs: 0, on: false });
+          this.endVideo(e.id, kind);
+        }
         h.audioEnded(p.identity);
         h.leave(p);
       } else if (e.event === 'chat') {
@@ -398,6 +460,7 @@ export class ZoomRoom implements MeetingRoom {
   /** What the server said on the last heartbeat: the host's settings, and Jira drafts changed in the panel. */
   applyLive(live: LiveState): void {
     if (live.settings) {
+      this.allowVision(live.settings.aiVision === true);
       const raw = JSON.stringify(live.settings);
       if (raw !== this.lastSettings) {
         this.lastSettings = raw;
@@ -422,9 +485,139 @@ export class ZoomRoom implements MeetingRoom {
     this.h.audio(p, feed.open);
   }
 
-  wantVideo(_identity: string, _kind: VideoKind, _want: boolean): void {
-    /* Zoom video is not looked at yet */
+  // ---------- video ----------
+
+  /** The host switched "Maaya may see cameras and shared screens" on or off: everyone's consent flags follow it. */
+  private allowVision(on: boolean): void {
+    if (on === this.vision) return;
+    this.vision = on;
+    this.logger.info({ meeting: this.info.meetingCode, on }, 'host changed whether Maaya may see cameras and screens');
+    for (const p of this.members.values()) {
+      p.screenAi = on;
+      p.cameraAi = on;
+      this.h?.changed(p, ['screenAi', 'cameraAi']);
+    }
   }
+
+  /** The meeting wants (or no longer wants) someone's camera or shared screen. Screens start once they share. */
+  wantVideo(identity: string, kind: VideoKind, want: boolean): void {
+    const id = this.idOf(identity);
+    if (id === null) return;
+    const key = `${kind}:${id}`;
+    if (want === this.wanted.has(key)) return;
+    if (want) {
+      this.wanted.add(key);
+      if (kind === 'camera') this.native.watch({ userId: id, kind, everyMs: CAMERA_EVERY_MS, on: true });
+      else if (this.shares.has(id)) this.native.watch({ userId: id, kind, source: this.shares.get(id)!, everyMs: SCREEN_EVERY_MS, on: true });
+    } else {
+      this.wanted.delete(key);
+      this.native.watch({ userId: id, kind, everyMs: 0, on: false });
+      this.endVideo(id, kind);
+    }
+  }
+
+  private onShare(id: number, source: number, on: boolean): void {
+    if (on) {
+      this.shares.set(id, source);
+      if (this.wanted.has(`screen:${id}`)) this.native.watch({ userId: id, kind: 'screen', source, everyMs: SCREEN_EVERY_MS, on: true });
+    } else {
+      this.shares.delete(id);
+      if (this.wanted.has(`screen:${id}`)) this.native.watch({ userId: id, kind: 'screen', everyMs: 0, on: false });
+      this.endVideo(id, 'screen');
+    }
+  }
+
+  /** A sampled picture: the first one opens the feed the meeting's watcher reads. */
+  private onVideo(v: VideoChunk): void {
+    const key = `${v.kind}:${v.userId}`;
+    const p = this.members.get(v.userId);
+    if (!p || !this.wanted.has(key) || !this.h) return;
+    let feed = this.videoFeeds.get(key);
+    if (!feed) {
+      const frames = new ReadableStream<Rgba>({
+        start: (c) => {
+          feed = c;
+        },
+        cancel: () => {
+          this.videoFeeds.delete(key);
+        },
+      });
+      this.videoFeeds.set(key, feed!);
+      this.h.video(p, v.kind, { kind: 'frames', frames });
+    }
+    // Nobody reading (or far behind): a picture is skipped rather than piling up – the watcher only wants the latest.
+    if ((feed!.desiredSize ?? 0) < -2) return;
+    try {
+      feed!.enqueue(i420ToRgba(v));
+    } catch {
+      this.videoFeeds.delete(key); // the watcher stopped reading
+    }
+  }
+
+  private endVideo(id: number, kind: VideoKind): void {
+    const key = `${kind}:${id}`;
+    const feed = this.videoFeeds.get(key);
+    if (!feed) return;
+    this.videoFeeds.delete(key);
+    try {
+      feed.close();
+    } catch {
+      /* already closed */
+    }
+    const p = this.members.get(id);
+    this.h?.videoEnded(p?.identity ?? ZoomRoom.identity(id), kind);
+  }
+
+  // ---------- host controls ----------
+
+  private onRole(id: number, role: ZoomRole, self: boolean): void {
+    if (self) {
+      if (role === this.selfRole) return;
+      this.selfRole = role;
+      this.logger.info({ meeting: this.info.meetingCode, role }, "Maaya's role in the Zoom meeting");
+      this.h?.controlsChanged?.(role === 'none' ? 'You are no longer host or co-host: you cannot use host controls now' : `You are now ${role === 'host' ? 'the host' : 'a co-host'} of this Zoom meeting: you can use host controls`, 'other');
+      return;
+    }
+    const before = this.roles.get(id) ?? 'none';
+    this.roles.set(id, role);
+    const p = this.members.get(id);
+    if (p && before !== role) this.h?.controlsChanged?.(`${p.name} is now ${role === 'host' ? 'the host' : role === 'cohost' ? 'a co-host' : 'a participant (no longer host or co-host)'}`, 'other');
+  }
+
+  readonly controls: RoomControls = {
+    state: (): ControlState => ({
+      selfRole: this.selfRole,
+      people: [...this.members.entries()].map(([id, p]) => ({ identity: p.identity, name: p.name, role: this.roles.get(id) ?? 'none', handRaised: this.hands.has(id) })),
+      waiting: [...this.waiting.entries()].map(([id, name]) => ({ id, name })),
+    }),
+    run: (action: ControlAction, target: { identity?: string; waitingId?: number }, opts: { on?: boolean; name?: string } = {}): Promise<ControlResult> => {
+      const needs = CONTROL_ACTIONS[action];
+      if (!needs) return Promise.resolve({ ok: false, code: 3, error: `Unknown control: ${action}` });
+      if (this.selfRole === 'none') {
+        return Promise.resolve({ ok: false, code: 12, error: 'Maaya is not host or co-host in this Zoom meeting. The host can make her co-host: Participants → hover over Maaya → More → Make co-host.' });
+      }
+      let userId: number | undefined;
+      if (needs === 'person') {
+        userId = target.identity ? this.idOf(target.identity) ?? undefined : undefined;
+        if (userId === undefined || !this.members.has(userId)) return Promise.resolve({ ok: false, code: 3, error: 'That person is not in the meeting' });
+      } else if (needs === 'waiting') {
+        userId = target.waitingId;
+        if (userId === undefined || !this.waiting.has(userId)) return Promise.resolve({ ok: false, code: 3, error: 'That person is not in the waiting room' });
+      }
+      const id = `c${++this.controlSeq}`;
+      return new Promise<ControlResult>((resolve) => {
+        const timer = setTimeout(() => {
+          this.pendingControls.delete(id);
+          resolve({ ok: false, code: -1, error: 'Zoom did not answer' });
+        }, CONTROL_TIMEOUT_MS);
+        this.pendingControls.set(id, (r) => {
+          clearTimeout(timer);
+          resolve(r);
+        });
+        this.native.control({ id, action, ...(userId !== undefined ? { userId } : {}), ...(opts.on !== undefined ? { on: opts.on } : {}), ...(opts.name ? { name: opts.name } : {}) });
+      });
+    },
+  };
 
   setName(_name: string): void {
     /* The name in Zoom is set when joining (the AI's name from its settings). */
@@ -446,8 +639,9 @@ export class ZoomRoom implements MeetingRoom {
     if (state === 'error') this.logger.warn({ reason, meeting: this.info.meetingCode }, 'Maaya could not answer');
   }
 
-  setVision(_state: string): void {
-    /* nothing is looked at in Zoom yet */
+  setVision(state: string): void {
+    // Zoom has no place to show it on Maaya's tile; the host chose it in AuMeet. Logged for the record.
+    this.logger.info({ meeting: this.info.meetingCode, vision: state }, 'what Maaya may see changed');
   }
 
   onShutdown(cb: () => Promise<void> | void): void {

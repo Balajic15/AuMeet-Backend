@@ -49,8 +49,8 @@ export interface ZoomJob {
 /** What the meeting needs to know live (the bot learns it on every status report). */
 export interface LiveState {
   leave: boolean;
-  /** Same shape as an AuMeet room's metadata: aiProactive, aiReplyMode, aiFacilitator, prepVersion. */
-  settings: { aiProactive: boolean; aiReplyMode: 'named' | 'any'; aiFacilitator: boolean; prepVersion: number };
+  /** Same shape as an AuMeet room's metadata: aiProactive, aiReplyMode, aiFacilitator, prepVersion; plus aiVision (Zoom only). */
+  settings: { aiProactive: boolean; aiReplyMode: 'named' | 'any'; aiFacilitator: boolean; prepVersion: number; aiVision: boolean };
   /** Latest change to this meeting's Jira drafts (ms): the panel changed one → the agent reloads them. */
   issuesAt: number;
 }
@@ -167,6 +167,7 @@ export async function reportZoomStatus(code: string, botId: string, status: BotR
       aiReplyMode: (m.settings?.aiReplyMode ?? 'named') as 'named' | 'any',
       aiFacilitator: m.settings?.aiFacilitator ?? false,
       prepVersion: (m.updatedAt ?? new Date(0)).getTime(),
+      aiVision: m.settings?.aiVision ?? false,
     },
     issuesAt: lastDraft?.updatedAt ? new Date(lastDraft.updatedAt).getTime() : 0,
   };

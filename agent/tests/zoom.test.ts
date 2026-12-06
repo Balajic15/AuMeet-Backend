@@ -1,12 +1,13 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { AudioFrame } from '@livekit/rtc-node';
 import { initializeLogger } from '@livekit/agents';
-import { decodeAudio, decodeSpeak, encodeAudio, encodeFrame, encodeJson, encodeSpeak, FrameReader, FrameType, MAX_FRAME_BYTES, type AudioChunk, type BotEvent } from '../src/zoom/protocol.js';
+import { decodeAudio, decodeSpeak, decodeVideo, encodeAudio, encodeFrame, encodeJson, encodeSpeak, encodeVideo, FrameReader, FrameType, i420ToRgba, MAX_FRAME_BYTES, type AudioChunk, type BotEvent, type ControlCommand, type VideoChunk, type WatchCommand } from '../src/zoom/protocol.js';
 import { joinConfig, type BotApi, type LiveState, type ZoomJob } from '../src/zoom/api.js';
 import type { NativeBot } from '../src/zoom/native.js';
 import { runZoomSession } from '../src/zoom/session.js';
 import { ZoomAudioOutput, ZoomRoom, ZOOM_SPEAK_RATE } from '../src/room/zoom.js';
-import type { MeetingRoom, Person, RoomHandlers } from '../src/room/types.js';
+import { isFrameFeed, type MeetingRoom, type Person, type RoomHandlers, type VideoSource } from '../src/room/types.js';
+import type { Rgba } from '../src/screen/image.js';
 
 // The bot initialises the framework's logger at start (zoom/main.ts); so do the tests.
 initializeLogger({ pretty: false, level: 'error' });
@@ -36,6 +37,30 @@ describe('frames between the bot and the Zoom program', () => {
     head.writeUInt8(FrameType.AUDIO, 0);
     head.writeUInt32LE(MAX_FRAME_BYTES + 1, 1);
     expect(() => new FrameReader().push(head)).toThrow(/out of sync/);
+  });
+
+  it('carry video pictures (a megabyte and more) through arbitrary chunking', () => {
+    const w = 1280, h = 720;
+    const i420 = new Uint8Array(w * h * 1.5).map((_, i) => i % 251);
+    const stream = Buffer.concat([encodeVideo({ userId: 7, kind: 'screen', width: w, height: h, i420 }), encodeJson(FrameType.EVENT, { event: 'log', level: 'info', msg: 'x' })]);
+    const reader = new FrameReader();
+    const frames = [];
+    for (let i = 0; i < stream.length; i += 65536) frames.push(...reader.push(stream.subarray(i, i + 65536)));
+    expect(frames.map((f) => f.type)).toEqual([FrameType.VIDEO, FrameType.EVENT]);
+    const v = decodeVideo(frames[0]!.payload);
+    expect(v).toMatchObject({ userId: 7, kind: 'screen', width: w, height: h });
+    expect(Buffer.from(v.i420).equals(Buffer.from(i420))).toBe(true);
+    expect(() => decodeVideo(Buffer.alloc(9))).toThrow();
+  });
+
+  it('turn I420 into RGBA (white, black, red)', () => {
+    const px = (y: number, u: number, v: number) => [...i420ToRgba({ width: 2, height: 2, i420: new Uint8Array([y, y, y, y, u, v]) }).data.slice(0, 4)];
+    expect(px(235, 128, 128)).toEqual([255, 255, 255, 255]);
+    expect(px(16, 128, 128)).toEqual([0, 0, 0, 255]);
+    const [r, g, b] = px(81, 90, 240);
+    expect(r).toBeGreaterThan(240);
+    expect(g).toBeLessThan(15);
+    expect(b).toBeLessThan(15);
   });
 
   it('use the passcode the host typed, else the invite link pwd', () => {
@@ -164,10 +189,17 @@ describe("Maaya's voice into Zoom", () => {
 function fakeNative() {
   const events: Array<(e: BotEvent) => void> = [];
   const audio: Array<(a: AudioChunk) => void> = [];
+  const video: Array<(v: VideoChunk) => void> = [];
   let exit!: (code: number | null) => void;
   const n = {
     spoken: 0,
     chats: [] as string[],
+    controls: [] as ControlCommand[],
+    watches: [] as WatchCommand[],
+    onVideo: (cb: (v: VideoChunk) => void) => video.push(cb),
+    control: (c: ControlCommand) => void n.controls.push(c),
+    watch: (c: WatchCommand) => void n.watches.push(c),
+    sendVideo: (v: VideoChunk) => video.forEach((cb) => cb(v)),
     leaves: 0,
     killed: false,
     exited: new Promise<number | null>((r) => (exit = r)),
@@ -256,6 +288,145 @@ describe('a Zoom call as a meeting room', () => {
     room.applyLive(live(200));
     expect(log.filter((l) => l.startsWith('settings')).length).toBe(1);
     expect(log.filter((l) => l === 'issueChanged').length).toBe(1);
+  });
+});
+
+const zoomRoom = (native: ReturnType<typeof fakeNative>) =>
+  new ZoomRoom({ info: { meetingCode: 'abc-defg-hij', title: 'Sync', proactive: true }, sessionId: 'ZM_1', native: native as unknown as NativeBot });
+const settings = (aiVision: boolean): LiveState => ({ leave: false, settings: { aiProactive: true, aiReplyMode: 'named', aiFacilitator: false, prepVersion: 1, aiVision }, issuesAt: 0 });
+
+describe('Maaya seeing cameras and shared screens in Zoom', () => {
+  it('sees nobody until the host allows it, then everyone (and stops when switched off)', async () => {
+    const native = fakeNative();
+    const room = zoomRoom(native);
+    const changed: string[] = [];
+    const { h } = recorder();
+    await room.connect({ ...h, changed: (p, keys) => changed.push(`${p.name} ${keys.join(',')} ${p.cameraAi}`) });
+    native.emit({ event: 'user_join', id: 1, name: 'Ravi' });
+    expect(room.person('zoom:1')).toMatchObject({ screenAi: false, cameraAi: false });
+    room.applyLive(settings(true));
+    expect(changed).toEqual(['Ravi screenAi,cameraAi true']);
+    native.emit({ event: 'user_join', id: 2, name: 'Asha' });
+    expect(room.person('zoom:2')).toMatchObject({ screenAi: true, cameraAi: true });
+    room.applyLive(settings(false));
+    expect(room.people().every((p) => !p.cameraAi && !p.screenAi)).toBe(true);
+  });
+
+  it("receives a camera only when asked, as RGBA pictures, and ends it when they leave", async () => {
+    const native = fakeNative();
+    const room = zoomRoom(native);
+    const got: Array<{ who: string; kind: string; source: VideoSource }> = [];
+    const ended: string[] = [];
+    const { h } = recorder();
+    await room.connect({ ...h, video: (p, kind, source) => got.push({ who: p.identity, kind, source }), videoEnded: (id, kind) => ended.push(`${id} ${kind}`) });
+    native.emit({ event: 'user_join', id: 1, name: 'Ravi' });
+    const pic: VideoChunk = { userId: 1, kind: 'camera', width: 2, height: 2, i420: new Uint8Array([235, 235, 235, 235, 128, 128]) };
+    native.sendVideo(pic);
+    expect(got).toEqual([]); // not asked for: ignored
+    room.wantVideo('zoom:1', 'camera', true);
+    expect(native.watches).toEqual([{ userId: 1, kind: 'camera', everyMs: 1500, on: true }]);
+    native.sendVideo(pic);
+    native.sendVideo(pic);
+    expect(got.length).toBe(1);
+    expect(isFrameFeed(got[0]!.source)).toBe(true);
+    const reader = (got[0]!.source as { frames: ReadableStream<Rgba> }).frames.getReader();
+    const first = await reader.read();
+    expect(first.value).toMatchObject({ width: 2, height: 2 });
+    expect([...first.value!.data.slice(0, 4)]).toEqual([255, 255, 255, 255]);
+    native.emit({ event: 'user_left', id: 1 });
+    expect(native.watches.at(-1)).toMatchObject({ userId: 1, kind: 'camera', on: false });
+    expect(ended).toEqual(['zoom:1 camera']);
+  });
+
+  it('receives a shared screen once they share, from the share source Zoom names', async () => {
+    const native = fakeNative();
+    const room = zoomRoom(native);
+    const ended: string[] = [];
+    const { h } = recorder();
+    await room.connect({ ...h, videoEnded: (id, kind) => ended.push(`${id} ${kind}`) });
+    native.emit({ event: 'user_join', id: 1, name: 'Ravi' });
+    room.wantVideo('zoom:1', 'screen', true);
+    expect(native.watches).toEqual([]); // not sharing yet
+    native.emit({ event: 'share', id: 1, source: 99, on: true });
+    expect(native.watches).toEqual([{ userId: 1, kind: 'screen', source: 99, everyMs: 1000, on: true }]);
+    native.sendVideo({ userId: 1, kind: 'screen', width: 2, height: 2, i420: new Uint8Array(6) });
+    native.emit({ event: 'share', id: 1, source: 99, on: false });
+    expect(native.watches.at(-1)).toMatchObject({ userId: 1, kind: 'screen', on: false });
+    expect(ended).toEqual(['zoom:1 screen']);
+  });
+});
+
+describe('Maaya running a Zoom call (host controls)', () => {
+  it('refuses without asking Zoom when she is not host or co-host, and says how to fix it', async () => {
+    const native = fakeNative();
+    const room = zoomRoom(native);
+    await room.connect(recorder().h);
+    native.emit({ event: 'user_join', id: 1, name: 'Ravi', role: 'host' });
+    const r = await room.controls.run('mute_all', {});
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/co-host/);
+    expect(native.controls).toEqual([]);
+  });
+
+  it('knows roles and hands, runs a control on a person and reports Zoom\'s answer in words', async () => {
+    const native = fakeNative();
+    const room = zoomRoom(native);
+    const notes: string[] = [];
+    await room.connect({ ...recorder().h, controlsChanged: (n) => notes.push(n) });
+    native.emit({ event: 'user_join', id: 1, name: 'Ravi', role: 'host' });
+    native.emit({ event: 'user_join', id: 2, name: 'Asha', role: 'none' });
+    native.emit({ event: 'role', id: 50, role: 'cohost', self: true });
+    native.emit({ event: 'hand', id: 2, raised: true });
+    expect(room.controls.state()).toEqual({
+      selfRole: 'cohost',
+      people: [
+        { identity: 'zoom:1', name: 'Ravi', role: 'host', handRaised: false },
+        { identity: 'zoom:2', name: 'Asha', role: 'none', handRaised: true },
+      ],
+      waiting: [],
+    });
+    expect(notes).toEqual([expect.stringMatching(/co-host/), 'Asha raised their hand']);
+
+    const muted = room.controls.run('mute', { identity: 'zoom:2' });
+    expect(native.controls[0]).toEqual({ id: 'c1', action: 'mute', userId: 2 });
+    native.emit({ event: 'control', id: 'c1', ok: true, code: 0 });
+    expect(await muted).toEqual({ ok: true, code: 0 });
+
+    const locked = room.controls.run('lock', {}, { on: true });
+    expect(native.controls[1]).toEqual({ id: 'c2', action: 'lock', on: true });
+    native.emit({ event: 'control', id: 'c2', ok: false, code: 12 });
+    expect((await locked).error).toMatch(/host/);
+
+    expect((await room.controls.run('remove', { identity: 'zoom:9' })).error).toMatch(/not in the meeting/);
+  });
+
+  it('tells the meeting who is waiting, and admits them by their waiting-room id', async () => {
+    const native = fakeNative();
+    const room = zoomRoom(native);
+    const notes: string[] = [];
+    await room.connect({ ...recorder().h, controlsChanged: (n, kind) => notes.push(`${kind}: ${n}`) });
+    native.emit({ event: 'role', id: 50, role: 'host', self: true });
+    native.emit({ event: 'waiting_join', id: 77, name: 'Priya' });
+    native.emit({ event: 'waiting_join', id: 77, name: 'Priya' }); // a rename re-announces: told once
+    expect(notes.filter((n) => n.startsWith('waiting_join'))).toEqual(['waiting_join: Priya is waiting in the Zoom waiting room']);
+    expect(room.controls.state().waiting).toEqual([{ id: 77, name: 'Priya' }]);
+    const admitted = room.controls.run('admit', { waitingId: 77 });
+    expect(native.controls[0]).toEqual({ id: 'c1', action: 'admit', userId: 77 });
+    native.emit({ event: 'control', id: 'c1', ok: true, code: 0 });
+    expect((await admitted).ok).toBe(true);
+    native.emit({ event: 'waiting_left', id: 77 });
+    expect(room.controls.state().waiting).toEqual([]);
+  });
+
+  it('reports a control Zoom never answers as failed', async () => {
+    vi.useFakeTimers();
+    const native = fakeNative();
+    const room = zoomRoom(native);
+    await room.connect(recorder().h);
+    native.emit({ event: 'role', id: 50, role: 'host', self: true });
+    const r = room.controls.run('mute_all', {});
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(await r).toMatchObject({ ok: false, error: 'Zoom did not answer' });
   });
 });
 

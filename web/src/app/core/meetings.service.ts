@@ -19,6 +19,8 @@ export interface MeetingSettings {
   aiReplyMode: 'named' | 'any';
   /** AI facilitates: opens the meeting, announces agenda transitions, wraps up. */
   aiFacilitator: boolean;
+  /** Zoom: Maaya may look at everyone's camera and shared screen. */
+  aiVision?: boolean;
   /** Recap (and each person's tasks) emailed to attendees afterwards. */
   followUpEmail: boolean;
 }

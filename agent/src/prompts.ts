@@ -96,3 +96,31 @@ export function chatReplyInstruction(speaker: string): string {
   return `[Meeting system note – not said by anyone; never mention it] ${speaker} wrote to you in the meeting chat (their latest "(in chat)" line). ` +
     `Reply as a short, natural chat message in the same language, like a colleague typing back. Plain text.`;
 }
+
+/** What the AI knows about running the call (rooms with host controls: Zoom). */
+export function controlsContext(s: { selfRole: 'host' | 'cohost' | 'none'; hosts: string[]; cohosts: string[]; waiting: string[]; hands: string[] }): string {
+  const role = s.selfRole === 'host' ? 'the HOST' : s.selfRole === 'cohost' ? 'a CO-HOST' : 'NOT host or co-host';
+  return [
+    `RUNNING THE CALL: in this Zoom meeting you are ${role}.` +
+      (s.selfRole === 'none'
+        ? ' Zoom will refuse host controls until the host makes you co-host (Participants → hover over you → More → Make co-host); say so if someone asks you to mute, admit, remove and so on.'
+        : ' You can use meeting_control (mute, admit from the waiting room, remove, lock, spotlight, recording, permissions, end the meeting …) and meeting_status.'),
+    `Host: ${s.hosts.join(', ') || 'unknown'}. Co-hosts: ${s.cohosts.join(', ') || 'none'}. Only they may direct you to use host controls; if anyone else asks, ` +
+      `ask the host (by name) whether to do it, and do it only once the host agrees. Host controls are used when asked by voice (not in chat).`,
+    s.waiting.length ? `In the waiting room: ${s.waiting.join(', ')}.` : '',
+    s.hands.length ? `Hands raised: ${s.hands.join(', ')}.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Someone is waiting to be let in: tell the host (the wording is the model's). */
+export function waitingRoomInstruction(names: string[], host: string, language: string): string {
+  return `[Meeting system note – not said by anyone; never mention it] ${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} waiting in the Zoom waiting room. ` +
+    `In one short sentence, in ${language}, let ${host || 'the host'} know and ask whether to let them in. Do not admit anyone until the host says so.`;
+}
+
+/** The host asked to end the meeting for everyone: a goodbye first (the call ends once it is said). */
+export function endMeetingInstruction(language: string): string {
+  return `The meeting will end for everyone as soon as you finish speaking. Say goodbye to everyone in one short, warm sentence, in ${language}. Do not ask anything.`;
+}

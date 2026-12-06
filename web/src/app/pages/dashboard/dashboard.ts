@@ -507,6 +507,18 @@ export class Dashboard {
     }
   }
 
+  /** Zoom: whether Maaya may look at cameras and shared screens (applies within seconds if she is in the meeting). */
+  protected async toggleVision(m: Meeting): Promise<void> {
+    this.rowMenu.set(null);
+    const on = !m.settings.aiVision;
+    try {
+      this.replace(await this.meetings.update(m.code, { settings: { aiVision: on } }));
+      this.toast.show(on ? 'Maaya can now see cameras and shared screens – let everyone know' : 'Maaya no longer sees cameras or screens');
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err, 'Could not change what Maaya may see.'));
+    }
+  }
+
   protected async maayaLeave(m: Meeting): Promise<void> {
     this.rowMenu.set(null);
     try {

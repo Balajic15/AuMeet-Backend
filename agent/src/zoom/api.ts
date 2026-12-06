@@ -24,7 +24,7 @@ export type StatusReport = 'joining' | 'waiting_host' | 'waiting_room' | 'waitin
 
 const Live = z.object({
   leave: z.boolean(),
-  settings: z.object({ aiProactive: z.boolean(), aiReplyMode: z.enum(['named', 'any']), aiFacilitator: z.boolean(), prepVersion: z.number() }).optional(),
+  settings: z.object({ aiProactive: z.boolean(), aiReplyMode: z.enum(['named', 'any']), aiFacilitator: z.boolean(), prepVersion: z.number(), aiVision: z.boolean().optional() }).optional(),
   issuesAt: z.number().default(0),
 });
 /** What the meeting needs live: leave (the host pressed it), the host's settings, when Jira drafts last changed. */

@@ -76,6 +76,7 @@ const SettingsInput = z.object({
   aiProactive: z.boolean().optional(),
   aiReplyMode: z.enum(['named', 'any']).optional(),
   aiFacilitator: z.boolean().optional(),
+  aiVision: z.boolean().optional(),
   followUpEmail: z.boolean().optional(),
   locked: z.boolean().optional(),
   waitingRoom: z.boolean().optional(),
@@ -225,6 +226,7 @@ router.patch('/:code', requireAuth, async (req, res) => {
   if (body.settings?.shareHistoryInRoom !== undefined) meeting.settings!.shareHistoryInRoom = body.settings.shareHistoryInRoom;
   if (body.settings?.aiReplyMode !== undefined) meeting.settings!.aiReplyMode = body.settings.aiReplyMode;
   if (body.settings?.aiFacilitator !== undefined) meeting.settings!.aiFacilitator = body.settings.aiFacilitator;
+  if (body.settings?.aiVision !== undefined) meeting.settings!.aiVision = body.settings.aiVision;
   if (body.settings?.followUpEmail !== undefined) meeting.settings!.followUpEmail = body.settings.followUpEmail;
   if (body.aiBehaviour !== undefined) {
     if (body.aiBehaviour === null) {

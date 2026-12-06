@@ -29,14 +29,16 @@ import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
 import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction } from './prompts.js';
-import { farewellInstruction, greetInstruction } from './prompts.js';
+import { controlsContext, endMeetingInstruction, farewellInstruction, greetInstruction, waitingRoomInstruction } from './prompts.js';
 import { ReplyQueue } from './replyqueue.js';
 import { getAssistantName, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink, type Utterance } from './transcript.js';
 import { SharedDeviceVoices } from './voices.js';
 import { SpeakerEmbedder } from './speakerembed.js';
 import { emptyPrep, loadPrep, renderPrep, type MeetingPrep } from './prep.js';
 import { connectMongo } from './db.js';
-import type { AudioIn, MeetingRoom, Person, RoomHandlers, VideoKind } from './room/types.js';
+import { FAREWELL_MAX_MS } from './room/zoom.js';
+import { decideControl } from './room/controlpolicy.js';
+import { CONTROL_ACTIONS, isFrameFeed, type ControlAction, type AudioIn, type MeetingRoom, type Person, type RoomHandlers, type VideoKind, type VideoSource } from './room/types.js';
 import { earlierSessionsBrief, historySearcher } from './memory.js';
 import { FOLLOW_UP_ITEM, loadContinuity, renderCarryover, type Continuity } from './carryover.js';
 import { loadLessons } from './lessons.js';
@@ -468,6 +470,82 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         return mode === 'quiet' ? 'Now quiet: answering only when asked.' : 'Speaking up again when it helps.';
       },
     });
+    // ---------- running the call: host controls (Zoom; only when Maaya is host or co-host there) ----------
+    const controls = room.controls;
+    /** The meeting ends for everyone once the goodbye has been said (see AgentStateChanged). */
+    let endAfterGoodbye: ReturnType<typeof setTimeout> | null = null;
+    /** When the goodbye was asked for: only speech that started after it is the goodbye. */
+    let goodbyeAskedAt = 0;
+    /** When the AI last started speaking. */
+    let speakingSince = 0;
+    const endMeetingNow = () => {
+      if (endAfterGoodbye) clearTimeout(endAfterGoodbye);
+      endAfterGoodbye = null;
+      logger.info('ending the meeting for everyone (asked by the host)');
+      void controls?.run('end_meeting', {}).then((r) => {
+        if (r.ok) return;
+        logger.warn({ error: r.error }, 'Zoom did not end the meeting');
+        leavingCall = false; // still in the call: carry on
+      });
+    };
+    if (controls) {
+      tools['meeting_status'] = llm.tool({
+        description:
+          'The live state of this Zoom call: your own role (host / co-host / none), everyone present with their role and raised hands, and who is in the waiting room. ' +
+          'Use before acting on people when unsure, or when asked who is waiting, who has a hand up, who the host is.',
+        parameters: z.object({}),
+        execute: async () => {
+          const st = controls.state();
+          return JSON.stringify({
+            yourRole: st.selfRole,
+            people: st.people.map((p) => ({ name: p.name, role: p.role, handRaised: p.handRaised })),
+            waitingRoom: st.waiting.map((w) => w.name),
+          });
+        },
+      });
+      tools['meeting_control'] = llm.tool({
+        description:
+          'Use the host controls of this Zoom call. Only when the host or a co-host asks you (by voice) – if someone else asks, ask the host first and act once the host agrees. ' +
+          'Actions: mute / ask_unmute (a person), mute_all, ask_all_unmute; stop_video / ask_start_video; spotlight / unspotlight (a person), unspotlight_all; ' +
+          'lower_hand (a person), lower_all_hands; rename (a person, to new_name); remove (out of the meeting); put_in_waiting_room; ' +
+          'make_host, make_cohost, revoke_cohost; admit / remove_from_waiting_room (someone in the waiting room), admit_all; ' +
+          'switches with on=true/false: waiting_room (for new arrivals), lock (nobody new can join), mute_on_entry, allow_unmute_self, allow_start_video, allow_rename, allow_chat, allow_whiteboard, ' +
+          'recording (cloud recording start/stop), pause_recording (pause/resume); end_meeting (ends it for everyone). ' +
+          'remove, remove_from_waiting_room, put_in_waiting_room, make_host, revoke_cohost and end_meeting need confirmed=true: ask "are you sure?" first, and only call with confirmed=true once they said yes. ' +
+          'Say what it returns (done, or why not) in a few words.',
+        parameters: z.object({
+          action: z.enum(Object.keys(CONTROL_ACTIONS) as [ControlAction, ...ControlAction[]]),
+          person: z.string().describe('Who it is about (their name as said, or "me" for the person asking); "" when the action is for everyone or a switch'),
+          on: z.boolean().describe('For switches: true to turn on / start / pause, false to turn off / stop / resume. Otherwise true.'),
+          new_name: z.string().describe('For rename: the new name; otherwise ""'),
+          confirmed: z.boolean().describe('true only after the person asking confirmed an action that needs it'),
+        }),
+        execute: async ({ action, person, on, new_name, confirmed }) => {
+          const st = controls.state();
+          const d = decideControl(st, lastSpeaker?.identity ?? null, action, person, confirmed);
+          if (!d.go) {
+            logger.info({ action, asker: lastSpeaker?.identity, why: d.say }, 'host control not done');
+            return d.say;
+          }
+          const { target, who } = d;
+          if (action === 'rename' && !new_name.trim()) return 'Ask what the new name should be.';
+          logger.info({ action, who, on, by: d.asker }, 'host control');
+          voiceMeter.note(`control_${action}`);
+          if (action === 'end_meeting') {
+            if (st.selfRole !== 'host') return 'Not done: only the host can end the meeting for everyone in Zoom (you are a co-host). The host can end it, or make you host first.';
+            // Goodbye first: the call ends when this reply has been said (or after FAREWELL_MAX_MS at the latest).
+            if (endAfterGoodbye) clearTimeout(endAfterGoodbye);
+            goodbyeAskedAt = Date.now();
+            endAfterGoodbye = setTimeout(endMeetingNow, FAREWELL_MAX_MS);
+            leavingCall = true;
+            return endMeetingInstruction(languageName(lastLanguage));
+          }
+          const r = await controls.run(action, target, { on, ...(action === 'rename' ? { name: new_name.trim() } : {}) });
+          if (!r.ok) logger.warn({ action, code: r.code, error: r.error }, 'Zoom refused a host control');
+          return r.ok ? `Done${who ? ` (${who})` : ''}.` : `Not done: ${r.error ?? 'Zoom refused it'}.`;
+        },
+      });
+    }
     const presentNames = () => humans().map((p) => p.name);
     const composeBase = () =>
       [
@@ -478,9 +556,20 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         memoryOn() ? org.render() : '',
         // Who is here right now (the AI must never claim it cannot see who is in the meeting).
         `PEOPLE IN THE MEETING NOW (besides you): ${presentNames().join(', ') || 'nobody yet'}`,
+        controls ? controlsSummary() : '',
       ]
         .filter(Boolean)
         .join('\n\n');
+    function controlsSummary(): string {
+      const st = controls!.state();
+      return controlsContext({
+        selfRole: st.selfRole,
+        hosts: st.people.filter((p) => p.role === 'host').map((p) => p.name),
+        cohosts: st.people.filter((p) => p.role === 'cohost').map((p) => p.name),
+        waiting: st.waiting.map((w) => w.name),
+        hands: st.people.filter((p) => p.handRaised).map((p) => p.name),
+      });
+    }
     let baseInstructions = composeBase();
     let latestNotes = '';
     /** Notable things participants showed on camera (only those who allowed it), latest last. */
@@ -662,7 +751,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       room.wantVideo(p.identity, 'screen', want);
       if (!want) stopWatching(p.identity);
     };
-    const watchScreen = (track: RemoteTrack, p: Person) => {
+    const watchScreen = (track: VideoSource, p: Person) => {
       if (!screenAllowed(p)) return;
       stopWatching(p.identity);
       const name = p.name;
@@ -671,7 +760,8 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         changeThreshold: () => screenPolicy().changeThreshold,
         onChange: async (img) => !!(await screenIntel.analyse(img, name, 'change')),
       });
-      screenWatchers.set(p.identity, { watcher, name, trackSid: track.sid ?? '' });
+      // A call's track can also be recorded for a ticket; sampled pictures (Zoom) cannot.
+      screenWatchers.set(p.identity, { watcher, name, trackSid: isFrameFeed(track) ? '' : (track.sid ?? '') });
       screenIntel.setSharing(name);
       logger.info({ who: p.identity }, 'watching shared screen (allowed by the sharer)');
     };
@@ -716,7 +806,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       room.wantVideo(p.identity, 'camera', want);
       if (!want) stopCamera(p.identity);
     };
-    const watchCamera = (track: RemoteTrack, p: Person) => {
+    const watchCamera = (track: VideoSource, p: Person) => {
       if (!cameraAllowed(p)) return;
       stopCamera(p.identity);
       const name = p.name;
@@ -883,7 +973,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
 
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       if (ev.newState !== 'thinking') preparing = null;
-      if (ev.newState === 'speaking') voiceUsedAt = Date.now();
+      if (ev.newState === 'speaking') voiceUsedAt = speakingSince = Date.now();
       // What the reply being prepared could draw on (it may be added to the context only after someone joined).
       if (ev.newState === 'thinking' || (ev.newState === 'speaking' && ev.oldState !== 'thinking')) {
         replySources = contextSessions();
@@ -899,6 +989,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       if (ev.oldState === 'speaking' && ev.newState !== 'speaking') {
         lastAgentReplyAt = Date.now();
         moderator.agentFinishedSpeaking();
+        if (endAfterGoodbye && speakingSince >= goodbyeAskedAt) endMeetingNow(); // the goodbye has been said
       }
     });
     // Record what the AI actually said (interrupted replies are truncated to what was spoken).
@@ -1501,6 +1592,23 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         void sendInsights(analyzer.insights);
       },
       issueChanged: () => void desk?.reload().catch(() => {}),
+      controlsChanged: (note, kind) => {
+        baseInstructions = composeBase();
+        void refreshInstructions();
+        void appendToContext('user', `(meeting event, not said by anyone) ${note}`);
+        if (kind !== 'waiting_join' || !controls || leavingCall) return;
+        // Someone is waiting to be let in: the host hears it (unless they asked for quiet, or Maaya cannot admit anyway).
+        const st = controls.state();
+        if (st.selfRole === 'none' || moderator.isQuiet || !st.waiting.length) return;
+        const host = st.people.find((p) => p.role === 'host')?.name ?? '';
+        queueReply('waiting-room', () => {
+          const now = controls.state().waiting.map((w) => w.name);
+          if (!now.length) return null; // already let in
+          logger.info({ waiting: now.length }, 'telling the host who is in the waiting room');
+          voiceMeter.replyRequested('waiting_room');
+          return session.generateReply({ instructions: waitingRoomInstruction(now, host, languageName(lastLanguage)) });
+        });
+      },
       chat: (p, text) => void onChat(p, text).catch((err) => logger.warn({ err }, 'chat handling failed')),
       copilot: (p, msg) => onCopilot(p, msg),
       join: (p) => {

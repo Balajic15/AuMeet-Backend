@@ -60,6 +60,8 @@ const MeetingSchema = new Schema(
       aiReplyMode: { type: String, enum: AI_REPLY_MODES, default: 'named' },
       // AI facilitates: opens the meeting, announces agenda transitions, wraps up.
       aiFacilitator: { type: Boolean, default: false },
+      // Zoom: Maaya may look at everyone's camera and shared screen (the host decides for the meeting; off by default).
+      aiVision: { type: Boolean, default: false },
       // Email the recap (and each person's tasks) to participants after the meeting.
       followUpEmail: { type: Boolean, default: true },
       // Host locked the meeting: nobody new can join (the host still can).
@@ -124,6 +126,7 @@ export function toPublicMeeting(m: MeetingDoc) {
       aiProactive: m.settings?.aiProactive ?? true,
       aiReplyMode: (m.settings?.aiReplyMode ?? 'named') as AiReplyMode,
       aiFacilitator: m.settings?.aiFacilitator ?? false,
+      aiVision: m.settings?.aiVision ?? false,
       followUpEmail: m.settings?.followUpEmail ?? true,
       locked: m.settings?.locked ?? false,
       waitingRoom: m.settings?.waitingRoom ?? false,

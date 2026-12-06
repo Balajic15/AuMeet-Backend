@@ -1,7 +1,9 @@
 // Frames between this program and the Maaya bot (agent/src/zoom/protocol.ts – keep in sync):
 //   frame = [type: u8][length: u32 LE][payload]
-//   to the bot (fd 3):   EVENT 0x01 JSON, AUDIO 0x02 [user id u32][sample rate u32][channels u16][PCM s16le]
-//   from the bot (fd 4): CONFIG 0x10 JSON, SPEAK 0x11 [sample rate u32][PCM s16le mono], LEAVE 0x12, CHAT 0x13 JSON
+//   to the bot (fd 3):   EVENT 0x01 JSON, AUDIO 0x02 [user id u32][sample rate u32][channels u16][PCM s16le],
+//                        VIDEO 0x03 [user id u32][kind u8: 0 camera, 1 screen][width u16][height u16][I420 planes]
+//   from the bot (fd 4): CONFIG 0x10 JSON, SPEAK 0x11 [sample rate u32][PCM s16le mono], LEAVE 0x12, CHAT 0x13 JSON,
+//                        CONTROL 0x14 JSON (a host control), WATCH 0x15 JSON (start/stop someone's video)
 #pragma once
 
 #include <cerrno>
@@ -14,8 +16,9 @@
 
 namespace frames {
 
-enum Type : uint8_t { EVENT = 0x01, AUDIO = 0x02, CONFIG = 0x10, SPEAK = 0x11, LEAVE = 0x12, CHAT = 0x13 };
-constexpr uint32_t MAX_FRAME_BYTES = 1u << 20;
+enum Type : uint8_t { EVENT = 0x01, AUDIO = 0x02, VIDEO = 0x03, CONFIG = 0x10, SPEAK = 0x11, LEAVE = 0x12, CHAT = 0x13, CONTROL = 0x14, WATCH = 0x15 };
+/** A 720p shared screen in I420 is 1.4 MB. */
+constexpr uint32_t MAX_FRAME_BYTES = 4u << 20;
 constexpr int OUT_FD = 3;
 constexpr int IN_FD = 4;
 
@@ -82,6 +85,23 @@ class Writer {
     b.push_back(static_cast<char>((channels >> 8) & 0xff));
     b.insert(b.end(), pcm, pcm + len);
     return send(AUDIO, b.data(), static_cast<uint32_t>(b.size()));
+  }
+
+  /** One video frame, I420 planes packed without row padding. */
+  bool video(uint32_t userId, uint8_t kind, uint16_t w, uint16_t h, const char* y, const char* u, const char* v) {
+    const size_t ySize = static_cast<size_t>(w) * h, cSize = static_cast<size_t>(w / 2) * (h / 2);
+    std::vector<char> b;
+    b.reserve(9 + ySize + 2 * cSize);
+    putU32(b, userId);
+    b.push_back(static_cast<char>(kind));
+    b.push_back(static_cast<char>(w & 0xff));
+    b.push_back(static_cast<char>((w >> 8) & 0xff));
+    b.push_back(static_cast<char>(h & 0xff));
+    b.push_back(static_cast<char>((h >> 8) & 0xff));
+    b.insert(b.end(), y, y + ySize);
+    b.insert(b.end(), u, u + cSize);
+    b.insert(b.end(), v, v + cSize);
+    return send(VIDEO, b.data(), static_cast<uint32_t>(b.size()));
   }
 
   bool broken() {

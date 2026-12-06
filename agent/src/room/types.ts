@@ -1,5 +1,6 @@
 import type { voice } from '@livekit/agents';
 import type { AudioFrame, RemoteTrack } from '@livekit/rtc-node';
+import type { Rgba } from '../screen/image.js';
 import type { Insights } from '../intel/schema.js';
 
 /*
@@ -39,6 +40,51 @@ export type AudioIn = ReadableStream<AudioFrame>;
 
 export type VideoKind = 'screen' | 'camera';
 
+/** Video as plain RGBA pictures (calls that hand over sampled frames rather than tracks: Zoom). */
+export interface FrameFeed {
+  kind: 'frames';
+  frames: ReadableStream<Rgba>;
+}
+export type VideoSource = RemoteTrack | FrameFeed;
+export const isFrameFeed = (v: VideoSource): v is FrameFeed => (v as FrameFeed).kind === 'frames';
+
+/** Someone's role in the call. */
+export type CallRole = 'host' | 'cohost' | 'none';
+
+/** What a host can do in the call (Zoom). `person`: needs someone; `waiting`: someone in the waiting room; `on`: a switch. */
+export const CONTROL_ACTIONS = {
+  mute: 'person', mute_all: 'none', ask_unmute: 'person', ask_all_unmute: 'none',
+  stop_video: 'person', ask_start_video: 'person', spotlight: 'person', unspotlight: 'person', unspotlight_all: 'none',
+  lower_hand: 'person', lower_all_hands: 'none', rename: 'person', remove: 'person',
+  make_host: 'person', make_cohost: 'person', revoke_cohost: 'person', put_in_waiting_room: 'person',
+  admit: 'waiting', admit_all: 'none', remove_from_waiting_room: 'waiting',
+  waiting_room: 'on', lock: 'on', mute_on_entry: 'on', allow_unmute_self: 'on', allow_start_video: 'on',
+  allow_rename: 'on', allow_chat: 'on', allow_whiteboard: 'on', recording: 'on', pause_recording: 'on',
+  end_meeting: 'none',
+} as const;
+export type ControlAction = keyof typeof CONTROL_ACTIONS;
+
+export interface ControlState {
+  /** The AI's own role: without host or co-host the call refuses its controls. */
+  selfRole: CallRole;
+  people: Array<{ identity: string; name: string; role: CallRole; handRaised: boolean }>;
+  waiting: Array<{ id: number; name: string }>;
+}
+
+export interface ControlResult {
+  ok: boolean;
+  /** The call's own error code when it refused (Zoom SDKError). */
+  code: number;
+  /** In plain words, why it did not work. */
+  error?: string;
+}
+
+/** Host controls of the call (rooms that have them). */
+export interface RoomControls {
+  state(): ControlState;
+  run(action: ControlAction, target: { identity?: string; waitingId?: number }, opts?: { on?: boolean; name?: string }): Promise<ControlResult>;
+}
+
 /** A gap in the AI's voice: the call had nothing to play for `ms`. */
 export interface PlayoutGap {
   /**
@@ -57,7 +103,7 @@ export interface RoomHandlers {
   /** Someone's audio is available: `open` starts (and on failure re-starts) reading it. */
   audio(p: Person, open: () => AudioIn): void;
   audioEnded(identity: string): void;
-  video(p: Person, kind: VideoKind, track: RemoteTrack): void;
+  video(p: Person, kind: VideoKind, source: VideoSource): void;
   videoEnded(identity: string, kind: VideoKind): void;
   chat(p: Person, text: string): void;
   /** Copilot feedback from a participant: { key, kind, action }. */
@@ -67,6 +113,8 @@ export interface RoomHandlers {
   /** A Jira draft changed outside the meeting (the panel): reload it. */
   issueChanged(): void;
   reconnected(): void;
+  /** Roles, raised hands or the waiting room changed (rooms with host controls). `note`: what happened, in words. */
+  controlsChanged?(note: string, kind: 'waiting_join' | 'other'): void;
   /** The AI's voice had a gap (calls that pace the voice themselves report this: Zoom). */
   playoutGap?(gap: PlayoutGap): void;
 }
@@ -104,4 +152,6 @@ export interface MeetingRoom {
   shutdown(reason: string, opts?: { farewell?: boolean }): void;
   /** How the AI says goodbye when asked to leave (the meeting sets it; rooms that can be asked to leave use it). */
   setFarewell?(say: () => Promise<void>): void;
+  /** Host controls (Zoom); absent where the AI cannot run the call. */
+  readonly controls?: RoomControls;
 }

@@ -234,7 +234,10 @@ describe('Maaya in a Zoom meeting', () => {
     }
 
     const live =(await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body;
-    expect(live).toMatchObject({ leave: false, settings: { aiProactive: true, aiReplyMode: 'named', aiFacilitator: false, prepVersion: expect.any(Number) }, issuesAt: 0 });
+    expect(live).toMatchObject({ leave: false, settings: { aiProactive: true, aiReplyMode: 'named', aiFacilitator: false, aiVision: false, prepVersion: expect.any(Number) }, issuesAt: 0 });
+    // The host lets Maaya see cameras and shared screens: her next heartbeat carries it.
+    await request(app).patch(`/api/meetings/${code}`).set(host.auth).send({ settings: { aiVision: true } }).expect(200);
+    expect((await internal('/zoom/status', { botId: 'bot-1', code, status: 'in_meeting' })).body.settings).toMatchObject({ aiVision: true });
     const during = (await request(app).get(`/api/meetings/${code}`)).body.meeting;
     expect(during).toMatchObject({ status: 'live', zoom: { bot: { status: 'in_meeting' } } });
     expect(await zoomCallIsLive(code)).toBe(true);

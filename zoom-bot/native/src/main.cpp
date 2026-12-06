@@ -10,12 +10,15 @@
 
 #include <glib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -27,8 +30,12 @@
 #include "meeting_service_components/meeting_chat_interface.h"
 #include "meeting_service_components/meeting_participants_ctrl_interface.h"
 #include "meeting_service_components/meeting_recording_interface.h"
+#include "meeting_service_components/meeting_sharing_interface.h"
+#include "meeting_service_components/meeting_video_interface.h"
+#include "meeting_service_components/meeting_waiting_room_interface.h"
 #include "meeting_service_interface.h"
 #include "rawdata/rawdata_audio_helper_interface.h"
+#include "rawdata/rawdata_renderer_interface.h"
 #include "rawdata/zoom_rawdata_api.h"
 #include "zoom_sdk.h"
 #include "zoom_sdk_raw_data_def.h"
@@ -97,6 +104,23 @@ std::string jsonString(const std::string& json, const std::string& key) {
   return v;
 }
 
+/** The number value of "key" in a flat JSON object (0 when missing). */
+double jsonNumber(const std::string& json, const std::string& key) {
+  size_t k = json.find("\"" + key + "\"");
+  if (k == std::string::npos) return 0;
+  size_t c = json.find(':', k);
+  return c == std::string::npos ? 0 : strtod(json.c_str() + c + 1, nullptr);
+}
+
+/** The boolean value of "key" in a flat JSON object (false when missing). */
+bool jsonBool(const std::string& json, const std::string& key) {
+  size_t k = json.find("\"" + key + "\"");
+  if (k == std::string::npos) return false;
+  size_t c = json.find(':', k);
+  size_t t = json.find_first_not_of(" \t", c + 1);
+  return t != std::string::npos && json.compare(t, 4, "true") == 0;
+}
+
 void finish(int code) {
   if (finished.exchange(true)) return;
   exitCode = code;
@@ -110,9 +134,30 @@ std::string nameOf(unsigned int id) {
   return n ? std::string(n) : std::string();
 }
 
+const char* roleOf(unsigned int id) {
+  IMeetingParticipantsController* pc = meeting ? meeting->GetMeetingParticipantsController() : nullptr;
+  IUserInfo* u = pc ? pc->GetUserByUserID(id) : nullptr;
+  if (!u) return "none";
+  switch (u->GetUserRole()) {
+    case USERROLE_HOST: return "host";
+    case USERROLE_COHOST: return "cohost";
+    default: return "none";
+  }
+}
+
 void announceUser(unsigned int id) {
   if (id == myId.load()) return;
-  out.event("{\"event\":\"user_join\",\"id\":" + std::to_string(id) + ",\"name\":" + frames::quote(nameOf(id)) + "}");
+  out.event("{\"event\":\"user_join\",\"id\":" + std::to_string(id) + ",\"name\":" + frames::quote(nameOf(id)) + ",\"role\":\"" + roleOf(id) + "\"}");
+}
+
+/** Everyone's role (host / co-host / none), Maaya's own included: who may direct her, and what she may do. */
+void announceRoles() {
+  IMeetingParticipantsController* pc = meeting ? meeting->GetMeetingParticipantsController() : nullptr;
+  IList<unsigned int>* ids = pc ? pc->GetParticipantsList() : nullptr;
+  for (int i = 0; ids && i < ids->GetCount(); i++) {
+    unsigned int id = ids->GetItem(i);
+    out.event("{\"event\":\"role\",\"id\":" + std::to_string(id) + ",\"role\":\"" + roleOf(id) + "\",\"self\":" + (id == myId.load() ? "true" : "false") + "}");
+  }
 }
 
 // ---------- Maaya's voice: a virtual microphone, fed by its own thread ----------
@@ -228,11 +273,109 @@ class AudioIn : public IZoomSDKAudioRawDataDelegate {
   void onOneWayInterpreterAudioRawDataReceived(AudioRawData*, const zchar_t*) override {}
 } audioIn;
 
+// ---------- video: cameras and shared screens, only those the bot asks for ----------
+//
+// The bot asks for someone's camera or screen (WATCH) only when the host let Maaya see them. Frames come at most every
+// `everyMs` (the bot samples, it does not watch every frame), I420 at 360p for cameras and 720p for screens (text
+// must be readable). Subscriptions belong to the connection: dropped on a reconnect and made again afterwards.
+
+struct VideoWant {
+  uint32_t userId;
+  uint8_t kind;      // 0 camera, 1 screen
+  uint32_t source;   // camera: the user; screen: the share source
+  int everyMs;
+};
+
+class VideoSink : public IZoomSDKRendererDelegate {
+ public:
+  explicit VideoSink(const VideoWant& w) : want(w) {}
+  VideoWant want;
+  IZoomSDKRenderer* renderer = nullptr;
+
+  void onRawDataFrameReceived(YUVRawDataI420* d) override {
+    if (!d) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_ < std::chrono::milliseconds(want.everyMs)) return;
+    last_ = now;
+    // Rows are as wide as the picture: an odd size cannot be cut down without repacking (Zoom's sizes are even).
+    const unsigned int w = d->GetStreamWidth(), h = d->GetStreamHeight();
+    if (!w || !h || (w | h) & 1u || w > 4096 || h > 4096 || d->GetBufferLen() < w * h * 3 / 2) return;
+    out.video(want.userId, want.kind, static_cast<uint16_t>(w), static_cast<uint16_t>(h), d->GetYBuffer(), d->GetUBuffer(), d->GetVBuffer());
+  }
+  void onRawDataStatusChanged(RawDataStatus) override {}
+  void onRendererBeDestroyed() override { renderer = nullptr; }
+  void onShareCursorDataReceived(ZoomSDKShareCursorData) override {}
+
+ private:
+  std::chrono::steady_clock::time_point last_{};
+};
+
+std::map<std::string, VideoWant> videoWants;                 // main loop only
+std::map<std::string, std::unique_ptr<VideoSink>> videoSinks;  // main loop only
+bool videoLive = false;  // raw data is running (in the meeting, recording allowed)
+
+std::string videoKey(uint32_t userId, uint8_t kind) { return std::to_string(kind) + ":" + std::to_string(userId); }
+
+void stopVideo(const std::string& key) {
+  auto it = videoSinks.find(key);
+  if (it == videoSinks.end()) return;
+  if (it->second->renderer) {
+    it->second->renderer->unSubscribe();
+    destroyRenderer(it->second->renderer);
+  }
+  videoSinks.erase(it);
+}
+
+void startVideo(const VideoWant& w) {
+  const std::string key = videoKey(w.userId, w.kind);
+  stopVideo(key);
+  auto sink = std::make_unique<VideoSink>(w);
+  IZoomSDKRenderer* r = nullptr;
+  if (createRenderer(&r, sink.get()) != SDKERR_SUCCESS || !r) return logLine("warn", "could not create a video renderer");
+  sink->renderer = r;
+  r->setRawDataResolution(w.kind == 1 ? ZoomSDKResolution_720P : ZoomSDKResolution_360P);
+  SDKError e = r->subscribe(w.source, w.kind == 1 ? RAW_DATA_TYPE_SHARE : RAW_DATA_TYPE_VIDEO);
+  if (e != SDKERR_SUCCESS) {
+    logLine("warn", std::string("could not receive ") + (w.kind == 1 ? "a shared screen" : "a camera") + " (error " + std::to_string(static_cast<int>(e)) + ")");
+    destroyRenderer(r);
+    return;
+  }
+  videoSinks[key] = std::move(sink);
+}
+
+void dropAllVideo() {
+  videoLive = false;
+  while (!videoSinks.empty()) stopVideo(videoSinks.begin()->first);
+}
+
+void resumeAllVideo() {
+  videoLive = true;
+  for (auto& [key, w] : videoWants) startVideo(w);
+}
+
+gboolean watchNow(gpointer data) {
+  std::string* json = static_cast<std::string*>(data);
+  VideoWant w{static_cast<uint32_t>(jsonNumber(*json, "userId")), static_cast<uint8_t>(jsonString(*json, "kind") == "screen" ? 1 : 0),
+              static_cast<uint32_t>(jsonNumber(*json, "source")), std::max(200, static_cast<int>(jsonNumber(*json, "everyMs")))};
+  if (!w.source) w.source = w.userId;
+  const std::string key = videoKey(w.userId, w.kind);
+  if (jsonBool(*json, "on")) {
+    videoWants[key] = w;
+    if (videoLive) startVideo(w);
+  } else {
+    videoWants.erase(key);
+    stopVideo(key);
+  }
+  delete json;
+  return G_SOURCE_REMOVE;
+}
+
 bool rawStarted = false;
 
 void stopRaw() {
   if (!rawStarted) return;
   if (IZoomSDKAudioRawDataHelper* helper = GetAudioRawdataHelper()) helper->unSubscribe();
+  dropAllVideo();
   rawStarted = false;
 }
 
@@ -255,6 +398,8 @@ void startRaw() {
   rawStarted = true;
   IMeetingAudioController* audio = meeting->GetMeetingAudioController();
   if (audio) audio->UnMuteAudio(myId.load());
+  resumeAllVideo();
+  announceRoles();
   status("in_meeting");
 }
 
@@ -300,9 +445,11 @@ class ParticipantEvents : public IMeetingParticipantsCtrlEvent {
       if (id != myId.load()) out.event("{\"event\":\"user_name\",\"id\":" + std::to_string(id) + ",\"name\":" + frames::quote(nameOf(id)) + "}");
     }
   }
-  void onHostChangeNotification(unsigned int) override {}
-  void onLowOrRaiseHandStatusChanged(bool, unsigned int) override {}
-  void onCoHostChangeNotification(unsigned int, bool) override {}
+  void onHostChangeNotification(unsigned int) override { announceRoles(); }
+  void onLowOrRaiseHandStatusChanged(bool low, unsigned int id) override {
+    if (id != myId.load()) out.event("{\"event\":\"hand\",\"id\":" + std::to_string(id) + ",\"raised\":" + (low ? "false" : "true") + "}");
+  }
+  void onCoHostChangeNotification(unsigned int, bool) override { announceRoles(); }
   void onInvalidReclaimHostkey() override {}
   void onAllHandsLowered() override {}
   void onLocalRecordingStatusChanged(unsigned int, RecordingStatus) override {}
@@ -352,6 +499,47 @@ void sendChat(const std::string& text) {
 
 // ---------- in the meeting ----------
 
+// ---------- waiting room and screen shares ----------
+
+std::string waitingName(unsigned int id) {
+  IMeetingWaitingRoomController* wr = meeting ? meeting->GetMeetingWaitingRoomController() : nullptr;
+  IUserInfo* u = wr ? wr->GetWaitingRoomUserInfoByID(id) : nullptr;
+  const zchar_t* n = u ? u->GetUserName() : nullptr;
+  return n ? std::string(n) : std::string();
+}
+
+void announceWaiting(unsigned int id) {
+  out.event("{\"event\":\"waiting_join\",\"id\":" + std::to_string(id) + ",\"name\":" + frames::quote(waitingName(id)) + "}");
+}
+
+class WaitingRoomEvents : public IMeetingWaitingRoomEvent {
+ public:
+  void onWaitingRoomUserJoin(unsigned int id) override { announceWaiting(id); }
+  void onWaitingRoomUserLeft(unsigned int id) override { out.event("{\"event\":\"waiting_left\",\"id\":" + std::to_string(id) + "}"); }
+  void onWaitingRoomPresetAudioStatusChanged(bool) override {}
+  void onWaitingRoomPresetVideoStatusChanged(bool) override {}
+  void onCustomWaitingRoomDataUpdated(CustomWaitingRoomData&, IWaitingRoomDataDownloadHandler*) override {}
+  void onWaitingRoomUserNameChanged(unsigned int id, const zchar_t*) override { announceWaiting(id); }
+  void onWaitingRoomEntranceEnabled(bool on) override { out.event(std::string("{\"event\":\"waiting_room\",\"on\":") + (on ? "true" : "false") + "}"); }
+} waitingEvents;
+
+class ShareEvents : public IMeetingShareCtrlEvent {
+ public:
+  void onSharingStatus(ZoomSDKSharingSourceInfo i) override {
+    const bool on = i.status == Sharing_Other_Share_Begin || i.status == Sharing_View_Other_Sharing || i.status == Sharing_Resume;
+    const bool off = i.status == Sharing_Other_Share_End;
+    if ((!on && !off) || i.userid == myId.load()) return;
+    out.event("{\"event\":\"share\",\"id\":" + std::to_string(i.userid) + ",\"source\":" + std::to_string(i.shareSourceID) + ",\"on\":" + (on ? "true" : "false") + "}");
+  }
+  void onFailedToStartShare() override {}
+  void onShareContentNotification(ZoomSDKSharingSourceInfo) override {}
+  void onMultiShareSwitchToSingleShareNeedConfirm(IShareSwitchMultiToSingleConfirmHandler*) override {}
+  void onShareSettingTypeChangedNotification(ShareSettingType) override {}
+  void onSharedVideoEnded() override {}
+  void onVideoFileSharePlayError(ZoomSDKVideoFileSharePlayError) override {}
+  void onOptimizingShareForVideoClipStatusChanged(ZoomSDKSharingSourceInfo) override {}
+} shareEvents;
+
 void onInMeeting() {
   IMeetingParticipantsController* pc = meeting->GetMeetingParticipantsController();
   if (pc) {
@@ -363,6 +551,12 @@ void onInMeeting() {
   }
   if (IMeetingChatController* chat = meeting->GetMeetingChatController()) chat->SetEvent(&chatEvents);
   if (IMeetingAudioController* audio = meeting->GetMeetingAudioController()) audio->JoinVoip();
+  if (IMeetingShareController* share = meeting->GetMeetingShareController()) share->SetEvent(&shareEvents);
+  if (IMeetingWaitingRoomController* wr = meeting->GetMeetingWaitingRoomController()) {
+    wr->SetEvent(&waitingEvents);
+    IList<unsigned int>* waiting = wr->GetWaitingRoomLst();
+    for (int i = 0; waiting && i < waiting->GetCount(); i++) announceWaiting(waiting->GetItem(i));
+  }
 
   IMeetingRecordingController* rec = meeting->GetMeetingRecordingController();
   if (!rec) return status("failed", 0, "Recording controls are not available");
@@ -478,6 +672,64 @@ gboolean chatNow(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+// ---------- host controls (only what the bot asks for; Zoom itself checks that Maaya is host or co-host) ----------
+
+SDKError runControl(const std::string& action, unsigned int user, bool on, const std::string& name) {
+  IMeetingParticipantsController* pc = meeting->GetMeetingParticipantsController();
+  IMeetingAudioController* audio = meeting->GetMeetingAudioController();
+  IMeetingVideoController* video = meeting->GetMeetingVideoController();
+  IMeetingWaitingRoomController* wr = meeting->GetMeetingWaitingRoomController();
+  IMeetingRecordingController* rec = meeting->GetMeetingRecordingController();
+  const SDKError none = SDKERR_MEETING_DONT_SUPPORT_FEATURE;
+  // People
+  if (action == "mute") return audio ? audio->MuteAudio(user, true) : none;
+  if (action == "mute_all") return audio ? audio->MuteAudio(0, true) : none;
+  if (action == "ask_unmute") return audio ? audio->UnMuteAudio(user) : none;
+  if (action == "ask_all_unmute") return pc ? pc->AskAllToUnmute() : none;
+  if (action == "stop_video") return video ? video->StopAttendeeVideo(user) : none;
+  if (action == "ask_start_video") return video ? video->AskAttendeeToStartVideo(user) : none;
+  if (action == "spotlight") return video ? video->SpotlightVideo(user) : none;
+  if (action == "unspotlight") return video ? video->UnSpotlightVideo(user) : none;
+  if (action == "unspotlight_all") return video ? video->UnSpotlightAllVideos() : none;
+  if (action == "lower_hand") return pc ? pc->LowerHand(user) : none;
+  if (action == "lower_all_hands") return pc ? pc->LowerAllHands(false) : none;
+  if (action == "rename") return pc ? pc->ChangeUserName(user, name.c_str(), false) : none;
+  if (action == "remove") return pc ? pc->ExpelUser(user) : none;
+  if (action == "make_host") return pc ? pc->MakeHost(user) : none;
+  if (action == "make_cohost") return pc ? pc->AssignCoHost(user) : none;
+  if (action == "revoke_cohost") return pc ? pc->RevokeCoHost(user) : none;
+  // Waiting room
+  if (action == "admit") return wr ? wr->AdmitToMeeting(user) : none;
+  if (action == "admit_all") return wr ? wr->AdmitAllToMeeting() : none;
+  if (action == "put_in_waiting_room") return wr ? wr->PutInWaitingRoom(user) : none;
+  if (action == "remove_from_waiting_room") return wr ? wr->ExpelUser(user) : none;
+  if (action == "waiting_room") return wr ? wr->EnableWaitingRoomOnEntry(on) : none;
+  // The meeting
+  if (action == "lock") return on ? meeting->LockMeeting() : meeting->UnlockMeeting();
+  if (action == "mute_on_entry") return audio ? audio->EnableMuteOnEntry(on, true) : none;
+  if (action == "allow_unmute_self") return pc ? pc->AllowParticipantsToUnmuteSelf(on) : none;
+  if (action == "allow_start_video") return pc ? pc->AllowParticipantsToStartVideo(on) : none;
+  if (action == "allow_rename") return pc ? pc->AllowParticipantsToRename(on) : none;
+  if (action == "allow_chat") return pc ? pc->AllowParticipantsToChat(on) : none;
+  if (action == "allow_whiteboard") return pc ? pc->AllowParticipantsToShareWhiteBoard(on) : none;
+  if (action == "recording") return rec ? (on ? rec->StartCloudRecording() : rec->StopCloudRecording()) : none;
+  if (action == "pause_recording") return rec ? (on ? rec->PauseCloudRecording() : rec->ResumeCloudRecording()) : none;
+  if (action == "end_meeting") return meeting->Leave(END_MEETING);
+  return SDKERR_INVALID_PARAMETER;
+}
+
+gboolean controlNow(gpointer data) {
+  std::string* json = static_cast<std::string*>(data);
+  const std::string id = jsonString(*json, "id"), action = jsonString(*json, "action");
+  SDKError e = meeting && meeting->GetMeetingStatus() == MEETING_STATUS_INMEETING
+                   ? runControl(action, static_cast<unsigned int>(jsonNumber(*json, "userId")), jsonBool(*json, "on"), jsonString(*json, "name"))
+                   : SDKERR_NOT_IN_MEETING;
+  logLine(e == SDKERR_SUCCESS ? "info" : "warn", "control " + action + ": " + std::to_string(static_cast<int>(e)));
+  out.event("{\"event\":\"control\",\"id\":" + frames::quote(id) + ",\"ok\":" + (e == SDKERR_SUCCESS ? "true" : "false") + ",\"code\":" + std::to_string(static_cast<int>(e)) + "}");
+  delete json;
+  return G_SOURCE_REMOVE;
+}
+
 void readCommands() {
   frames::Frame f;
   while (frames::readFrame(f)) {
@@ -488,6 +740,10 @@ void readCommands() {
     } else if (f.type == frames::CHAT) {
       std::string text = jsonString(std::string(f.payload.begin(), f.payload.end()), "text");
       if (!text.empty()) g_idle_add(chatNow, new std::string(text));
+    } else if (f.type == frames::CONTROL) {
+      g_idle_add(controlNow, new std::string(f.payload.begin(), f.payload.end()));
+    } else if (f.type == frames::WATCH) {
+      g_idle_add(watchNow, new std::string(f.payload.begin(), f.payload.end()));
     }
   }
   // The bot is gone: leave the meeting rather than stay in it unattended.
