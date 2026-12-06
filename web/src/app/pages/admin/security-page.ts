@@ -162,27 +162,6 @@ const KIND: Record<Restriction['kind'], string> = { ip_ban: 'Address banned', ga
         } @else { <p class="muted">None right now.</p> }
       </section>
 
-      @if (overview()?.status?.policy; as p) {
-        <section class="card">
-          <h2><app-icon name="check" [size]="16" /> Automatic protection is on</h2>
-          <p class="muted">Nothing to do here: AuMeet applies these on its own, to every address and account, and lifts them when they expire.</p>
-          <ul class="rules">
-            <li><strong>Wrong invitation keys:</strong> after {{ p.gateMaxFailures }} from one address, that address is paused for {{ steps(p.gateCoolingMinutes) }} (longer each time it happens again within a day). A new browser or private window doesn't reset it.</li>
-            <li><strong>Wrong passwords:</strong> after {{ p.accountMaxFailures }} in a row for one account, sign-in to it pauses for {{ p.accountCoolingMinutes }} minutes, from every address. Resetting the password by email ends the pause, so nobody can lock the owner out.</li>
-            <li><strong>Suspicious addresses:</strong> each failure adds points. At {{ p.challengeAtScore }} points the address must solve an automatic anti-bot check; at {{ p.banAtScore }} it is banned for {{ steps(p.banMinutes) }} (longer each time).</li>
-            <li><strong>Floods:</strong> too many requests from one address get "try again later" with the waiting time; a wave of wrong keys from many addresses turns on the anti-bot check for everyone for a while.</li>
-            <li><strong>Invitation access</strong> lasts {{ p.grantMinutes }} minutes and works only in the browser and network it was opened in.</li>
-          </ul>
-          <details class="manual">
-            <summary>Ban an address by hand (rarely needed)</summary>
-            <form [formGroup]="banForm" (submit)="$event.preventDefault(); ban()" class="row">
-              <label>Address <input class="input" formControlName="subject" placeholder="203.0.113.7 or 2001:db8::1" /></label>
-              <label>Minutes <input class="input small" type="number" formControlName="minutes" min="1" max="43200" /></label>
-              <button class="btn btn-outline" type="submit" [disabled]="banForm.invalid || busy()">Ban</button>
-            </form>
-          </details>
-        </section>
-      }
 
       <section class="card">
         <h2>Security trail</h2>
@@ -242,12 +221,8 @@ const KIND: Record<Restriction['kind'], string> = { ip_ban: 'Address banned', ga
     .badge.ok { background: rgba(80, 200, 120, 0.15); color: #7ee2a0; }
     .link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font: inherit; }
     .link.danger { color: var(--danger); }
-    h2 app-icon { color: #7ee2a0; vertical-align: -2px; }
-    .rules { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 8px; font-size: 14px; line-height: 1.5; }
-    .manual { margin-top: 16px; }
     .export { margin: 4px 0 14px; }
     .export a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
-    .manual summary { cursor: pointer; color: var(--text-muted); font-size: 13.5px; }
     .newkey { margin-top: 16px; padding: 14px 16px; border: 1px solid #5a4a1a; background: rgba(255, 207, 115, 0.06); border-radius: 10px; }
     .newkey code { display: block; margin: 8px 0; font-size: 17px; letter-spacing: 0.04em; user-select: all; word-break: break-all; }
   `,
@@ -282,10 +257,6 @@ export class SecurityPage implements OnInit {
     return `/api/admin/security/events.csv?${p}`;
   });
 
-  protected readonly banForm = new FormGroup({
-    subject: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    minutes: new FormControl(60, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
-  });
 
   /** The export is recorded in the trail: show it after the download has started. */
   protected exported(): void {
@@ -298,12 +269,6 @@ export class SecurityPage implements OnInit {
 
   protected count(o: Overview, action: string): number {
     return o.last24h[action] ?? 0;
-  }
-
-  /** [15, 60, 240, 1440] → "15 min, then 1 h, 4 h, 24 h". */
-  protected steps(mins: number[]): string {
-    const f = (m: number) => (m < 60 ? `${m} min` : `${Math.round(m / 60)} h`);
-    return mins.length > 1 ? `${f(mins[0]!)}, then ${mins.slice(1).map(f).join(', ')}` : f(mins[0] ?? 0);
   }
 
   protected kind(r: Restriction): string {
@@ -363,14 +328,6 @@ export class SecurityPage implements OnInit {
 
   protected async lift(r: Restriction): Promise<void> {
     await this.run(() => firstValueFrom(this.http.post('/api/admin/security/restrictions/lift', { kind: r.kind, subject: r.subject })));
-  }
-
-  protected async ban(): Promise<void> {
-    const v = this.banForm.getRawValue();
-    await this.run(async () => {
-      await firstValueFrom(this.http.post('/api/admin/security/restrictions/ban', { subject: v.subject.trim(), minutes: Number(v.minutes) }));
-      this.banForm.controls.subject.reset('');
-    });
   }
 
   protected async endChallenge(): Promise<void> {
