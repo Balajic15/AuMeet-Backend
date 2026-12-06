@@ -12,7 +12,7 @@ function tabFromHash(hash: string): string {
 }
 import { AuthService, apiErrorMessage } from '../../core/auth.service';
 import { Icon } from '../../shared/icon';
-import { AiService, behaviourDiff, type Behaviour, type LearningStat } from '../../core/ai.service';
+import { AiService, behaviourDiff, type Behaviour } from '../../core/ai.service';
 import { BehaviourEditor } from '../../shared/behaviour-editor';
 import { FollowThroughSettingsCard } from './follow-through-settings';
 import { IntegrationsCard } from './integrations-card';
@@ -82,22 +82,6 @@ import { ToastService } from '../../shared/toast';
             <p class="hint">Loading…</p>
           }
 
-        </section>
-
-        <section class="card">
-          <h2>What it learned</h2>
-          <h3 class="sub-h first">From people's reactions</h3>
-          @if (learning().length === 0) {
-            <p class="hint">Nothing yet. After meetings it notices which of its remarks people took up and which they ignored.</p>
-          } @else {
-            <ul class="learned">
-              @for (s of learning(); track s.intent) {
-                <li><span class="intent">{{ intentLabel(s.intent) }}</span>
-                  <span class="stat">{{ s.engaged }} taken up · {{ s.ignored }} ignored · {{ s.rejected }} pushed back</span></li>
-              }
-            </ul>
-            <div class="actions"><button class="btn btn-outline" type="button" [disabled]="busy() === 'ai'" (click)="forget()">Forget what it learned</button></div>
-          }
         </section>
 
         <section class="card"><app-ai-usage-card /></section>
@@ -225,10 +209,6 @@ import { ToastService } from '../../shared/toast';
     .actions { display: flex; justify-content: flex-end; }
     .actions.gap { gap: 12px; flex-wrap: wrap; margin-top: 8px; }
     .sub-h { margin: 28px 0 10px; font-size: 15px; font-weight: 600; }
-    .learned { list-style: none; margin: 0 0 14px; padding: 0;
-      li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #222; font-size: 14px; flex-wrap: wrap; } }
-    .intent { font-weight: 500; }
-    .stat { color: var(--text-muted); }
     .actions .btn { width: auto; min-width: 150px; height: 44px; font-size: 15px; }
     .dlg-text { margin: 0 0 16px; color: var(--text-muted); line-height: 1.55; strong { color: var(--text); } }
     .dlg-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 12px;
@@ -288,7 +268,6 @@ export class AccountPage implements OnInit {
   private readonly aiDefaults = signal<Behaviour | null>(null);
   private readonly aiSaved = signal<Behaviour | null>(null);
   protected readonly aiDraft = signal<Behaviour | null>(null);
-  protected readonly learning = signal<LearningStat[]>([]);
   protected readonly aiDirty = computed(() => JSON.stringify(this.aiDraft()) !== JSON.stringify(this.aiSaved()));
   protected readonly aiCustomised = computed(() => {
     const d = this.aiDraft();
@@ -299,7 +278,6 @@ export class AccountPage implements OnInit {
   ngOnInit(): void {
     if (this.tab() === 'security') void this.loadActivity();
     void this.ai.account().then((r) => this.applyAi(r), () => this.toast.error('Could not load the AI settings.'));
-    void this.ai.learning().then((r) => this.learning.set(r.stats), () => {});
   }
 
   private applyAi(r: { defaults: Behaviour; effective: Behaviour }): void {
@@ -336,23 +314,6 @@ export class AccountPage implements OnInit {
     }
   }
 
-  protected async forget(): Promise<void> {
-    this.busy.set('ai');
-    try {
-      await this.ai.resetLearning();
-      this.learning.set([]);
-      this.toast.show('The AI forgot what it learned');
-    } catch (err) {
-      this.toast.error(apiErrorMessage(err));
-    } finally {
-      this.busy.set(null);
-    }
-  }
-
-  protected intentLabel(intent: string): string {
-    const t = intent.replace(/[_-]+/g, ' ').trim();
-    return t ? t[0]!.toUpperCase() + t.slice(1) : 'Other';
-  }
   protected readonly pwError = signal<string | null>(null);
   protected readonly delError = signal<string | null>(null);
   protected readonly deleting = signal(false);
