@@ -53,7 +53,7 @@ import { UserMenu } from './user-menu';
       <a routerLink="/" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page"><app-icon name="home" [size]="22" /><span>Home</span></a>
       <a routerLink="/meetings" routerLinkActive="on" ariaCurrentWhenActive="page"><app-icon name="calendar" [size]="22" /><span>Meetings</span></a>
       <button type="button" class="plus" aria-label="New meeting" (click)="create('instant-menu')"><app-icon name="plus" [size]="22" /></button>
-      <a routerLink="/memory" routerLinkActive="on" ariaCurrentWhenActive="page"><app-icon name="sparkles" [size]="22" /><span>Memory</span></a>
+      <button type="button" (click)="openAsk()"><app-icon name="search" [size]="22" /><span>Ask</span></button>
       <a routerLink="/analytics" routerLinkActive="on" ariaCurrentWhenActive="page"><app-icon name="chart" [size]="22" /><span>Analytics</span></a>
     </nav>
 
@@ -125,7 +125,6 @@ export class AppNav {
   protected readonly links = [
     { path: '/', label: 'Home', exact: true },
     { path: '/meetings', label: 'Meetings', exact: false },
-    { path: '/memory', label: 'Memory', exact: false },
     { path: '/analytics', label: 'Analytics', exact: false },
   ];
 
