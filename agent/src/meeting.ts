@@ -12,7 +12,7 @@ import { UsageMeter } from './ai/usage.js';
 import { ThinkingLevel } from '@google/genai';
 import { Moderator } from './intervene/moderator.js';
 import { geminiBrain } from './brain.js';
-import { geminiRouter } from './router.js';
+import { geminiRouter, hedged } from './router.js';
 import { loadBehaviour, wakeMatcher, type Behaviour } from './behaviour.js';
 import { loadLearning, recordReaction, type IntentStats } from './learning.js';
 import { config, tileName } from './config.js';
@@ -1229,16 +1229,13 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         });
         let d: Awaited<ReturnType<typeof route>>;
         try {
-          d = await route(routeArgs());
-        } catch (first) {
-          // One retry: a failed decision must not silently swallow a question.
-          try {
-            d = await route(routeArgs());
-          } catch (err) {
-            voiceMeter.note('route_failed');
-            logger.warn({ err, firstErr: String((first as Error)?.message ?? first).slice(0, 160), line: ln.id }, 'could not decide whether to answer');
-            return;
-          }
+          // Two attempts: a slow one gets company after voice.routeHedgeMs, a failed one is retried at once – a
+          // failed or stuck decision must neither swallow a question nor leave the person waiting.
+          d = await hedged(() => route(routeArgs()), (behaviour as Behaviour | null)?.voice?.routeHedgeMs ?? 1500, () => voiceMeter.note('route_hedged'));
+        } catch (err) {
+          voiceMeter.note('route_failed');
+          logger.warn({ err, line: ln.id }, 'could not decide whether to answer');
+          return;
         }
         logger.info({ line: ln.id, respond: d.respond, kind: d.kind, reason: d.reason }, 'line routed');
         if (!d.respond) {

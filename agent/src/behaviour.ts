@@ -69,6 +69,7 @@ export const Behaviour = z.object({
       noWordsPauseMs: z.number().int().min(300).max(10_000).optional(),
       interruptMinWords: z.number().int().min(1).max(10).optional(),
       endpointingMs: z.number().int().min(10).max(2000).optional(),
+      routeHedgeMs: z.number().int().min(0).max(10_000).optional(),
       greet: z.boolean().optional(),
     })
     .optional(),

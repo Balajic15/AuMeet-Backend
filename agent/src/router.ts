@@ -70,6 +70,57 @@ export function routePrompt(i: RouteInput): string {
 
 export type RouteFn = (input: RouteInput) => Promise<RouteDecision>;
 
+/**
+ * A slow call is usually a slow server, not a slow question: when the first attempt has not answered after
+ * `afterMs` (AI settings → voice.routeHedgeMs), a second one starts alongside it and the first answer wins. A failed
+ * attempt starts the other at once. Rejects only when both have failed. 0 = never a second attempt.
+ */
+export function hedged<T>(
+  run: () => Promise<T>,
+  afterMs: number,
+  onHedge: () => void = () => {},
+  setTimer: (fn: () => void, ms: number) => unknown = (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (t: unknown) => void = (t) => clearTimeout(t as NodeJS.Timeout),
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let started = 0;
+    let failed = 0;
+    let done = false;
+    let lastErr: unknown;
+    let timer: unknown = null;
+    const attempt = () => {
+      started++;
+      run().then(
+        (v) => {
+          if (done) return;
+          done = true;
+          if (timer) clearTimer(timer);
+          resolve(v);
+        },
+        (err) => {
+          if (done) return;
+          lastErr = err;
+          failed++;
+          if (started < 2) second();
+          else if (failed >= 2) {
+            done = true;
+            reject(lastErr);
+          }
+        },
+      );
+    };
+    const second = () => {
+      if (started >= 2 || done) return;
+      if (timer) clearTimer(timer);
+      timer = null;
+      onHedge();
+      attempt();
+    };
+    attempt();
+    if (afterMs > 0) timer = setTimer(second, afterMs);
+  });
+}
+
 export function geminiRouter(call: StructuredCall): RouteFn {
   return async (input) => {
     const d = await call(RouteDecision, { system: SYSTEM, prompt: routePrompt(input), temperature: 0, task: 'router' });

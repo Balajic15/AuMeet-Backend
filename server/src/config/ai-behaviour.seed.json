@@ -39,6 +39,7 @@
     "noWordsPauseMs": 1500,
     "interruptMinWords": 2,
     "endpointingMs": 300,
+    "routeHedgeMs": 1500,
     "greet": true
   },
   "copilot": {

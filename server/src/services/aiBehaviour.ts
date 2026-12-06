@@ -74,6 +74,8 @@ const Voice = z.object({
   interruptMinWords: z.number().int().min(1).max(10).optional(),
   /** Silence that ends an utterance for speech-to-text (a breath must not split a sentence). */
   endpointingMs: z.number().int().min(10).max(2000).optional(),
+  /** "Should I answer this?" not decided after this long: a second attempt runs alongside, first answer wins (0 = off). */
+  routeHedgeMs: z.number().int().min(0).max(10_000).optional(),
   /** Greet when the AI joins, and people who arrive before the conversation has started (never later). */
   greet: z.boolean().optional(),
 });
