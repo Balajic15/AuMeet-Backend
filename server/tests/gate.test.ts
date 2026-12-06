@@ -537,6 +537,44 @@ describe('administration', () => {
     expect(trail.map((e) => e.action).sort()).toEqual(['security.invitation_created', 'security.invitation_revoked', 'security.ip_banned', 'security.restriction_lifted', 'security.restriction_lifted']);
     expect(JSON.stringify(trail)).not.toContain(normalizeKey(key));
   });
+
+  it('exports the trail as CSV for a date range and type, safe for spreadsheets, and audits the export', async () => {
+    const a = await admin();
+    await a.post('/api/admin/security/invitations', { label: '=HYPERLINK("http://evil")', expiresInDays: 1, maxUses: 1 });
+    const today = new Date().toISOString().slice(0, 10);
+    const res = await a.get(`/api/admin/security/events.csv?from=${today}&to=${today}&type=security`);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/^text\/csv/);
+    expect(res.headers['content-disposition']).toContain(`aumeet-security-security-${today}-to-${today}.csv`);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const lines = res.text.replace(/^\uFEFF/, '').trim().split('\r\n');
+    expect(lines[0]).toBe('"time_utc","event","ip","user_id","request_id","details"');
+    expect(lines.some((l) => l.includes('"security.invitation_created"'))).toBe(true);
+    expect(lines.slice(1).every((l) => l.split('","')[1]!.startsWith('security.'))).toBe(true);
+    // The sign-in filter has the admin's login and no security events.
+    const signin = await a.get(`/api/admin/security/events.csv?from=${today}&to=${today}&type=signin`);
+    const rows = signin.text.trim().split('\r\n').slice(1);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((l) => !l.includes('"security.'))).toBe(true);
+    // A date range with nothing in it: just the header.
+    expect((await a.get('/api/admin/security/events.csv?from=2020-01-01&to=2020-01-02')).text.trim().split('\r\n')).toHaveLength(1);
+    // Bad input, and non-admins.
+    expect((await a.get(`/api/admin/security/events.csv?from=${today}&to=2020-01-01`)).status).toBe(400);
+    expect((await a.get('/api/admin/security/events.csv?from=2020-01-01&to=2022-01-01')).status).toBe(400);
+    expect((await a.get('/api/admin/security/events.csv?from=x&to=y')).status).toBe(400);
+    expect((await browser('198.51.100.209').get(`/api/admin/security/events.csv?from=${today}&to=${today}`)).status).toBe(401);
+    expect(await db().collection('audit_events').countDocuments({ action: 'security.trail_exported' })).toBe(3);
+  }, 60_000);
+
+  it('never lets a CSV cell start a formula', async () => {
+    const { csvCell } = await import('../src/routes/admin.js');
+    expect(csvCell('=1+1')).toBe(`"'=1+1"`);
+    expect(csvCell('+1')).toBe(`"'+1"`);
+    expect(csvCell('-1')).toBe(`"'-1"`);
+    expect(csvCell('@SUM(A1)')).toBe(`"'@SUM(A1)"`);
+    expect(csvCell('say "hi"')).toBe(`"say ""hi"""`);
+    expect(csvCell(null)).toBe('""');
+  });
 });
 
 describe('the gate switched off (development only)', () => {

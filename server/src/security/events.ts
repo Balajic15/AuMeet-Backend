@@ -13,6 +13,13 @@ export async function securityEvent(req: Request | null, what: string, meta: Rec
 }
 
 /** The latest security-relevant events for the admin page (newest first). */
+/** What the security trail shows: security events and sign-in events. */
+export const TRAIL = {
+  all: /^(security\.|auth\.login_failed$|auth\.login$|auth\.oauth_|auth\.password_reset)/,
+  security: /^security\./,
+  signin: /^(auth\.login_failed$|auth\.login$|auth\.oauth_|auth\.password_reset)/,
+} as const;
+
 export async function recentSecurityEvents(limit = 200) {
-  return auditByActions(/^(security\.|auth\.login_failed$|auth\.login$|auth\.oauth_|auth\.password_reset)/, limit);
+  return auditByActions(TRAIL.all, limit);
 }

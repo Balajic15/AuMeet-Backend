@@ -170,6 +170,14 @@ export async function auditForActor(actorId: string, limit = 200) {
 }
 
 /** Events whose action matches (security monitoring). */
+/** Events whose action matches, from `from` (inclusive) to `to` (exclusive), newest first – a cursor, for exports. */
+export function auditBetween(action: RegExp, from: Date, to: Date, limit: number) {
+  return col()
+    .find({ action: { $regex: action.source }, at: { $gte: from, $lt: to } }, { projection: { _id: 0 } })
+    .sort({ at: -1 })
+    .limit(limit);
+}
+
 export async function auditByActions(action: RegExp, limit = 200) {
   return col().find({ action: { $regex: action.source } }, { projection: { _id: 0 } }).sort({ at: -1 }).limit(limit).toArray();
 }

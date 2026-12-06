@@ -3,6 +3,7 @@ import { DatePipe } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { apiErrorMessage } from '../../core/auth.service';
 import { Icon } from '../../shared/icon';
 import { ToastService } from '../../shared/toast';
@@ -52,6 +53,9 @@ interface Overview {
   last24h: Record<string, number>;
   events: SecEvent[];
 }
+
+/** YYYY-MM-DD in UTC (the server reads the dates as UTC days). */
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 const KIND: Record<Restriction['kind'], string> = { ip_ban: 'Address banned', gate_cooling: 'Invitation attempts paused', account_cooling: 'Account cooling period' };
 
@@ -182,7 +186,19 @@ const KIND: Record<Restriction['kind'], string> = { ip_ban: 'Address banned', ga
 
       <section class="card">
         <h2>Security trail</h2>
-        <p class="muted">Newest first. Accounts appear as a pseudonym; keys, passwords and tokens are never recorded.</p>
+        <p class="muted">Newest first. Accounts appear as a pseudonym; keys, passwords and tokens are never recorded. Kept for a year.</p>
+        <form [formGroup]="exportForm" class="row export" (submit)="$event.preventDefault()">
+          <label>From <input class="input" type="date" formControlName="from" [max]="exportForm.controls.to.value" /></label>
+          <label>To <input class="input" type="date" formControlName="to" [max]="today" /></label>
+          <label>Events
+            <select class="input" formControlName="type">
+              <option value="all">Security and sign-ins</option>
+              <option value="security">Security only</option>
+              <option value="signin">Sign-ins only</option>
+            </select>
+          </label>
+          <a class="btn btn-outline" [href]="exportUrl()" download (click)="exported()"><app-icon name="download" [size]="15" /> Export CSV</a>
+        </form>
         <table class="events">
           <thead><tr><th>When</th><th>What</th><th>From</th><th>Details</th></tr></thead>
           <tbody>
@@ -229,6 +245,8 @@ const KIND: Record<Restriction['kind'], string> = { ip_ban: 'Address banned', ga
     h2 app-icon { color: #7ee2a0; vertical-align: -2px; }
     .rules { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 8px; font-size: 14px; line-height: 1.5; }
     .manual { margin-top: 16px; }
+    .export { margin: 4px 0 14px; }
+    .export a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
     .manual summary { cursor: pointer; color: var(--text-muted); font-size: 13.5px; }
     .newkey { margin-top: 16px; padding: 14px 16px; border: 1px solid #5a4a1a; background: rgba(255, 207, 115, 0.06); border-radius: 10px; }
     .newkey code { display: block; margin: 8px 0; font-size: 17px; letter-spacing: 0.04em; user-select: all; word-break: break-all; }
@@ -250,10 +268,29 @@ export class SecurityPage implements OnInit {
     days: new FormControl(14, { nonNullable: true, validators: [Validators.required, Validators.min(1), Validators.max(365)] }),
     uses: new FormControl('1', { nonNullable: true }),
   });
+  protected readonly today = isoDay(new Date());
+  protected readonly exportForm = new FormGroup({
+    from: new FormControl(isoDay(new Date(Date.now() - 30 * 86_400_000)), { nonNullable: true }),
+    to: new FormControl(this.today, { nonNullable: true }),
+    type: new FormControl<'all' | 'security' | 'signin'>('all', { nonNullable: true }),
+  });
+  private readonly exportValue = toSignal(this.exportForm.valueChanges, { initialValue: this.exportForm.getRawValue() });
+  /** A plain link: the browser downloads the file with the session cookie; nothing is held in the page. */
+  protected readonly exportUrl = computed(() => {
+    const v = { ...this.exportForm.getRawValue(), ...this.exportValue() };
+    const p = new URLSearchParams({ from: v.from ?? '', to: v.to ?? '', type: v.type ?? 'all' });
+    return `/api/admin/security/events.csv?${p}`;
+  });
+
   protected readonly banForm = new FormGroup({
     subject: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
     minutes: new FormControl(60, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
   });
+
+  /** The export is recorded in the trail: show it after the download has started. */
+  protected exported(): void {
+    setTimeout(() => void this.load(), 1500);
+  }
 
   ngOnInit(): void {
     void this.load();

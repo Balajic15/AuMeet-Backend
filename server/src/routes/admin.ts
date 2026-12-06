@@ -9,6 +9,8 @@
  *   POST /restrictions/lift         { kind, subject }
  *   POST /restrictions/ban          { subject, minutes } – ban an address or IPv6 /64 by hand
  *   POST /challenge/end             stop challenging every visitor
+ *   GET  /events.csv?from&to&type   the security trail as CSV (from/to: YYYY-MM-DD, to inclusive; type: all |
+ *                                   security | signin); the export itself is audited
  */
 import { Router } from 'express';
 import { z } from 'zod';
@@ -18,7 +20,8 @@ import { UserModel } from '../models/User.js';
 import { badRequest, notFound } from '../utils/httpError.js';
 import { InvitationKeyModel, createInvitationKey, publicKey, type InvitationKey } from '../security/invites.js';
 import { banSubject, endChallengeEveryone, liftRestriction, listRestrictions, securityStatus } from '../security/defense.js';
-import { recentSecurityEvents, securityEvent } from '../security/events.js';
+import { TRAIL, recentSecurityEvents, securityEvent } from '../security/events.js';
+import { auditBetween } from '../services/audit.js';
 import { ipSubject, normalizeIp } from '../security/ip.js';
 
 const router = Router();
@@ -94,6 +97,47 @@ router.post('/restrictions/ban', async (req, res) => {
   const s = ipSubject(raw);
   await banSubject(s, 'banned by an administrator', req, minutes * 60_000);
   res.json({ ok: true, subject: s });
+});
+
+const DAY = 86_400_000;
+const ExportQuery = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  type: z.enum(['all', 'security', 'signin']).default('all'),
+});
+const EXPORT_MAX_ROWS = 50_000;
+
+/** One CSV cell: quoted, and never read as a formula by a spreadsheet (=, +, -, @, tab, CR at the start). */
+export function csvCell(v: unknown): string {
+  let s = v === null || v === undefined ? '' : v instanceof Date ? v.toISOString() : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+const details = (meta: Record<string, unknown> | undefined) =>
+  Object.entries(meta ?? {})
+    .filter(([, v]) => v !== null && v !== undefined)
+    .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+    .join('; ');
+
+router.get('/events.csv', async (req, res) => {
+  const q = ExportQuery.parse(req.query);
+  const from = new Date(`${q.from}T00:00:00.000Z`);
+  const to = new Date(new Date(`${q.to}T00:00:00.000Z`).getTime() + DAY);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) throw badRequest('Choose a start date on or before the end date');
+  if (to.getTime() - from.getTime() > 400 * DAY) throw badRequest('Export at most 400 days at a time');
+  await securityEvent(req, 'trail_exported', { from: q.from, to: q.to, type: q.type });
+  res.set({
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="aumeet-security-${q.type}-${q.from}-to-${q.to}.csv"`,
+    'Cache-Control': 'no-store',
+  });
+  // BOM: Excel then reads the file as UTF-8.
+  res.write('\uFEFF' + ['time_utc', 'event', 'ip', 'user_id', 'request_id', 'details'].map(csvCell).join(',') + '\r\n');
+  for await (const e of auditBetween(TRAIL[q.type], from, to, EXPORT_MAX_ROWS)) {
+    res.write([e.at, e.action, e.ip, e.actorId, e.requestId, details(e.meta)].map(csvCell).join(',') + '\r\n');
+  }
+  res.end();
 });
 
 router.post('/challenge/end', async (req, res) => {
