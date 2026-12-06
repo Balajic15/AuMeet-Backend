@@ -59,16 +59,12 @@ function relative(iso: string | null, now = Date.now()): string {
   template: `
     <main class="page">
       <header class="hero">
-        <div class="badge-icon" aria-hidden="true"><app-icon name="shield" [size]="26" /></div>
         <div class="hero-text">
-          <p class="eyebrow">Administration</p>
           <h1>Security &amp; invitations</h1>
           <p class="sub">AuMeet is invitation-only. Hand out keys here; protection against attacks runs on its own.</p>
         </div>
         @if (overview(); as o) {
-          @if (!o.status.gateEnabled) {
-            <span class="pill warn"><span class="dot"></span> Gate off (development)</span>
-          } @else if (!o.status.storeHealthy) {
+          @if (!o.status.storeHealthy) {
             <span class="pill bad"><span class="dot"></span> Protection degraded</span>
           } @else {
             <span class="pill ok"><span class="dot"></span> Protected</span>
@@ -93,7 +89,8 @@ function relative(iso: string | null, now = Date.now()): string {
         </div>
 
         @if (invitations().length) {
-          <div class="filters" role="tablist" aria-label="Show keys">
+          <div class="filters" role="tablist" aria-label="Show keys" [style.--i]="filterIndex()">
+            <span class="slider" aria-hidden="true"></span>
             @for (f of filters; track f.id) {
               <button type="button" role="tab" [attr.aria-selected]="filter() === f.id" [class.on]="filter() === f.id" (click)="filter.set(f.id)">
                 {{ f.label }} <span>{{ counts()[f.id] }}</span>
@@ -113,9 +110,12 @@ function relative(iso: string | null, now = Date.now()): string {
             <p>Create a key and send it privately to the person you want to let in.</p>
             <button type="button" class="btn btn-primary" (click)="openCreate()"><app-icon name="plus" [size]="16" /> Create your first key</button>
           </div>
-        } @else if (!shown().length) {
-          <p class="none">No {{ filter() === 'active' ? 'active' : 'ended' }} keys.</p>
         } @else {
+          @for (f of [filter()]; track f) {
+            <div class="switch">
+              @if (!shown().length) {
+                <p class="none">No {{ f === 'active' ? 'active' : 'ended' }} keys.</p>
+              } @else {
           <div class="list">
             <div class="row head" aria-hidden="true">
               <span>Key</span><span>Status</span><span>Uses</span><span>Expires</span><span>Last used</span><span></span>
@@ -148,6 +148,9 @@ function relative(iso: string | null, now = Date.now()): string {
               </div>
             }
           </div>
+              }
+            </div>
+          }
         }
       </section>
 
@@ -215,20 +218,13 @@ function relative(iso: string | null, now = Date.now()): string {
 
     /* ---- header ---- */
     .hero { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 4px 0 28px; }
-    .badge-icon {
-      display: grid; place-items: center; width: 56px; height: 56px; flex: none; border-radius: 16px; color: var(--brand);
-      background: radial-gradient(circle at 30% 20%, rgba(61, 242, 177, 0.28), rgba(61, 242, 177, 0.06) 70%);
-      border: 1px solid rgba(61, 242, 177, 0.35); box-shadow: 0 0 32px rgba(61, 242, 177, 0.15);
-    }
     .hero-text { flex: 1; min-width: 240px; }
-    .eyebrow { margin: 0 0 4px; color: var(--brand); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
     h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
     .sub { margin: 6px 0 0; color: var(--text-muted); font-size: 14.5px; line-height: 1.5; }
     .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid; }
     .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 18%, transparent); }
     .pill.ok { color: var(--brand); border-color: rgba(61, 242, 177, 0.3); background: rgba(61, 242, 177, 0.06); }
     .pill.ok .dot { animation: pulse 2.4s ease-in-out infinite; }
-    .pill.warn { color: #ffcf73; border-color: rgba(255, 207, 115, 0.3); background: rgba(255, 207, 115, 0.06); }
     .pill.bad { color: var(--danger); border-color: rgba(255, 107, 107, 0.3); background: var(--danger-bg); }
     @keyframes pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, currentColor 0%, transparent); } }
 
@@ -240,16 +236,28 @@ function relative(iso: string | null, now = Date.now()): string {
     .title { display: flex; align-items: center; gap: 10px; }
     h2 { margin: 0; font-size: 18px; font-weight: 600; }
     .count { padding: 2px 9px; border-radius: 999px; background: #232323; color: var(--text-muted); font-size: 12.5px; font-weight: 600; }
-    .actions { display: flex; gap: 8px; }
-    .sm { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; font-size: 13px; text-decoration: none; border-radius: 8px; }
+    .actions { display: flex; flex-wrap: nowrap; gap: 8px; }
+    .sm { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; font-size: 13px; text-decoration: none; border-radius: 8px; white-space: nowrap; flex: none; }
 
-    .filters { display: inline-flex; gap: 4px; margin: 18px 0 6px; padding: 4px; background: #0d0d0d; border: 1px solid #222; border-radius: 10px; }
+    .filters {
+      position: relative; display: inline-grid; grid-template-columns: repeat(3, minmax(84px, auto)); margin: 18px 0 6px; padding: 4px;
+      background: #0d0d0d; border: 1px solid #222; border-radius: 10px;
+    }
+    .slider {
+      position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: 7px;
+      background: #242424; box-shadow: inset 0 0 0 1px #2e2e2e;
+      transform: translateX(calc(var(--i, 0) * 100%)); transition: transform 0.32s var(--ease-out);
+    }
     .filters button {
-      padding: 6px 12px; border: none; border-radius: 7px; background: none; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer;
+      position: relative; z-index: 1; padding: 6px 14px; border: none; background: none; color: var(--text-muted);
+      font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; transition: color 0.2s;
       span { margin-left: 4px; opacity: 0.7; }
       &:hover { color: var(--text); }
-      &.on { background: #242424; color: var(--text); }
+      &.on { color: var(--text); }
     }
+    .switch { animation: switch-in 0.28s var(--ease-out); }
+    @keyframes switch-in { from { opacity: 0; transform: translateY(6px); } }
+    @media (prefers-reduced-motion: reduce) { .slider, .switch { transition: none; animation: none; } }
 
     /* ---- key list ---- */
     .list { margin-top: 8px; }
@@ -373,6 +381,7 @@ export class SecurityPage implements OnInit {
     const active = all.filter((i) => i.status === 'active').length;
     return { all: all.length, active, ended: all.length - active };
   });
+  protected readonly filterIndex = computed(() => this.filters.findIndex((f) => f.id === this.filter()));
   protected readonly shown = computed(() => {
     const f = this.filter();
     return this.invitations().filter((i) => f === 'all' || (f === 'active') === (i.status === 'active'));
