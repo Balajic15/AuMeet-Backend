@@ -18,9 +18,6 @@ interface Invitation {
   lastUsedAt: string | null;
   createdAt: string | null;
 }
-interface Overview {
-  status: { storeHealthy: boolean; gateEnabled: boolean };
-}
 type Filter = 'all' | 'active' | 'ended';
 
 const STATUS: Record<Invitation['status'], string> = { active: 'Active', used_up: 'Used up', expired: 'Expired', revoked: 'Revoked' };
@@ -63,13 +60,6 @@ function relative(iso: string | null, now = Date.now()): string {
           <h1>Security &amp; invitations</h1>
           <p class="sub">AuMeet is invitation-only. Hand out keys here; protection against attacks runs on its own.</p>
         </div>
-        @if (overview(); as o) {
-          @if (!o.status.storeHealthy) {
-            <span class="pill bad"><span class="dot"></span> Protection degraded</span>
-          } @else {
-            <span class="pill ok"><span class="dot"></span> Protected</span>
-          }
-        }
       </header>
 
       @if (error()) { <div class="alert" role="alert"><app-icon name="alert" [size]="16" /> {{ error() }}</div> }
@@ -221,12 +211,6 @@ function relative(iso: string | null, now = Date.now()): string {
     .hero-text { flex: 1; min-width: 240px; }
     h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
     .sub { margin: 6px 0 0; color: var(--text-muted); font-size: 14.5px; line-height: 1.5; }
-    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid; }
-    .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 18%, transparent); }
-    .pill.ok { color: var(--brand); border-color: rgba(61, 242, 177, 0.3); background: rgba(61, 242, 177, 0.06); }
-    .pill.ok .dot { animation: pulse 2.4s ease-in-out infinite; }
-    .pill.bad { color: var(--danger); border-color: rgba(255, 107, 107, 0.3); background: var(--danger-bg); }
-    @keyframes pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, currentColor 0%, transparent); } }
 
     .alert { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; padding: 12px 14px; border-radius: 10px; color: var(--danger); background: var(--danger-bg); border: 1px solid rgba(255, 107, 107, 0.25); }
 
@@ -351,7 +335,6 @@ export class SecurityPage implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly toast = inject(ToastService);
 
-  protected readonly overview = signal<Overview | null>(null);
   protected readonly invitations = signal<Invitation[]>([]);
   protected readonly loaded = signal(false);
   protected readonly filter = signal<Filter>('all');
@@ -419,11 +402,7 @@ export class SecurityPage implements OnInit {
 
   private async load(): Promise<void> {
     try {
-      const [o, i] = await Promise.all([
-        firstValueFrom(this.http.get<Overview>('/api/admin/security/overview')),
-        firstValueFrom(this.http.get<{ invitations: Invitation[] }>('/api/admin/security/invitations')),
-      ]);
-      this.overview.set(o);
+      const i = await firstValueFrom(this.http.get<{ invitations: Invitation[] }>('/api/admin/security/invitations'));
       this.invitations.set(i.invitations);
       this.error.set(null);
     } catch (err) {
