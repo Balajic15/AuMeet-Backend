@@ -112,3 +112,5 @@ try {
   const s = securityStore();
   if (s instanceof RedisSecurityStore) await s.close();
 }
+// Other connections opened on import (queues, caches) would keep a one-shot command running.
+process.exit(0);

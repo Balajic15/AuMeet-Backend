@@ -56,6 +56,8 @@ server {
     proxy_set_header X-Forwarded-Proto $scheme;
   }
   location @invitation_gate {
+    # Relative: behind Caddy this nginx sees http, and an absolute redirect would say http://
+    absolute_redirect off;
     add_header Cache-Control "no-store" always;
     return 302 /gate;
   }

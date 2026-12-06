@@ -99,7 +99,9 @@ export class RedisSecurityStore implements SecurityStore {
 
   static connect(url: string): RedisSecurityStore {
     // No offline queue: when Redis is down a check fails at once (and the caller decides) instead of hanging.
-    return new RedisSecurityStore(new Redis(url, { keyPrefix: PREFIX, maxRetriesPerRequest: 1, enableOfflineQueue: false, connectTimeout: 5000 }));
+    // Commands wait while the connection is being (re)made – the first request after a start must not fail – but
+    // never longer than commandTimeout: an unreachable Redis is an error within 2 s (the gate then fails closed).
+    return new RedisSecurityStore(new Redis(url, { keyPrefix: PREFIX, maxRetriesPerRequest: 1, enableOfflineQueue: true, commandTimeout: 2000, connectTimeout: 5000 }));
   }
 
   healthy(): boolean {
