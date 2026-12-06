@@ -104,32 +104,6 @@ const WATCH: Array<{ key: WatchKey; label: string }> = [
     </section>
 
     <section class="sec">
-      <h3>Camera understanding</h3>
-      <p class="hint">Only for participants who allow it in the meeting. The AI looks at their camera when someone asks what they are doing or showing; it describes what is visible, never who someone is or how they feel.</p>
-      <label class="check"><input type="checkbox" [checked]="camera().enabled" (change)="setCamera({ enabled: $any($event.target).checked })" /> Allow camera understanding</label>
-      @if (camera().enabled) {
-        <label class="check"><input type="checkbox" [checked]="camera().continuous" (change)="setCamera({ continuous: $any($event.target).checked })" /> Live visual understanding: also look when the picture changes meaningfully</label>
-        <p class="hint">Cost: only changed, settled pictures are analysed – never every frame. Measured: about $0.00014 per look with a Flash-Lite vision model (≈ 1,100 tokens). At the limit below that is at most {{ camera().maxPerTenMinutes * 6 }} looks per hour (≈ {{ '$' + (camera().maxPerTenMinutes * 6 * 0.00014).toFixed(3) }}/hour) for the whole meeting. Everyone sees an indicator while the AI may look.</p>
-        @if (camera().continuous) {
-          <div class="grid">
-            <label>Look at most every <input class="input num" type="number" min="5" max="600" [value]="camera().minIntervalSeconds" (change)="setCamera({ minIntervalSeconds: clampInt($event, 5, 600) })" /> s</label>
-            <label>At most <input class="input num" type="number" min="1" max="60" [value]="camera().maxPerTenMinutes" (change)="setCamera({ maxPerTenMinutes: clampInt($event, 1, 60) })" /> looks per 10 min</label>
-          </div>
-        }
-      }
-    </section>
-
-    <section class="sec">
-      <h3>Voice speed</h3>
-      <p class="hint">Every spoken reply is timed from the moment someone stops talking to the AI's voice starting, step by step. See it in a meeting's analytics.</p>
-      <div class="grid">
-        <label>A reply is slow after <input class="input num" type="number" min="0.3" max="60" step="0.1" [value]="voiceSpeed().slowReplyMs / 1000"
-               (change)="setVoice({ slowReplyMs: Math.round(clampNum($event, 0.3, 60) * 1000) })" /> s</label>
-      </div>
-      <label class="check"><input type="checkbox" [checked]="voiceSpeed().alertSlow" (change)="setVoice({ alertSlow: $any($event.target).checked })" /> Email me (once per meeting) when a reply is slow, with where the time went</label>
-    </section>
-
-    <section class="sec">
       <h3>Learning</h3>
       <label class="check"><input type="checkbox" [checked]="b.learnFromReactions" (change)="set({ learnFromReactions: $any($event.target).checked })" /> Learn from how people react to its remarks and suggestions</label>
     </section>
@@ -187,29 +161,6 @@ export class BehaviourEditor {
 
   protected screen(): Behaviour['screen'] {
     return this.value().screen ?? { enabled: true, minIntervalSeconds: 20, maxPerTenMinutes: 12, changeThreshold: 0.08, maxSide: 1280 };
-  }
-
-  protected readonly Math = Math;
-
-  protected voiceSpeed(): { slowReplyMs: number; alertSlow: boolean } {
-    return this.value().voice ?? { slowReplyMs: 2500, alertSlow: true };
-  }
-
-  protected setVoice(patch: Partial<{ slowReplyMs: number; alertSlow: boolean }>): void {
-    this.set({ voice: { ...this.voiceSpeed(), ...patch } });
-  }
-
-  protected clampNum(e: Event, min: number, max: number): number {
-    const v = Number((e.target as HTMLInputElement).value);
-    return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
-  }
-
-  protected camera(): NonNullable<Behaviour['camera']> {
-    return this.value().camera ?? { enabled: true, continuous: false, minIntervalSeconds: 30, maxPerTenMinutes: 10, changeThreshold: 0.12, maxSide: 960 };
-  }
-
-  protected setCamera(patch: Partial<NonNullable<Behaviour['camera']>>): void {
-    this.set({ camera: { ...this.camera(), ...patch } });
   }
 
   protected setScreen(patch: Partial<Behaviour['screen']>): void {
