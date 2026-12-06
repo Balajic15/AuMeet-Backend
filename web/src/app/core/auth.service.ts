@@ -12,6 +12,8 @@ export interface User {
   hasPassword: boolean;
   emailVerified: boolean;
   providers: { google: boolean; github: boolean };
+  /** Security administration (invitation keys, restrictions). */
+  isAdmin?: boolean;
 }
 
 export type OAuthProvider = 'google' | 'github';
@@ -20,7 +22,12 @@ export type OAuthProvider = 'google' | 'github';
 export function apiErrorMessage(err: unknown, fallback = 'Something went wrong. Please try again.'): string {
   if (err instanceof HttpErrorResponse) {
     if (err.status === 0) return 'Cannot reach the server. Check your connection.';
-    if (err.status === 429) return 'Too many attempts. Please wait a few minutes.';
+    if (err.status === 429) {
+      const s = Number(err.headers.get('Retry-After'));
+      if (!Number.isFinite(s) || s <= 0) return 'Too many attempts. Please wait a few minutes.';
+      const m = Math.ceil(s / 60);
+      return `Too many attempts. Please try again in ${m < 2 ? 'a minute' : m < 120 ? `${m} minutes` : `${Math.ceil(m / 60)} hours`}.`;
+    }
     const msg = (err.error as { error?: string } | null)?.error;
     if (typeof msg === 'string' && msg) return msg;
   }
@@ -44,7 +51,6 @@ export class AuthService {
 
   /** Called once at startup: asks the server who we are (cookie is sent automatically). */
   async init(): Promise<void> {
-    void this.loadProviders();
     try {
       await this.refreshUser();
     } catch {
@@ -110,7 +116,7 @@ export class AuthService {
       /* signed out locally either way */
     }
     this._user.set(null);
-    void this.router.navigateByUrl('/login');
+    void this.router.navigateByUrl('/gate');
   }
 
   /** Used by the interceptor when the server says the session is no longer valid. */
@@ -122,7 +128,8 @@ export class AuthService {
     });
   }
 
-  private async loadProviders(): Promise<void> {
+  /** Google/GitHub sign-in availability (asked once the visitor may see the sign-in pages). */
+  async loadProviders(): Promise<void> {
     try {
       const res = await firstValueFrom(
         this.http.get<{ providers: Record<OAuthProvider, boolean> }>('/api/auth/providers'),

@@ -36,3 +36,12 @@ process.env.GOOGLE_CLIENT_SECRET = 'g-secret';
 // A test Zoom app (never the real one in server/.env, which tests do not read).
 process.env.ZOOM_CLIENT_ID = 'zoom-test-id';
 process.env.ZOOM_CLIENT_SECRET = 'zoom-test-secret';
+
+// The invitation gate and the per-IP limits are tested in tests/gate.test.ts; elsewhere every test comes from
+// 127.0.0.1 and signs up freely (the per-account protections stay on).
+process.env.INVITE_GATE = 'off';
+for (const k of ['LIMIT_GATE_PER_IP', 'LIMIT_LOGIN_PER_IP', 'LIMIT_REGISTER_PER_IP', 'LIMIT_RESET_PER_IP', 'LIMIT_API_PER_IP', 'LIMIT_LOGIN_PER_DEVICE']) {
+  process.env[k] = '1000000';
+}
+process.env.RISK_BAN_SCORE = '1000000';
+process.env.RISK_CHALLENGE_SCORE = '1000000';

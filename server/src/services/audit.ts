@@ -2,6 +2,7 @@ import type { Request } from 'express';
 import { col as storeCol } from '../db/stores.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
+import { accountRef } from '../security/defense.js';
 
 /*
  * Audit log (`audit_events`): who did what to which meeting, when, from where. Append-only from the app's
@@ -147,7 +148,8 @@ export function auditMutations(req: Request, res: import('express').Response, ne
     const meta: Record<string, unknown> = { status: res.statusCode };
     if (fields.length) meta['fields'] = fields;
     if (Object.keys(values).length) meta['values'] = values;
-    if (failedLogin && typeof body['email'] === 'string') meta['email'] = String(body['email']).toLowerCase().slice(0, 200);
+    // A pseudonym, never the address itself: the same address always gives the same value (security/defense.ts).
+    if (failedLogin && typeof body['email'] === 'string') meta['account'] = accountRef(String(body['email']));
     void audit(req, action, {
       ...(code || res.locals['auditMeeting'] ? { meetingCode: code ?? String(res.locals['auditMeeting']) } : {}),
       ...(sessionId ? { sessionId } : {}),
@@ -165,4 +167,9 @@ export async function auditForMeeting(meetingCode: string, limit = 200) {
 
 export async function auditForActor(actorId: string, limit = 200) {
   return col().find({ actorId }, { projection: { _id: 0 } }).sort({ at: -1 }).limit(limit).toArray();
+}
+
+/** Events whose action matches (security monitoring). */
+export async function auditByActions(action: RegExp, limit = 200) {
+  return col().find({ action: { $regex: action.source } }, { projection: { _id: 0 } }).sort({ at: -1 }).limit(limit).toArray();
 }

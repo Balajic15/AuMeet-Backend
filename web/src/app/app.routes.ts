@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { authGuard, guestGuard } from './core/auth.guards';
+import { adminGuard, authGuard, gateGuard, guestGuard } from './core/auth.guards';
 import { MEETING_CODE_RE } from './core/meetings.service';
 
 export const routes: Routes = [
@@ -10,20 +10,33 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/dashboard/dashboard').then((m) => m.Dashboard),
   },
   {
-    path: 'login',
+    // The first stop for anyone not signed in: the invitation key.
+    path: 'gate',
     canActivate: [guestGuard],
+    title: 'Invitation · AuMeet',
+    loadComponent: () => import('./auth/gate').then((m) => m.Gate),
+  },
+  {
+    path: 'admin/security',
+    canActivate: [authGuard, adminGuard],
+    title: 'Security · AuMeet',
+    loadComponent: () => import('./pages/admin/security-page').then((m) => m.SecurityPage),
+  },
+  {
+    path: 'login',
+    canActivate: [guestGuard, gateGuard],
     title: 'Sign in · AuMeet',
     loadComponent: () => import('./auth/login').then((m) => m.Login),
   },
   {
     path: 'signup',
-    canActivate: [guestGuard],
+    canActivate: [guestGuard, gateGuard],
     title: 'Sign up · AuMeet',
     loadComponent: () => import('./auth/signup').then((m) => m.Signup),
   },
   {
     path: 'forgot-password',
-    canActivate: [guestGuard],
+    canActivate: [guestGuard, gateGuard],
     title: 'Reset password · AuMeet',
     loadComponent: () => import('./auth/forgot-password').then((m) => m.ForgotPassword),
   },
@@ -34,6 +47,7 @@ export const routes: Routes = [
   },
   {
     path: 'reset-password',
+    canActivate: [gateGuard],
     title: 'Choose a new password · AuMeet',
     loadComponent: () => import('./auth/reset-password').then((m) => m.ResetPassword),
   },

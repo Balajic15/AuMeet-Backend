@@ -1,6 +1,6 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { ZodError } from 'zod';
-import { HttpError } from '../utils/httpError.js';
+import { HttpError, TooManyRequests } from '../utils/httpError.js';
 import { logger } from '../logger.js';
 
 export const notFoundHandler: RequestHandler = (req, res) => {
@@ -9,6 +9,7 @@ export const notFoundHandler: RequestHandler = (req, res) => {
 
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof HttpError) {
+    if (err instanceof TooManyRequests) res.set('Retry-After', String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));
     res.status(err.status).json({ error: err.message, details: err.details });
     return;
   }

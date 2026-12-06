@@ -64,7 +64,18 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export function csrfGuard(req: Request, _res: Response, next: NextFunction) {
   if (SAFE_METHODS.has(req.method)) return next();
   if (req.headers.authorization?.startsWith('Bearer ')) return next();
-  if (!readCookie(req, SESSION_COOKIE)) return next();
+  // Cookie-authenticated: an account session or an invitation grant.
+  if (!readCookie(req, SESSION_COOKIE) && !readCookie(req, 'aumeet_gate')) return next();
   if (req.get(CSRF_HEADER) !== '1') return next(forbidden('Missing CSRF header'));
   next();
+}
+
+/** Signed in AND an administrator (checked in the database on every request, so removing the role takes effect at once). */
+export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  await requireAuth(req, res, async (err?: unknown) => {
+    if (err) return next(err);
+    const user = await UserModel.findById(req.auth!.sub).select({ role: 1 }).lean();
+    if (user?.role !== 'admin') return next(forbidden('Administrators only'));
+    next();
+  });
 }

@@ -41,6 +41,36 @@ server {
     client_max_body_size 1m;
   }
 
+  # ---- the invitation gate (the server enforces it on every sign-in request; this keeps the pages themselves from
+  # being served to visitors without an invitation grant or a session) ----
+  location = /__gate_check {
+    internal;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $api_upstream server:4000;
+    proxy_pass http://$api_upstream/api/gate/check;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+  location @invitation_gate {
+    add_header Cache-Control "no-store" always;
+    return 302 /gate;
+  }
+  location ~ ^/(login|signup|forgot-password)/?$ {
+    auth_request /__gate_check;
+    error_page 401 403 = @invitation_gate;
+    try_files /index.html =404;
+    add_header Cache-Control "no-store";
+    add_header Content-Security-Policy $csp always;
+    add_header Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), speaker-selection=(self), geolocation=()" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+  }
+
   # Angular's JS/CSS file names contain a content hash, so they can be cached forever.
   location ~* \.(?:js|css|woff2?)$ {
     try_files $uri =404;

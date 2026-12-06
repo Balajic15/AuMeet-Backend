@@ -24,6 +24,9 @@ x-server-env: &server-env
   CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:8080}
   # nginx in front of the API = 1 proxy; with the https profile Caddy adds one more (set TRUST_PROXY=2).
   TRUST_PROXY: ${TRUST_PROXY:-1}
+  # Safer than a hop count: X-Forwarded-For is believed only from these networks (nginx and Caddy on the Docker
+  # network). A client that reached nginx directly could otherwise put a fake address in front.
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-loopback,uniquelocal}
   # The live site always uses this agent name, so a dev agent (AGENT_NAME=aumeet-dev in local
   # .env files) on the same LiveKit project can never take production meetings.
   AGENT_NAME: ${PROD_AGENT_NAME:-aumeet}

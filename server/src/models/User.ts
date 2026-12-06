@@ -26,6 +26,8 @@ const UserSchema = new Schema(
     /** SHA-256 of the one-time password-reset token, never the token itself. */
     resetTokenHash: { type: String, select: false, index: { sparse: true } },
     resetTokenExpires: { type: Date, select: false },
+    /** 'admin': the security dashboard (invitation keys, restrictions). Granted only by the server script. */
+    role: { type: String, enum: ['admin'], default: undefined },
   },
   { timestamps: true },
 );
@@ -44,5 +46,6 @@ export function toPublicUser(user: UserDoc) {
     hasPassword: !!user.passwordHash,
     emailVerified: !!user.emailVerified,
     providers: { google: !!user.googleId, github: !!user.githubId },
+    isAdmin: user.role === 'admin',
   };
 }

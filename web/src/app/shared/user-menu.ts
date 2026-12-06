@@ -33,6 +33,11 @@ export function initials(name: string | undefined | null): string {
           <a role="menuitem" class="item" routerLink="/account" (click)="open.set(false)">
             <app-icon name="settings" [size]="18" /> Account settings
           </a>
+          @if (u.isAdmin) {
+            <a role="menuitem" class="item" routerLink="/admin/security" (click)="open.set(false)">
+              <app-icon name="lock" [size]="18" /> Security &amp; invitations
+            </a>
+          }
           <button type="button" role="menuitem" class="item" (click)="auth.logout()">
             <app-icon name="logout" [size]="18" /> Sign out
           </button>

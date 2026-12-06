@@ -21,6 +21,10 @@ import livekitWebhook from './routes/livekitWebhook.js';
 import { csrfGuard, requireAuth } from './middleware/auth.js';
 import { auditMutations } from './services/audit.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
+import gateRoutes from './routes/gate.js';
+import adminRoutes from './routes/admin.js';
+import { inviteGate, securityGuard } from './security/middleware.js';
+import { trustedProxies } from './security/ip.js';
 
 function limiter(limit: number) {
   return rateLimit({
@@ -34,8 +38,9 @@ function limiter(limit: number) {
 export function createApp() {
   const app = express();
 
-  // Real client IPs for rate limits and logs: trust exactly the proxies in front of us.
-  app.set('trust proxy', env.TRUST_PROXY);
+  // Real client IPs for rate limits, bans and logs: X-Forwarded-For is read only through the proxies we trust –
+  // by network (TRUSTED_PROXIES, e.g. the Docker network of Caddy and nginx), else the older hop count.
+  app.set('trust proxy', trustedProxies());
   app.disable('x-powered-by');
   app.use(
     pinoHttp({
@@ -52,6 +57,8 @@ export function createApp() {
   );
   app.use(helmet());
   app.use(cors({ origin: env.corsOrigins, credentials: true }));
+  // Temporarily banned sources are refused before anything else; every API request counts against its IP limit.
+  app.use('/api', securityGuard);
 
   // Mounted before express.json(): the webhook needs the raw body for signature checks.
   app.use('/api/livekit/webhook', livekitWebhook);
@@ -64,6 +71,10 @@ export function createApp() {
   app.use('/api', csrfGuard);
   // Every successful change (and every failed sign-in) goes to the audit log.
   app.use('/api', auditMutations);
+  // The invitation gate: without an account session, only the gate and the sign-in routes (with a grant) answer.
+  app.use('/api', inviteGate);
+  app.use('/api/gate', gateRoutes);
+  app.use('/api/admin/security', limiter(300), adminRoutes);
 
   /** Liveness + readiness: 503 while the database is unreachable so orchestrators hold traffic. */
   app.get('/api/health', (_req, res) => {

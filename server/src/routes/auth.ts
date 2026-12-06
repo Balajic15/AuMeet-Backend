@@ -1,4 +1,4 @@
-import { Router, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -13,6 +13,12 @@ import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { badRequest, conflict, notFound, unauthorized } from '../utils/httpError.js';
 import { audit, auditForActor } from '../services/audit.js';
+import { accountFailed, accountLockedMs, accountRef, accountSucceeded, limitDevice, limitIp, lockedAttempt } from '../security/defense.js';
+import { requireChallengeIfNeeded } from '../security/challenge.js';
+import { revokeGrant } from '../security/grant.js';
+import { useGrant } from '../security/middleware.js';
+import { securityStore } from '../security/store.js';
+import { tooMany } from '../utils/httpError.js';
 
 const router = Router();
 
@@ -22,12 +28,31 @@ const Password = z.string().min(8, 'Password must be at least 8 characters').max
 const RegisterBody = z.object({ email: Email, name: z.string().trim().min(1).max(80), password: Password });
 const LoginBody = z.object({ email: Email, password: z.string().min(1) });
 
-/** Sets the session cookie and returns the public user (the token itself never reaches page JS). */
-function signIn(res: Response, user: UserDoc, status = 200) {
+/**
+ * Sets the session cookie and returns the public user (the token itself never reaches page JS). The invitation grant
+ * is spent: it cannot be replayed, and a fresh session token replaces anything the browser held before (no fixation).
+ */
+async function signIn(req: Request, res: Response, user: UserDoc, status = 200) {
   res.locals['auditActor'] = user.id; // the audit log records who signed in
+  await revokeGrant(req, res).catch(() => {});
   issueSession(res, user);
   res.status(status).json({ user: toPublicUser(user) });
 }
+
+/** Compared against when the email has no account, so both cases take the same time (no enumeration by timing). */
+let dummyHash: Promise<string> | null = null;
+const timingDummy = () => (dummyHash ??= bcrypt.hash(randomBytes(16).toString('hex'), 12));
+
+/** Every sign-in style attempt: per-IP and per-device limits, a challenge when suspicious, one grant attempt. */
+async function guardAttempt(req: Request, family: 'login' | 'register' | 'reset') {
+  await limitIp(req, family);
+  if (family === 'login') await limitDevice(req);
+  await requireChallengeIfNeeded(req);
+  await useGrant(req);
+}
+
+/** Password-reset emails per account (any IP): nobody can flood someone's inbox. */
+const RESET_MAILS_PER_HOUR = 3;
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
@@ -61,13 +86,14 @@ async function sendVerification(user: UserDoc): Promise<void> {
 
 router.post('/register', async (req, res) => {
   const body = RegisterBody.parse(req.body);
+  await guardAttempt(req, 'register');
   if (await UserModel.exists({ email: body.email })) throw conflict('An account with this email already exists');
 
   const passwordHash = await bcrypt.hash(body.password, 12);
   try {
     const user = await UserModel.create({ email: body.email, name: body.name, passwordHash });
     await sendVerification(user);
-    signIn(res, user, 201);
+    await signIn(req, res, user, 201);
   } catch (err) {
     if ((err as { code?: number }).code === 11000) throw conflict('An account with this email already exists');
     throw err;
@@ -76,11 +102,21 @@ router.post('/register', async (req, res) => {
 
 router.post('/login', async (req, res) => {
   const body = LoginBody.parse(req.body);
+  await guardAttempt(req, 'login');
+  // Cooling period after too many wrong passwords – for any address, with or without an account (no enumeration).
+  const ref = accountRef(body.email);
+  const left = await accountLockedMs(ref);
+  if (left) await lockedAttempt(req, ref, left);
   const user = await UserModel.findOne({ email: body.email }).select('+passwordHash');
-  // Same message for unknown email and wrong password to avoid account enumeration.
-  const ok = user?.passwordHash && (await bcrypt.compare(body.password, user.passwordHash));
-  if (!user || !ok) throw unauthorized('Invalid email or password');
-  signIn(res, user);
+  // Same message and the same work for an unknown email and a wrong password (no account enumeration).
+  const ok = await bcrypt.compare(body.password, user?.passwordHash ?? (await timingDummy()));
+  if (!user || !user.passwordHash || !ok) {
+    const r = await accountFailed(req, ref, user?.id ?? null);
+    if (r.locked) throw tooMany('Too many attempts. Try again later.', (await accountLockedMs(ref)) || 60_000, { code: 'cooling_period' });
+    throw unauthorized('Invalid email or password');
+  }
+  await accountSucceeded(ref);
+  await signIn(req, res, user);
 });
 
 // My own security activity (sign-ins, password changes, sessions revoked …).
@@ -150,14 +186,20 @@ router.post('/password/change', requireAuth, async (req, res) => {
   const user = await UserModel.findById(req.auth!.sub).select('+passwordHash');
   if (!user) throw notFound('User no longer exists');
   if (user.passwordHash) {
+    // A stolen session must not become a way to guess the password: the same cooling period as signing in.
+    const ref = accountRef(user.email);
+    const left = await accountLockedMs(ref);
+    if (left) await lockedAttempt(req, ref, left);
     if (!body.currentPassword || !(await bcrypt.compare(body.currentPassword, user.passwordHash))) {
+      await accountFailed(req, ref, user.id);
       throw badRequest('Your current password is incorrect');
     }
+    await accountSucceeded(ref);
   }
   user.passwordHash = await bcrypt.hash(body.newPassword, 12);
   user.tokenVersion = (user.tokenVersion ?? 0) + 1;
   await user.save();
-  signIn(res, user); // fresh session for this device only
+  await signIn(req, res, user); // fresh session for this device only
 });
 
 const ForgotBody = z.object({ email: Email });
@@ -166,7 +208,9 @@ const RESET_TTL_MS = 30 * 60 * 1000;
 /** Always answers the same way, whether or not the email has an account (no enumeration). */
 router.post('/password/forgot', async (req, res) => {
   const { email } = ForgotBody.parse(req.body);
-  const user = await UserModel.findOne({ email });
+  await guardAttempt(req, 'reset');
+  const mails = await securityStore().hit(`reset-mail:${accountRef(email)}`, 60 * 60_000, RESET_MAILS_PER_HOUR);
+  const user = mails.allowed ? await UserModel.findOne({ email }) : null;
   if (user) {
     const token = randomBytes(32).toString('base64url');
     await UserModel.updateOne(
@@ -196,6 +240,7 @@ const ResetBody = z.object({ token: z.string().min(20).max(200), password: Passw
 
 router.post('/password/reset', async (req, res) => {
   const { token, password } = ResetBody.parse(req.body);
+  await guardAttempt(req, 'reset');
   const user = await UserModel.findOne({ resetTokenHash: hashToken(token), resetTokenExpires: { $gt: new Date() } });
   if (!user) throw badRequest('This reset link is invalid or has expired. Request a new one.');
   user.passwordHash = await bcrypt.hash(password, 12);
@@ -204,7 +249,11 @@ router.post('/password/reset', async (req, res) => {
   user.set('resetTokenHash', undefined);
   user.set('resetTokenExpires', undefined);
   await user.save();
-  signIn(res, user);
+  // The owner proved their mailbox: a cooling period from someone else's guessing ends here.
+  const ref = accountRef(user.email);
+  await accountSucceeded(ref);
+  await securityStore().del(`account-lock:${ref}`);
+  await signIn(req, res, user);
 });
 
 const DeleteBody = z.object({ confirmEmail: Email, password: z.string().optional() });
@@ -244,8 +293,9 @@ function loginErrorRedirect(res: Response, message: string) {
 
 const providerLabel = (p: string) => (p === 'google' ? 'Google' : 'GitHub');
 
-router.get('/oauth/:provider', (req, res) => {
+router.get('/oauth/:provider', async (req, res) => {
   const provider = req.params.provider as string;
+  await limitIp(req, 'login');
   if (!isProvider(provider)) throw notFound('Unknown sign-in provider');
   if (!isEnabled(provider)) return loginErrorRedirect(res, `${providerLabel(provider)} sign-in is not configured yet`);
 
@@ -311,7 +361,8 @@ router.get('/oauth/:provider/callback', async (req, res) => {
     }
   }
 
-  // The session is a cookie now – no token in the URL at all.
+  // The session is a cookie now – no token in the URL at all. The invitation grant is spent.
+  await revokeGrant(req, res).catch(() => {});
   issueSession(res, user);
   await audit(req, 'auth.oauth_login', { actorId: user.id, meta: { provider } });
   res.redirect(`${env.WEB_URL}${returnUrl}`);

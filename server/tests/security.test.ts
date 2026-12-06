@@ -127,7 +127,8 @@ describe('audit log', () => {
     expect((await request(app).get(`/api/meetings/${code}/audit`).set(ravi.auth)).status).toBe(403);
 
     const failed = await db().collection('audit_events').findOne({ action: 'auth.login_failed' });
-    expect(failed).toMatchObject({ actorId: null, meta: { email: 'r@test.dev', fields: ['email'] } });
+    expect(failed).toMatchObject({ actorId: null, meta: { account: expect.stringMatching(/^[0-9a-f]{24}$/), fields: ['email'] } });
+    expect(JSON.stringify(failed)).not.toContain('r@test.dev'); // never the address itself
     expect(JSON.stringify(failed)).not.toContain('wrong-password');
     const mine = await request(app).get('/api/auth/audit').set(ravi.auth);
     expect(mine.body.events.map((e: { action: string }) => e.action)).toContain('account.registered');
