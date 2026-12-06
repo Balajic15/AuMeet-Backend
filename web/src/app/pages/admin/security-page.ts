@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { apiErrorMessage } from '../../core/auth.service';
 import { Icon } from '../../shared/icon';
 import { ToastService } from '../../shared/toast';
+import { Modal } from '../../shared/modal';
 
 interface Invitation {
   id: string;
@@ -55,13 +56,13 @@ interface Overview {
 
 
 /**
- * Security administration: invitation keys and the security trail export. Restrictions are fully automatic.
+ * Security administration: invitation keys (created in a popup) and the security log export. Restrictions are fully automatic.
  * Administrators only; every action here is recorded in the audit log by the server.
  */
 @Component({
   selector: 'app-security-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, Icon, DatePipe],
+  imports: [ReactiveFormsModule, Icon, DatePipe, Modal],
   template: `
     <main class="page">
       <div class="head">
@@ -77,34 +78,13 @@ interface Overview {
       }
 
       <section class="card">
-        <h2>New invitation key</h2>
-        <form [formGroup]="form" (submit)="$event.preventDefault(); create()" class="row">
-          <label>Label <input class="input" formControlName="label" placeholder="e.g. Ravi (Acme)" maxlength="120" /></label>
-          <label>Valid for (days) <input class="input small" type="number" formControlName="days" min="1" max="365" /></label>
-          <label>Uses
-            <select class="input" formControlName="uses">
-              <option value="1">One person (single use)</option>
-              <option value="5">5</option>
-              <option value="25">25</option>
-              <option value="unlimited">Unlimited until it expires</option>
-            </select>
-          </label>
-          <button class="btn btn-primary" type="submit" [disabled]="form.invalid || busy()">Create key</button>
-        </form>
-        @if (newKey(); as k) {
-          <div class="newkey" role="status">
-            <p><strong>Copy this key now.</strong> It is shown only once and cannot be recovered – send it to the person privately.</p>
-            <code>{{ k }}</code>
-            <div class="row">
-              <button type="button" class="btn btn-outline small" (click)="copy(k)"><app-icon name="copy" [size]="14" /> Copy</button>
-              <button type="button" class="btn small" (click)="newKey.set(null)">Done</button>
-            </div>
+        <div class="card-head">
+          <h2>Invitation keys</h2>
+          <div class="actions">
+            <a class="btn btn-outline sm" href="/api/admin/security/events.csv" download title="Download the security trail (CSV)"><app-icon name="download" [size]="14" /> Export logs</a>
+            <button type="button" class="btn btn-primary sm" (click)="openCreate()"><app-icon name="plus" [size]="14" /> Create key</button>
           </div>
-        }
-      </section>
-
-      <section class="card">
-        <h2>Invitation keys</h2>
+        </div>
         @if (!invitations().length) { <p class="muted">No keys yet.</p> }
         @else {
           <table>
@@ -127,12 +107,39 @@ interface Overview {
 
 
 
-      <section class="card">
-        <h2>Security trail</h2>
-        <p class="muted">Every invitation, sign-in and security event of the last year, newest first. Accounts appear as a pseudonym; keys, passwords and tokens are never recorded.</p>
-        <a class="btn btn-outline export" href="/api/admin/security/events.csv" download><app-icon name="download" [size]="15" /> Export CSV</a>
-      </section>
     </main>
+
+    @if (creating()) {
+      <app-modal [heading]="newKey() ? 'Invitation key created' : 'New invitation key'" (closed)="closeCreate()">
+        @if (newKey(); as k) {
+          <div class="newkey" role="status">
+            <p><strong>Copy this key now.</strong> It is shown only once and cannot be recovered – send it to the person privately.</p>
+            <code>{{ k }}</code>
+          </div>
+          <div class="dlg-actions">
+            <button type="button" class="btn btn-outline" (click)="copy(k)"><app-icon name="copy" [size]="14" /> Copy</button>
+            <button type="button" class="btn btn-primary" (click)="closeCreate()">Done</button>
+          </div>
+        } @else {
+          <form [formGroup]="form" (submit)="$event.preventDefault(); create()" class="stack" novalidate>
+            <label>Label <input class="input" formControlName="label" placeholder="e.g. Ravi (Acme)" maxlength="120" /></label>
+            <label>Valid for (days) <input class="input" type="number" formControlName="days" min="1" max="365" /></label>
+            <label>Uses
+              <select class="input" formControlName="uses">
+                <option value="1">One person (single use)</option>
+                <option value="5">5</option>
+                <option value="25">25</option>
+                <option value="unlimited">Unlimited until it expires</option>
+              </select>
+            </label>
+            <div class="dlg-actions">
+              <button type="button" class="btn btn-outline" (click)="closeCreate()">Cancel</button>
+              <button class="btn btn-primary" type="submit" [disabled]="form.invalid || busy()">Create key</button>
+            </div>
+          </form>
+        }
+      </app-modal>
+    }
   `,
   styles: `
     :host { display: block; min-height: 100dvh; }
@@ -145,18 +152,21 @@ interface Overview {
     .warn { color: #ffcf73; }
     .muted { color: var(--text-muted); font-size: 13.5px; }
     .card { margin: 0 0 18px; padding: 18px 20px; background: var(--card); border: 1px solid var(--card-border); border-radius: 12px; overflow-x: auto; }
-    .row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 10px; }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
-    .small { width: 110px; }
     table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #222; vertical-align: top; }
     th { color: var(--text-muted); font-weight: 500; }
     .badge { padding: 2px 8px; border-radius: 999px; background: #222; font-size: 12px; }
     .badge.ok { background: rgba(80, 200, 120, 0.15); color: #7ee2a0; }
-    .export { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; text-decoration: none; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    .card-head h2 { margin: 0; }
+    .actions { display: flex; gap: 8px; }
+    .sm { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 13px; text-decoration: none; }
+    .stack { display: grid; gap: 14px; }
+    .dlg-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
     .link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font: inherit; }
     .link.danger { color: var(--danger); }
-    .newkey { margin-top: 16px; padding: 14px 16px; border: 1px solid #5a4a1a; background: rgba(255, 207, 115, 0.06); border-radius: 10px; }
+    .newkey { padding: 14px 16px; border: 1px solid #5a4a1a; background: rgba(255, 207, 115, 0.06); border-radius: 10px; }
     .newkey code { display: block; margin: 8px 0; font-size: 17px; letter-spacing: 0.04em; user-select: all; word-break: break-all; }
   `,
 })
@@ -167,6 +177,7 @@ export class SecurityPage implements OnInit {
   protected readonly overview = signal<Overview | null>(null);
   protected readonly invitations = signal<Invitation[]>([]);
   protected readonly newKey = signal<string | null>(null);
+  protected readonly creating = signal(false);
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
 
@@ -207,6 +218,18 @@ export class SecurityPage implements OnInit {
       this.newKey.set(r.key);
       this.form.controls.label.reset('');
     });
+  }
+
+  protected openCreate(): void {
+    this.form.reset({ label: '', days: 14, uses: '1' });
+    this.newKey.set(null);
+    this.creating.set(true);
+  }
+
+  /** Closing forgets the key: it was shown once, as promised. */
+  protected closeCreate(): void {
+    this.creating.set(false);
+    this.newKey.set(null);
   }
 
   protected async copy(key: string): Promise<void> {
