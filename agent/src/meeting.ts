@@ -28,7 +28,8 @@ import { TurnGate } from './turngate.js';
 import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
-import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction } from './prompts.js';
+import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction, verbatimInstruction } from './prompts.js';
+import { liveVoiceAvailable, liveVoiceModel, MeetingVoiceSession } from './livevoice.js';
 import { controlsContext, endMeetingInstruction, farewellInstruction, greetInstruction, waitingRoomInstruction } from './prompts.js';
 import { ReplyQueue } from './replyqueue.js';
 import { getAssistantName, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink, type Utterance } from './transcript.js';
@@ -338,7 +339,14 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
             return true;
           });
           borrowedTexts.clear();
-          if (chat.items.length !== before) await assistant.updateChatCtx(chat);
+          if (chat.items.length !== before) {
+            if (liveVoice) {
+              // A live session cannot forget (and a resumed one would bring the content back): a fresh agent opens a
+              // new live session that starts from the pruned conversation.
+              assistant = makeAgent(chat);
+              session.updateAgent(assistant);
+            } else await assistant.updateChatCtx(chat);
+          }
           if (chat.items.length !== before) logger.info({ removed: before - chat.items.length }, 'earlier-meeting content removed from the AI context (someone joined)');
         })
         .catch((err) => logger.warn({ err }, 'could not prune the chat context'));
@@ -574,11 +582,32 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     let latestNotes = '';
     /** Notable things participants showed on camera (only those who allowed it), latest last. */
     let cameraNotes = '';
-    const refreshInstructions = () =>
-      assistant
-        .updateInstructions(`${baseInstructions}\n\n${notesSection(latestNotes)}${cameraNotes ? `\n\n${fence('WHAT PARTICIPANTS SHOWED ON CAMERA (observed vs inferred is labelled)', cameraNotes)}` : ''}`)
-        .catch(() => {});
-    const assistant = new voice.Agent({ instructions: `${baseInstructions}\n\n${notesSection('')}`, tools });
+    /** The instructions as they are now (a fresh agent – live voice fallback, pruned context – starts from these). */
+    let instructionsNow = `${baseInstructions}\n\n${notesSection('')}`;
+    const refreshInstructions = () => {
+      instructionsNow = `${baseInstructions}\n\n${notesSection(latestNotes)}${cameraNotes ? `\n\n${fence('WHAT PARTICIPANTS SHOWED ON CAMERA (observed vs inferred is labelled)', cameraNotes)}` : ''}`;
+      return assistant.updateInstructions(instructionsNow).catch(() => {});
+    };
+
+    // ---------- Maaya's voice: live (Gemini Live speaks the reply) or standard (text model + Cartesia) ----------
+    // AI settings → voice.engine. The live model is checked first; if it can't be reached, the standard voice is used.
+    const liveOpts = apiKeys.length ? { apiKey: apiKeys[offset % apiKeys.length]!, model: cfg.GEMINI_LIVE_MODEL, voice: cfg.GEMINI_LIVE_VOICE } : null;
+    let liveVoice = false;
+    if (liveOpts && (behaviour as Behaviour | null)?.voice?.engine !== 'standard') {
+      const check = await liveVoiceAvailable(liveOpts);
+      liveVoice = check.ok;
+      if (check.ok) logger.info({ model: liveOpts.model, voice: liveOpts.voice }, 'live voice on');
+      else logger.warn({ model: liveOpts.model, reason: check.reason }, 'live voice unavailable – using the standard voice');
+    }
+    /**
+     * Maaya's agent. With the live voice its model is Gemini Live, which overrides the session's text model + voice.
+     * Every agent gets its OWN live model: given the same model object, the session reuses the old live session (with
+     * everything said in it) instead of opening a new one – measured: the pruned conversation was not pruned, and
+     * the attempt to delete from it closed the session. A new model object opens a new session from `chatCtx`.
+     */
+    const makeAgent = (chatCtx?: llm.ChatContext) =>
+      new voice.Agent({ instructions: instructionsNow, tools, ...(chatCtx ? { chatCtx } : {}), ...(liveVoice && liveOpts ? { llm: liveVoiceModel(liveOpts) } : {}) });
+    let assistant = makeAgent();
 
     // ---------- conversation intelligence ----------
     const sendInsights = (insights: Insights, to?: string[]) =>
@@ -881,7 +910,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         logger.info({ intent: d.intent, key: d.topicKey, reason: d.reason }, 'speaking up');
         voiceOut.updateOptions({ language: voiceLanguage(lastLanguage) });
         voiceMeter.replyRequested('proactive');
-        session.say(message, { allowInterruptions: true });
+        speak(message);
       },
       onReaction: (r) => {
         logger.info({ intent: r.intent, reaction: r.reaction }, 'reaction to a remark');
@@ -893,7 +922,21 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       log: (msg, data) => logger.debug(data ?? {}, msg),
     });
     const route = geminiRouter(structured);
-    const session = new voice.AgentSession({ llm: brain, tts: voiceOut, vad: null, turnDetection: 'manual' });
+    // The session's own model + voice are the standard pipeline; the live voice is the agent's model (makeAgent).
+    const session = new MeetingVoiceSession({ llm: brain, tts: voiceOut, vad: null, turnDetection: 'manual' });
+    /** A sentence that is already written: the live model says it word for word (one voice), else Cartesia reads it. */
+    const speak = (text: string): voice.SpeechHandle | null => {
+      try {
+        return liveVoice
+          ? session.generateReply({ instructions: verbatimInstruction(text), allowInterruptions: true })
+          : session.say(text, { allowInterruptions: true });
+      } catch (err) {
+        // E.g. while the voice is being switched (live → standard): the sentence is lost, the meeting goes on.
+        voiceMeter.note('reply_failed');
+        logger.warn({ err }, 'could not speak');
+        return null;
+      }
+    };
 
     let lastAgentReplyAt: number | null = null;
     let lastAddressedBy: string | null = null;
@@ -928,6 +971,8 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       const m = ev.metrics as { type?: string; ttftMs?: number; ttfbMs?: number };
       if (m.type === 'llm_metrics' && typeof m.ttftMs === 'number') voiceMeter.stage('llm', m.ttftMs);
       if (m.type === 'tts_metrics' && typeof m.ttfbMs === 'number') voiceMeter.stage('tts', m.ttfbMs);
+      // Live voice: the model's first audio is the whole "speak" step (there is no separate voice).
+      if (m.type === 'realtime_model_metrics' && typeof m.ttftMs === 'number' && m.ttftMs >= 0) voiceMeter.stage('llm', m.ttftMs);
     });
     // ---------- reply reliability: a requested reply must be heard, or the room is told it failed ----------
     const notifyStatus = (state: 'error' | 'ok', reason: string) => room.notifyStatus(state, reason);
@@ -963,7 +1008,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
      */
     let voiceUsedAt = Date.now();
     const keepVoiceWarm = () => {
-      if (Date.now() - voiceUsedAt < VOICE_CONNECTION_FRESH_MS) return;
+      if (liveVoice || Date.now() - voiceUsedAt < VOICE_CONNECTION_FRESH_MS) return;
       voiceUsedAt = Date.now();
       void voiceOut
         .releaseIdleConnections()
@@ -1019,6 +1064,17 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         notifyStatus('error', 'reply_failed');
       }
     });
+    // The live voice broke down for good: the rest of the meeting uses the standard voice, same conversation (instead
+    // of the library closing the session and Maaya falling silent).
+    session.onLiveFailure = () => {
+      if (!liveVoice) return false;
+      liveVoice = false;
+      voiceMeter.note('live_fallback');
+      logger.warn('live voice failed – switching to the standard voice for the rest of the meeting');
+      assistant = makeAgent(assistant.chatCtx.copy());
+      session.updateAgent(assistant);
+      return true;
+    };
     // Tools a reply used (they add seconds: "why was that answer slow?").
     session.on(voice.AgentSessionEventTypes.FunctionToolsExecuted, (ev) => {
       const names = ((ev as { functionCalls?: Array<{ name?: string }> }).functionCalls ?? []).map((c) => c.name ?? '?');
@@ -1033,7 +1089,10 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         .then(async () => {
           const chat = assistant.chatCtx.copy();
           chat.addMessage({ role, content });
-          await assistant.updateChatCtx(pairedToolCalls(chat.truncate(MAX_CONTEXT_ITEMS)));
+          // A live session cannot drop old turns (Gemini compresses them itself): trim only now and then, so the
+          // conversation a reconnect re-sends stays bounded without a removal on every line.
+          const trimmed = liveVoice && chat.items.length <= MAX_CONTEXT_ITEMS * 2 ? chat : chat.truncate(MAX_CONTEXT_ITEMS);
+          await assistant.updateChatCtx(pairedToolCalls(trimmed));
         })
         .catch((err) => logger.warn({ err }, 'could not update chat context'));
       return ctxQueue;
@@ -1267,7 +1326,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
                     voiceOut.updateOptions({ language: voiceLanguage(languageBy.get(p.identity) || language) });
                     voiceMeter.replyRequested('jira', p.identity);
                     watchReply('jira');
-                    return session.say(r.say, { allowInterruptions: true });
+                    return speak(r.say);
                   });
                 }
                 return;

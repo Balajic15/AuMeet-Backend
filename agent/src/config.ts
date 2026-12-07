@@ -44,6 +44,10 @@ const Env = z.object({
   // Deadline per model attempt for spoken/chat replies before trying the next model. Google rejects
   // deadlines under 10 s, so values below that are raised to 10.
   VOICE_LLM_TIMEOUT_SECONDS: z.coerce.number().min(1).max(120).default(12),
+  // Live voice (AI settings → voice.engine = 'live'): Gemini Live speaks the reply itself. Measured Dec 2026 from the
+  // production host: first audio ~0.5–0.8 s (gemini-3.8-live) vs ~1–4.5 s for text + Cartesia.
+  GEMINI_LIVE_MODEL: z.string().default('gemini-3.8-live'),
+  GEMINI_LIVE_VOICE: z.string().default('Aoede'),
   CARTESIA_API_KEY: z.string().min(1, 'CARTESIA_API_KEY is required'),
   CARTESIA_VOICE_ID: z.string().optional(),
   CARTESIA_MODEL: z.string().default('sonic-3.6'),

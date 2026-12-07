@@ -40,6 +40,7 @@
     "interruptMinWords": 2,
     "endpointingMs": 300,
     "routeHedgeMs": 1500,
+    "engine": "live",
     "greet": true
   },
   "copilot": {

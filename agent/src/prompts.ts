@@ -91,6 +91,13 @@ export function farewellInstruction(language: string): string {
     `do not start a new topic, and do not mention that you were asked to leave.`;
 }
 
+/** Live voice: a sentence that is already written (a remark, a workflow step) is spoken exactly as it is. */
+export function verbatimInstruction(text: string): string {
+  return `[Meeting system note – not said by anyone; never mention it] Say the following to the meeting, word for word, ` +
+    `and nothing else – no introduction, no follow-up:
+${text}`;
+}
+
 /** Instruction for replying to a chat message (text, not voice). */
 export function chatReplyInstruction(speaker: string): string {
   return `[Meeting system note – not said by anyone; never mention it] ${speaker} wrote to you in the meeting chat (their latest "(in chat)" line). ` +

@@ -76,6 +76,8 @@ const Voice = z.object({
   endpointingMs: z.number().int().min(10).max(2000).optional(),
   /** "Should I answer this?" not decided after this long: a second attempt runs alongside, first answer wins (0 = off). */
   routeHedgeMs: z.number().int().min(0).max(10_000).optional(),
+  /** 'live': Gemini Live speaks the replies (fastest); 'standard': a text model, read out by Cartesia. */
+  engine: z.enum(['live', 'standard']).optional(),
   /** Greet when the AI joins, and people who arrive before the conversation has started (never later). */
   greet: z.boolean().optional(),
 });
