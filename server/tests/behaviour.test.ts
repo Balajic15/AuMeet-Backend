@@ -192,3 +192,65 @@ describe('AI provider choice', () => {
     expect((await request(app).put('/api/ai/behaviour').set(u.auth).send({ account: { provider: 'groq' } })).status).toBe(400);
   });
 });
+
+describe('account settings reach meetings that are running', () => {
+  const meetings = () => mongoose.connection.collection('meetings');
+  const hourAgo = () => new Date(Date.now() - 60 * 60_000);
+  /** A meeting of this host in the given state, last edited an hour ago. */
+  async function meeting(u: { auth: Record<string, string> }, status: 'live' | 'idle') {
+    const m = (await request(app).post('/api/meetings').set(u.auth).send({ title: 'Sync' })).body.meeting;
+    await meetings().updateOne({ code: m.code }, { $set: { status, updatedAt: hourAgo() } });
+    vi.mocked(setRoomSettings).mockClear();
+    return m.code as string;
+  }
+  const editedAt = async (code: string) => ((await meetings().findOne({ code }))!['updatedAt'] as Date).getTime();
+  const pushedTo = () => vi.mocked(setRoomSettings).mock.calls.map((c) => c[0]);
+
+  it('an account change during a live meeting gives that meeting a new prepVersion and pushes it', async () => {
+    const host = await user('host@test.dev');
+    const code = await meeting(host, 'live');
+    const before = await editedAt(code);
+    expect((await request(app).put('/api/ai/behaviour').set(host.auth).send({ account: { tone: 'casual' } })).status).toBe(200);
+    // the meeting's updatedAt is its prepVersion – the Zoom bot reads it on its next status report
+    const after = await editedAt(code);
+    expect(after).toBeGreaterThan(before);
+    expect(setRoomSettings).toHaveBeenCalledWith(code, expect.objectContaining({ prepVersion: after }));
+  });
+
+  it('resetting the account default reaches live meetings too', async () => {
+    const host = await user('host@test.dev');
+    await request(app).put('/api/ai/behaviour').set(host.auth).send({ account: { tone: 'casual' } });
+    const code = await meeting(host, 'live');
+    expect((await request(app).put('/api/ai/behaviour').set(host.auth).send({ account: null })).status).toBe(200);
+    expect(pushedTo()).toEqual([code]);
+  });
+
+  it('leaves meetings that are not running, and other hosts’ meetings, untouched', async () => {
+    const host = await user('host@test.dev');
+    const other = await user('other@test.dev');
+    const idle = await meeting(host, 'idle');
+    const othersLive = await meeting(other, 'live');
+    const before = [await editedAt(idle), await editedAt(othersLive)];
+    await request(app).put('/api/ai/behaviour').set(host.auth).send({ account: { tone: 'casual' } });
+    expect(pushedTo()).toEqual([]);
+    expect([await editedAt(idle), await editedAt(othersLive)]).toEqual(before);
+  });
+
+  it('a rejected change pushes nothing', async () => {
+    const host = await user('host@test.dev');
+    const code = await meeting(host, 'live');
+    const before = await editedAt(code);
+    expect((await request(app).put('/api/ai/behaviour').set(host.auth).send({ account: { talkativeness: 3 } })).status).toBe(400);
+    expect(pushedTo()).toEqual([]);
+    expect(await editedAt(code)).toBe(before);
+  });
+
+  it('the setting is saved even when the room cannot be updated', async () => {
+    const host = await user('host@test.dev');
+    await meeting(host, 'live');
+    vi.mocked(setRoomSettings).mockRejectedValueOnce(new Error('livekit down'));
+    const res = await request(app).put('/api/ai/behaviour').set(host.auth).send({ account: { tone: 'casual' } });
+    expect(res.status).toBe(200);
+    expect(res.body.effective.tone).toBe('casual');
+  });
+});

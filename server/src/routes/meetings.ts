@@ -23,7 +23,6 @@ import {
   notifyRoom,
   removeAgents,
   removeParticipant,
-  setRoomSettings,
   type ParticipantRole,
 } from '../services/livekit.js';
 import { logger } from '../logger.js';
@@ -41,6 +40,7 @@ import { checkEvidenceFile } from '../services/evidenceFiles.js';
 import { IssueAttachmentModel, IssueDraftModel, MAX_ATTACHMENT_BYTES } from '../models/IssueDraft.js';
 import { applyEditDraft, createIssueFromDraft, IssueFlowError, loadIssueForEdit, publicDraft, uploadReadyAttachments, type DraftDoc } from '../services/issues.js';
 import { audit, auditForMeeting } from '../services/audit.js';
+import { pushRoomState, RECORDING_NOW } from '../services/roomState.js';
 import { FollowActionModel, type FollowAction } from '../models/FollowAction.js';
 import { executeAction, planFollowThrough, publicAction, reportTaskProgress, retryAction } from '../services/followThrough.js';
 
@@ -126,21 +126,6 @@ async function findByCode(code: string): Promise<MeetingDoc> {
   const meeting = await MeetingModel.findOne({ code });
   if (!meeting) throw notFound('Meeting not found');
   return meeting;
-}
-
-/** A recording that is running and hasn't been asked to stop (the file may take a while to finish). */
-const RECORDING_NOW = { status: 'active', stopRequestedAt: { $exists: false } } as const;
-
-/** Room metadata = what the agent and the browsers need to know live. */
-async function pushRoomState(meeting: MeetingDoc): Promise<void> {
-  const recording = !!(await RecordingModel.exists({ meetingCode: meeting.code, ...RECORDING_NOW }));
-  await setRoomSettings(meeting.code, {
-    aiProactive: meeting.settings?.aiProactive ?? true,
-    aiReplyMode: (meeting.settings?.aiReplyMode ?? 'named') as 'named' | 'any',
-    aiFacilitator: meeting.settings?.aiFacilitator ?? false,
-    recording,
-    prepVersion: (meeting.updatedAt ?? new Date()).getTime(),
-  });
 }
 
 /** With REQUIRE_EMAIL_VERIFICATION, unverified accounts can join meetings but not create or invite. */

@@ -22,6 +22,8 @@ import {
 } from '../services/feedback.js';
 import { assertSafeWebhook, FollowThroughSettings, followThroughSettings, webhookSecret } from '../services/followThrough.js';
 import { audit } from '../services/audit.js';
+import { pushHostSettings } from '../services/roomState.js';
+import { logger } from '../logger.js';
 import { mailConfigured } from '../services/mailer.js';
 
 /** The signed-in user's default AI behaviour and what the AI learned from their meetings. */
@@ -55,6 +57,8 @@ router.put('/behaviour', async (req, res) => {
     if (account.provider !== stored?.aiBehaviour?.provider) assertProviderChoice(account);
   }
   await UserModel.updateOne({ _id: req.auth!.sub }, account ? { $set: { aiBehaviour: account } } : { $unset: { aiBehaviour: 1 } });
+  // Meeting edits reach a running AI through their own room push; this does the same for the account layer.
+  await pushHostSettings(req.auth!.sub).catch((err) => logger.warn({ err }, 'could not push new AI settings to running meetings'));
   res.json(await accountView(req.auth!.sub));
 });
 
