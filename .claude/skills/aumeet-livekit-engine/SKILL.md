@@ -11,6 +11,21 @@ Keep meetings stable, low-latency, observable, and recoverable across browser cl
 ## Verify before coding
 Inspect the installed LiveKit SDK versions, room/participant lifecycle, token generation, permissions, agent dispatch, Docker services, and existing tests. Use official documentation matching the installed versions. Do not assume APIs from a newer SDK.
 
+## How Maaya's voice works in AuMeet (verified 2026-12-08 – re-check if these files changed)
+- One `runMeeting()` per room in `agent/src/meeting.ts`. Each person has a `ParticipantListener` (`agent/src/listener.ts`):
+  own Silero VAD + own Deepgram stream. Maaya transcribes everyone herself.
+- She speaks through Gemini Live (`agent/src/livevoice.ts`, `MeetingVoiceSession`) when available, else the standard
+  voice (text model + Cartesia TTS). Gemini Live's own turn detection is **disabled**: whether and when she speaks is
+  decided by `TurnGate` (`agent/src/turngate.ts`) and the "should I answer?" router (`agent/src/router.ts`).
+- Interruption: `onWords` in `meeting.ts` calls `session.interrupt()` once an interim transcript reaches
+  `behaviour.voice.interruptMinWords` words while she is speaking or thinking – for both voices. VAD speech start
+  alone does not stop her.
+- Zoom: `agent/src/room/zoom.ts` paces audio with a small lead (`ZOOM_PLAYOUT_LEAD_MS`); `clearBuffer()` drops what
+  was not sent yet.
+- Measurements: `VoiceMeter` (`agent/src/voicemetrics.ts`) → `meeting_insights.voiceMetrics` (per-stage timings,
+  pipeline counters such as `stt_restarted`, playout late/starved). `late_line` counts from the start of speech,
+  not from when she could have answered.
+
 ## Room lifecycle
 - Trace create → token issue → join → participant events → agent dispatch → leave → room cleanup.
 - Validate identity, room name, grants, expiry, and host/participant permissions server-side.
