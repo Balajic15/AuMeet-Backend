@@ -23,8 +23,11 @@ export interface RouteInput {
   behaviour: Behaviour;
   /** Host allows answering questions asked to the whole room. */
   answerRoomQuestions: boolean;
-  /** The AI's last spoken answer: to whom, what, how long ago. */
-  lastAnswer: { to: string; text: string; secondsAgo: number } | null;
+  /**
+   * What the AI said last: to whom ("everyone" for the room), what, how long ago; `unprompted` when it spoke up on its
+   * own (a question it asked) rather than answering someone.
+   */
+  lastAnswer: { to: string; text: string; secondsAgo: number; unprompted?: boolean } | null;
   participants: string[];
   /** How many people (not counting the AI) are in the room right now. */
   peoplePresent: number;
@@ -38,6 +41,9 @@ the LATEST line now.
   continues that exchange ("and who owns that?", "what about the deadline?") – even without saying the name.
   Follow-ups are always allowed; the ROOM QUESTIONS setting does not apply to them. Thanks, "okay" or remarks
   clearly aimed at colleagues are not follow-ups.
+  When the AI spoke up on its own and asked something, the answer to that question is a follow-up too – even a
+  bare "yes" or "no" – from the person it asked, or from anyone when it asked the whole room. Talk between
+  colleagues that merely continues after the AI's remark is not.
 - "room_question": a genuine question to the whole group that the AI could usefully answer from the meeting,
   its notes or documents – only counts when ROOM QUESTIONS are allowed. Questions to a named colleague,
   rhetorical questions and small talk never count.
@@ -55,17 +61,42 @@ export function routePrompt(i: RouteInput): string {
     `People in the room right now besides the AI: ${i.peoplePresent}${i.peoplePresent <= 1 ? ' – they are alone with the AI, so questions and greetings are almost certainly meant for it ("direct")' : ''}`,
     `Channel of the latest line: ${i.line.channel === 'chat' ? 'typed in the meeting chat' : 'spoken'}`,
     `ROOM QUESTIONS: ${i.answerRoomQuestions ? 'allowed' : 'not allowed'}`,
-    i.lastAnswer
-      ? `The AI last answered ${i.lastAnswer.to} ${i.lastAnswer.secondsAgo}s ago: "${i.lastAnswer.text.slice(0, 300)}"`
-      : 'The AI has not answered anyone yet.',
+    !i.lastAnswer
+      ? 'The AI has not answered anyone yet.'
+      : i.lastAnswer.unprompted
+        ? `The AI spoke up on its own ${i.lastAnswer.secondsAgo}s ago, to ${i.lastAnswer.to}: "${i.lastAnswer.text.slice(0, 300)}"`
+        : `The AI last answered ${i.lastAnswer.to} ${i.lastAnswer.secondsAgo}s ago: "${i.lastAnswer.text.slice(0, 300)}"`,
     '',
     fence('RECENT TRANSCRIPT', formatUtterances(i.recent, 'UTC') || '(empty)'),
     '',
     fence('LATEST LINE', `${i.line.speakerName}: ${i.line.text}`),
-    i.lastAnswer && i.lastAnswer.to === i.line.speakerName
-      ? `(${i.line.speakerName} is the person the AI answered ${i.lastAnswer.secondsAgo}s ago.)`
-      : '',
+    !i.lastAnswer
+      ? ''
+      : i.lastAnswer.to === i.line.speakerName
+        ? `(${i.line.speakerName} is the person the AI ${i.lastAnswer.unprompted ? 'spoke to' : 'answered'} ${i.lastAnswer.secondsAgo}s ago.)`
+        : i.lastAnswer.unprompted && i.lastAnswer.to === 'everyone'
+          ? `(The AI spoke to everyone ${i.lastAnswer.secondsAgo}s ago – ${i.line.speakerName} may be answering it.)`
+          : '',
   ].join('\n');
+}
+
+/**
+ * RouteInput.lastAnswer from what the meeting tracks: whom the AI last addressed (`to`: a person it answered, or the
+ * addressee of a remark it made on its own – "" or none meaning the room), what it said and when it finished.
+ */
+export function lastSpoken(
+  addressed: { to: string | null; unprompted: boolean },
+  text: string,
+  finishedAt: number | null,
+  now: number,
+): RouteInput['lastAnswer'] {
+  if (finishedAt === null || addressed.to === null) return null;
+  return {
+    to: addressed.to.trim() || 'everyone',
+    text,
+    secondsAgo: Math.round((now - finishedAt) / 1000),
+    unprompted: addressed.unprompted,
+  };
 }
 
 /** `attempt`: 0 first, 1 the hedged second one (starts at another model); `timeoutMs`: per model call. */

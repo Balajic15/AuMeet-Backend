@@ -14,7 +14,7 @@ import { UsageMeter } from './ai/usage.js';
 import { ThinkingLevel } from '@google/genai';
 import { Moderator } from './intervene/moderator.js';
 import { geminiBrain } from './brain.js';
-import { answerWithoutCheck, geminiRouter, hedged } from './router.js';
+import { answerWithoutCheck, geminiRouter, hedged, lastSpoken } from './router.js';
 import { loadBehaviour, wakeMatcher, type Behaviour } from './behaviour.js';
 import { loadLearning, recordReaction, type IntentStats } from './learning.js';
 import { config, tileName } from './config.js';
@@ -1013,7 +1013,8 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         logger.info({ intent: d.intent, key: d.topicKey, reason: d.reason }, 'speaking up');
         voiceOut.updateOptions({ language: voiceLanguage(lastLanguage) });
         voiceMeter.replyRequested('proactive');
-        speak(message);
+        // A question she asked on her own: the answer ("yes", even without her name) is routed to her as a follow-up.
+        if (speak(message)) lastAddressed = { to: d.addressee, unprompted: true };
       },
       onReaction: (r) => {
         logger.info({ intent: r.intent, reaction: r.reaction }, 'reaction to a remark');
@@ -1043,7 +1044,8 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
 
     let lastAgentReplyAt: number | null = null;
     let lastAddressedBy: string | null = null;
-    let lastAddressedName: string | null = null;
+    /** Whom the AI last addressed: a person it answered, or the addressee of a remark it made on its own. */
+    let lastAddressed: { to: string | null; unprompted: boolean } = { to: null, unprompted: false };
     let lastAgentText = '';
 
     // ---------- voice feel (response time, interruptions), saved per session ----------
@@ -1353,7 +1355,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       /** Answer this person (by name) once their turn is over; replies to several people are said one after another. */
       const answer = (why: string, ln: Utterance, turnOver = false) => {
         lastAddressedBy = speakerKey;
-        lastAddressedName = who;
+        lastAddressed = { to: who, unprompted: false };
         lastSpeaker = speaker;
         const reply = (): void => {
           queueReply(p.identity, () => {
@@ -1410,10 +1412,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
           recent: transcript.all.slice(-12),
           behaviour: behaviour as Behaviour,
           answerRoomQuestions: prep.replyMode === 'any',
-          lastAnswer:
-            lastAgentReplyAt !== null && lastAddressedName
-              ? { to: lastAddressedName, text: lastAgentText, secondsAgo: Math.round((Date.now() - lastAgentReplyAt) / 1000) }
-              : null,
+          lastAnswer: lastSpoken(lastAddressed, lastAgentText, lastAgentReplyAt, Date.now()),
           participants: [...people.values()].map((x) => x.name),
           peoplePresent: presentNames().length,
         });
@@ -1545,10 +1544,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
           recent: transcript.all.slice(-12),
           behaviour,
           answerRoomQuestions: prep.replyMode === 'any',
-          lastAnswer:
-            lastAgentReplyAt !== null && lastAddressedName
-              ? { to: lastAddressedName, text: lastAgentText, secondsAgo: Math.round((Date.now() - lastAgentReplyAt) / 1000) }
-              : null,
+          lastAnswer: lastSpoken(lastAddressed, lastAgentText, lastAgentReplyAt, Date.now()),
           participants: [...people.values()].map((x) => x.name),
           peoplePresent: presentNames().length,
         });
