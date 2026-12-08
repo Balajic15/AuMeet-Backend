@@ -6,7 +6,7 @@ import { IntegrationError } from '../integrations/errors.js';
 import {
   adfAddLinks, adfRemoveUrl, adfReplaceUrl, adfSetIntro, adfSetSection, attachToJira, createJiraIssue, deleteJiraAttachment, DESCRIPTION_SECTIONS,
   addJiraComment, assignableUsers, createSprint, updateSprint, issueSprint, jiraPriorities, moveIssueToBacklog, moveIssueToSprint, projectSprints, createProjectVersion, issueTransitions, matchByName, projectComponents, projectVersions, transitionIssue,
-  getJiraIssue, issueForRef, jiraFieldValues, safeUrl, searchJiraIssues, similarJiraIssues, updateJiraIssue, type ExistingIssue, type IssueFields, type IssueType,
+  getJiraIssue, issueForRef, jiraFieldValues, linkJiraIssues, safeUrl, searchJiraIssues, similarJiraIssues, updateJiraIssue, type ExistingIssue, type IssueFields, type IssueType,
 } from '../integrations/jiraIssues.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { IssueAttachmentModel, IssueDraftModel, MAX_ATTACHMENT_BYTES, type IssueDraft } from '../models/IssueDraft.js';
@@ -101,7 +101,9 @@ export function publicDraft(d: DraftDoc) {
     },
     requestedBy: d.requestedBy?.name ?? null,
     duplicateOf: d.duplicateOf?.key ? d.duplicateOf : null,
-    jira: d.jira?.key ? d.jira : null,
+    jira: d.jira?.key ? { ...d.jira, linked: d.jira.linked ?? [] } : null,
+    relatedCandidates: ((d as { relatedCandidates?: Candidate[] }).relatedCandidates ?? []).map((c) => ({ key: c.key, summary: c.summary, status: c.status, created: c.created, url: c.url })),
+    linkProblems: ((d as { linkProblems?: Array<{ key: string; reason: string }> }).linkProblems ?? []).map((p) => ({ key: p.key, reason: p.reason })),
     error: d.error ?? null,
     mode: d.mode ?? 'create',
     candidates: (d.candidates ?? []).map((c) => ({ key: c.key, summary: c.summary, status: c.status, created: c.created, url: c.url })),
@@ -134,6 +136,8 @@ export async function createIssueFromDraft(
   if (d.status === 'created') {
     // Idempotent. The notes link lives in another database (conversation store): written again if it was missed.
     if (d.jira?.key) await linkIssueInNotes(d, { key: d.jira.key, url: d.jira.url ?? '' }).catch(() => {});
+    // Links that failed last time (permission, outage) are tried again; finished ones are not repeated.
+    if (await linkRelated(d)) return { draft: publicDraft((await IssueDraftModel.findById(d._id).lean()) as DraftDoc) };
     return { draft: publicDraft(d) };
   }
   if (d.status === 'cancelled') throw new IssueFlowError('This draft was cancelled', 409);
@@ -153,7 +157,9 @@ export async function createIssueFromDraft(
     const overlap = (s?: string) => { const w = words(s); let n = 0; for (const x of w) if (mine.has(x)) n++; return mine.size ? n / mine.size : 0; };
     const inMeeting = created.filter((c) => overlap((c.fields as IssueFields)?.summary) >= 0.6).map((c) => ({ key: c.jira!.key!, summary: (c.fields as IssueFields).summary ?? '', url: c.jira!.url! }));
     const inJira = await similarJiraIssues(d.hostId, f.summary ?? '');
-    const duplicates = [...inMeeting, ...inJira.filter((j) => overlap(j.summary) >= 0.5)].slice(0, 3);
+    // An earlier issue they asked to link this one to is known to them – not a duplicate warning.
+    const related = new Set((f.relatedIssues ?? []).map((k) => k.toUpperCase()));
+    const duplicates = [...inMeeting, ...inJira.filter((j) => overlap(j.summary) >= 0.5)].filter((x) => !related.has(x.key)).slice(0, 3);
     if (duplicates.length) {
       await IssueDraftModel.updateOne({ _id: d._id }, { $set: { duplicateOf: duplicates[0] } });
       return { draft: publicDraft({ ...d, duplicateOf: duplicates[0] } as DraftDoc), duplicates };
@@ -192,12 +198,32 @@ export async function createIssueFromDraft(
     throw new IssueFlowError(message, err instanceof IntegrationError && err.retryable ? 502 : 400);
   }
   await IssueDraftModel.updateOne({ _id: d._id }, { $set: { status: 'created', jira: { key: issue.key, id: issue.id, url: issue.url } } });
+  await linkRelated({ ...d, jira: { key: issue.key, id: issue.id, url: issue.url } } as DraftDoc);
   await uploadReadyAttachments(String(d._id)).catch((err) => logger.warn({ err }, 'attachment upload failed'));
   // Meeting memory (kept beside the notes, which the live agent rewrites; it shows created issues from the drafts).
   await linkIssueInNotes(d, issue).catch((err) => logger.warn({ err, key: issue.key }, 'Jira issue created, but the meeting notes link failed (retried on the next approval)'));
   await audit(null, 'jira.issue_created', { actorId: approverId, meetingCode: d.meetingCode, sessionId: d.sessionId, target: issue.key, meta: { type: d.type, dropped: issue.dropped } });
   const fresh = (await IssueDraftModel.findById(d._id).lean()) as DraftDoc;
   return { draft: publicDraft(fresh) };
+}
+
+/**
+ * "Relates to" links from the created issue to the earlier issues they chose – only keys the server found for this
+ * draft (relatedCandidates), each once. Returns whether anything was tried (the caller reloads the draft).
+ */
+async function linkRelated(d: DraftDoc): Promise<boolean> {
+  const key = d.jira?.key;
+  const wanted = [...new Set((((d.fields ?? {}) as IssueFields).relatedIssues ?? []).map((k) => k.toUpperCase()))].filter((k) => k !== key);
+  if (!key || !wanted.length) return false;
+  const done = new Set(d.jira?.linked ?? []);
+  const known = new Set(((d as { relatedCandidates?: Candidate[] }).relatedCandidates ?? []).map((c) => c.key));
+  const todo = wanted.filter((k) => known.has(k) && !done.has(k));
+  const unknown = wanted.filter((k) => !known.has(k)).map((k) => ({ key: k, reason: 'AuMeet did not find this issue in Jira – say its key or describe it again' }));
+  if (!todo.length && !unknown.length) return false;
+  const r = await linkJiraIssues(d.hostId, key, todo);
+  await IssueDraftModel.updateOne({ _id: d._id }, { $addToSet: { 'jira.linked': { $each: r.linked } }, $set: { linkProblems: [...unknown, ...r.failed] } });
+  if (r.linked.length) await audit(null, 'jira.issue_linked', { meetingCode: d.meetingCode, sessionId: d.sessionId, target: key, meta: { relatesTo: r.linked } });
+  return true;
 }
 
 /** The created issue in the meeting's notes – once, however often this runs. */
@@ -329,33 +355,55 @@ const keyIn = (text: string) => /\b([A-Z][A-Z0-9_]+-\d+)\b/.exec(text)?.[1];
  * meetings (recent first, matching words), then a search of the Jira project. Stored on the draft so the
  * participants can pick one when there are several.
  */
-export async function findIssuesToEdit(draftId: string, q: { text: string; key?: string; createdWithinDays?: number }): Promise<{ candidates: Array<{ key: string; summary: string; status: string; created: string; url: string }> }> {
+type Candidate = { key: string; summary: string; status: string; created: string; url: string };
+
+export async function findIssuesToEdit(draftId: string, q: { text: string; key?: string; createdWithinDays?: number }): Promise<{ candidates: Candidate[] }> {
   const d = (await IssueDraftModel.findById(draftId).lean()) as DraftDoc | null;
   if (!d) throw new IssueFlowError('Draft not found', 404);
+  const candidates = await issueCandidates(d.hostId, q);
+  await IssueDraftModel.updateOne({ _id: d._id }, { $set: { mode: 'edit', candidates, updatedAt: new Date() } });
+  return { candidates };
+}
+
+/**
+ * "Link it to the auth failure from Monday": the earlier issues this may mean, for a NEW issue (the draft stays a
+ * new one). They are remembered on the draft – only these keys can be linked when it is created.
+ */
+export async function findRelatedIssues(draftId: string, q: { text: string; key?: string; createdWithinDays?: number }): Promise<{ candidates: Candidate[] }> {
+  const d = (await IssueDraftModel.findById(draftId).lean()) as DraftDoc | null;
+  if (!d) throw new IssueFlowError('Draft not found', 404);
+  if (d.mode === 'edit') throw new IssueFlowError('This draft changes an existing issue', 409);
+  const candidates = await issueCandidates(d.hostId, q);
+  const known = new Map(((d as { relatedCandidates?: Candidate[] }).relatedCandidates ?? []).map((c) => [c.key, c]));
+  for (const c of candidates) known.set(c.key, c);
+  await IssueDraftModel.updateOne({ _id: d._id }, { $set: { relatedCandidates: [...known.values()].slice(-12), updatedAt: new Date() } });
+  return { candidates };
+}
+
+/** Issues a description may mean: an explicit key, else issues AuMeet created for this host and a Jira text search. */
+async function issueCandidates(hostId: string, q: { text: string; key?: string; createdWithinDays?: number }): Promise<Candidate[]> {
   const key = q.key || keyIn(q.text);
-  const out = new Map<string, { key: string; summary: string; status: string; created: string; url: string }>();
+  const out = new Map<string, Candidate>();
   try {
-    if (key) for (const i of await searchJiraIssues(d.hostId, { key })) out.set(i.key, { key: i.key, summary: i.summary, status: i.status, created: i.created, url: i.url });
+    if (key) for (const i of await searchJiraIssues(hostId, { key })) out.set(i.key, { key: i.key, summary: i.summary, status: i.status, created: i.created, url: i.url });
     if (!key) {
       // Issues AuMeet created for this host (the "ticket we created three days ago").
       const since = q.createdWithinDays ? new Date(Date.now() - q.createdWithinDays * 86_400_000) : undefined;
-      const ours = (await IssueDraftModel.find({ hostId: d.hostId, status: { $in: ['created', 'applied'] }, 'jira.key': { $exists: true }, ...(since ? { createdAt: { $gte: since } } : {}) })
+      const ours = (await IssueDraftModel.find({ hostId: hostId, status: { $in: ['created', 'applied'] }, 'jira.key': { $exists: true }, ...(since ? { createdAt: { $gte: since } } : {}) })
         .sort({ createdAt: -1 }).limit(20).lean()) as DraftDoc[];
       const words = q.text.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
       const score = (sum: string) => words.filter((w) => sum.toLowerCase().includes(w)).length;
       for (const o of ours.map((x) => ({ x, sc: score((x.fields as IssueFields)?.summary ?? '') })).filter((y) => !words.length || y.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 5)) {
         out.set(o.x.jira!.key!, { key: o.x.jira!.key!, summary: (o.x.fields as IssueFields)?.summary ?? '', status: 'created by AuMeet', created: (o.x.createdAt ?? new Date()).toISOString(), url: o.x.jira!.url! });
       }
-      for (const i of await searchJiraIssues(d.hostId, { text: q.text, createdWithinDays: q.createdWithinDays, max: 5 })) {
+      for (const i of await searchJiraIssues(hostId, { text: q.text, createdWithinDays: q.createdWithinDays, max: 5 })) {
         if (!out.has(i.key)) out.set(i.key, { key: i.key, summary: i.summary, status: i.status, created: i.created, url: i.url });
       }
     }
   } catch (err) {
     throw new IssueFlowError(err instanceof IntegrationError ? err.message : 'Could not search Jira', err instanceof IntegrationError && err.retryable ? 502 : 400);
   }
-  const candidates = [...out.values()].slice(0, 6);
-  await IssueDraftModel.updateOne({ _id: d._id }, { $set: { mode: 'edit', candidates, updatedAt: new Date() } });
-  return { candidates };
+  return [...out.values()].slice(0, 6);
 }
 
 const snapshot = (

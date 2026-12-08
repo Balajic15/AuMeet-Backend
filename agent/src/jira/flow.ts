@@ -92,6 +92,13 @@ export const IssueFlowOutput = z.object({
   links: z
     .array(z.object({ op: z.enum(['add', 'replace', 'remove']), url: S.describe('The URL exactly as given'), oldUrl: S.describe('For replace: the link being changed'), label: S }))
     .describe('ONLY when someone explicitly asks to add, change or remove a LINK/URL; [] otherwise. Never for images'),
+  related: z
+    .object({
+      key: S.describe('The key of the existing issue to link to, as said ("SHOP-12") or chosen from relatedCandidates, else ""'),
+      searchText: S.describe('Words that identify the existing issue ("the authentication failure from Monday"), else ""'),
+      createdWithinDays: z.number().int().describe('When they say when it was raised: "Monday" / "last week" -> days to look back; 0 when not said'),
+    })
+    .describe('NEW ISSUE ONLY, and only when they ask to LINK it to an existing Jira issue ("link it to …", "it relates to SHOP-12"); all empty otherwise'),
   attachment: z
     .object({
       intent: z.enum(['', 'add', 'replace', 'remove']).describe('EDIT MODE: add new evidence (existing files stay), replace an existing file, remove one; "" otherwise'),
@@ -101,7 +108,7 @@ export const IssueFlowOutput = z.object({
   issueType: z.enum(['bug', 'story', 'task', '']).describe('For start (or when the type changes); "" otherwise'),
   fields: IssueFields.describe('Every field: the value learned or changed in this turn, or "" / [] when unchanged or unknown. acceptanceCriteria and stepsToReproduce are lists – one item per condition / step'),
   clear: z
-    .array(z.enum(['summary', 'description', 'priority', 'severity', 'component', 'environment', 'assignee', 'labels', 'acceptanceCriteria', 'stepsToReproduce', 'expected', 'actual', 'userRole', 'goal', 'benefit', 'links']))
+    .array(z.enum(['summary', 'description', 'priority', 'severity', 'component', 'environment', 'assignee', 'labels', 'acceptanceCriteria', 'stepsToReproduce', 'expected', 'actual', 'userRole', 'goal', 'benefit', 'links', 'relatedIssues']))
     .describe('Fields of the draft to REMOVE because they said to leave them out ("don\'t include the environment", "remove the priority"); [] otherwise'),
   declined: z
     .array(S)
@@ -157,6 +164,15 @@ Links vs images - keep them strictly apart:
 - Only when someone explicitly asks to add/change/remove a LINK or URL, put it in links - exactly as given, never
   invented or completed. Both requested -> handle both, independently.
 
+Linking a NEW issue to an earlier one:
+- Only when someone asks to link the new issue to an existing Jira issue ("link it to the authentication failure from
+  Monday", "it relates to SHOP-12"): put the key if one was said, else words that identify the issue, in related
+  (createdWithinDays when they say when). The server looks it up – never write an issue key into the ticket yourself.
+- relatedCandidates in the OPEN DRAFT are the issues found so far; when they choose one, put its key in related.key.
+  fields.relatedIssues are the issues it will be linked to – mention them in the preview.
+- "Don't link it" -> clear relatedIssues.
+- This is not editing that existing issue: stay with the new draft.
+
 Existing issues (edit mode) - before creating anything, consider whether they mean an issue that already exists:
 - "edit the existing bug", "update the ticket we created three days ago", "change the screenshot in SHOP-42",
   "add this to the previous Jira issue" -> "find_existing" with existing.key (if a key was said) or
@@ -193,7 +209,7 @@ export interface DraftView {
   id: string;
   type: 'bug' | 'story' | 'task';
   status: 'drafting' | 'ready' | 'creating' | 'created' | 'applying' | 'applied' | 'cancelled' | 'failed';
-  fields: Partial<IssueFields> & { links?: Array<{ url: string; label?: string }> };
+  fields: Partial<IssueFields> & { links?: Array<{ url: string; label?: string }>; relatedIssues?: string[] };
   missing: string[];
   evidence: { decision: string; attachments: Array<{ id: string; kind: string; name: string; status: string }> };
   requestedBy: string | null;
@@ -203,6 +219,8 @@ export interface DraftView {
   /** create = a new issue; edit = changing an existing one. */
   mode: 'create' | 'edit';
   candidates: Array<{ key: string; summary: string; status: string; created: string }>;
+  /** New issue: earlier issues the server found for "link it to …" (only these can be linked). */
+  relatedCandidates: Array<{ key: string; summary: string; created: string }>;
   target: { key: string; url: string; summary: string } | null;
   /** The issue as loaded (summary, description text, attachments with ids ...). */
   original: Record<string, unknown> | null;
@@ -277,6 +295,7 @@ export class IssueDesk {
       duplicateOf: d['duplicateOf']?.key ? d['duplicateOf'] : null,
       mode: d['mode'] === 'edit' ? 'edit' : 'create',
       candidates: ((d['candidates'] as Array<Record<string, unknown>>) ?? []).map((c) => ({ key: String(c['key']), summary: String(c['summary'] ?? ''), status: String(c['status'] ?? ''), created: String(c['created'] ?? '') })),
+      relatedCandidates: ((d['relatedCandidates'] as Array<Record<string, unknown>>) ?? []).map((c) => ({ key: String(c['key']), summary: String(c['summary'] ?? ''), created: String(c['created'] ?? '') })),
       target: d['target']?.key ? { key: d['target'].key, url: d['target'].url ?? '', summary: d['target'].summary ?? '' } : null,
       original: d['original'] ?? null,
       changes: d['changes'] ?? {},
@@ -311,7 +330,7 @@ export class IssueDesk {
                 evidence: active.evidence,
               }),
             )
-          : fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence, DECLINED: active.declined }))
+          : fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence, DECLINED: active.declined, relatedCandidates: active.relatedCandidates.length ? active.relatedCandidates : undefined }))
         : 'OPEN DRAFT: none',
       created.length
         ? fence('ISSUES THIS MEETING ALREADY CREATED OR EDITED', created.map((d) => (d.jira ? `${d.jira.key}: ${d.fields.summary ?? ''}` : `${d.target!.key}: ${d.target!.summary} (edited)`)).join('\n'))
@@ -368,6 +387,7 @@ export class IssueDesk {
       }
       set['fields.links'] = links;
     }
+    const linkNote = await this.relate(draft, out, set);
     let say = out.say.trim();
 
     switch (out.action) {
@@ -417,6 +437,7 @@ export class IssueDesk {
     if (out.evidenceDecision && !('evidence.decision' in set)) set['evidence.decision'] = out.evidenceDecision;
     await col.updateOne({ _id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) });
     if (out.action === 'show_preview') await this.markPreview(draft.id);
+    if (linkNote) say = await this.phrase(line, say ? `${linkNote} Also say: ${say}` : linkNote);
 
     if (out.action === 'create' || out.action === 'create_anyway') {
       // The approval covers the preview as it was read out BEFORE this line (draft.previewHash); if this line also
@@ -425,7 +446,17 @@ export class IssueDesk {
       const reason = (r.body['details'] as { reason?: string } | null | undefined)?.reason;
       const dupes = r.body['duplicates'] as Array<{ key: string; summary: string }> | undefined;
       const created = (r.body['draft'] as { jira?: { key: string; url: string } } | undefined)?.jira;
-      if (r.status === 200 && created) say = await this.phrase(line, `The Jira issue was created: ${created.key} (${created.url}). Confirm briefly with the key.`);
+      if (r.status === 200 && created) {
+        const linked = (created as { linked?: string[] }).linked ?? [];
+        const unlinked = ((r.body['draft'] as { linkProblems?: Array<{ key: string; reason: string }> }).linkProblems ?? []);
+        say = await this.phrase(
+          line,
+          `The Jira issue was created: ${created.key} (${created.url}).` +
+            (linked.length ? ` It is linked to ${linked.join(', ')}.` : '') +
+            (unlinked.length ? ` It could not be linked to ${unlinked.map((u) => `${u.key} (${u.reason})`).join('; ')} – tell them.` : '') +
+            ' Confirm briefly with the key.',
+        );
+      }
       else if (r.status === 200 && dupes?.length) say = await this.phrase(line, `Before creating: this looks like an existing issue – ${dupes.map((d) => `${d.key} "${d.summary}"`).join('; ')}. Ask whether to create a new one anyway or use the existing one.`);
       else if (reason === 'preview_changed' || reason === 'preview_required') {
         await col.updateOne({ _id }, { $set: { status: 'ready' } });
@@ -436,6 +467,29 @@ export class IssueDesk {
     }
     await this.reload();
     return { acted: true, say };
+  }
+
+  /**
+   * "Link it to …" on a new issue: the server looks the issue up (only what it finds can be linked); one match is
+   * added to fields.relatedIssues (via `set`), several are asked about. Returns what to tell them, or "".
+   */
+  private async relate(draft: DraftView, out: IssueFlowOutput, set: Record<string, unknown>): Promise<string> {
+    const rel = out.related;
+    if (!rel || (!rel.key.trim() && !rel.searchText.trim()) || out.clear?.includes('relatedIssues')) return '';
+    const key = rel.key.trim().toUpperCase();
+    const r = await this.o.internal(`/issues/${draft.id}/related`, {
+      text: (rel.searchText.trim() || key).slice(0, 500),
+      ...(key ? { key } : {}),
+      ...(rel.createdWithinDays > 0 ? { createdWithinDays: Math.min(365, rel.createdWithinDays) } : {}),
+    });
+    if (r.status !== 200) return `Jira could not be searched for the issue to link (${String(r.body['message'] ?? `server answered ${r.status}`)}); nothing is linked.`;
+    const found = (r.body['candidates'] as Array<{ key: string; summary: string; created: string }>) ?? [];
+    if (!found.length) return 'No existing Jira issue matched the one to link it to. Ask for its key or more detail; nothing is linked yet.';
+    if (found.length > 1) {
+      return `Several existing issues could be the one to link it to: ${found.map((c) => `${c.key} "${c.summary}" (${c.created.slice(0, 10)})`).join('; ')}. Ask which one; nothing is linked until they choose.`;
+    }
+    set['fields.relatedIssues'] = [...new Set([...(draft.fields.relatedIssues ?? []), found[0]!.key])];
+    return `The new issue will be linked to ${found[0]!.key} "${found[0]!.summary}".`;
   }
 
   /**

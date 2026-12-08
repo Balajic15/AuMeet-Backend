@@ -773,3 +773,69 @@ describe('two approvals at the same moment', () => {
     expect(calls.filter((x) => x.method === 'PUT' && /issue\/SHOP-7$/.test(x.url))).toHaveLength(1);
   });
 });
+
+describe('linking a new issue to an earlier one', () => {
+  const linkTypes = (): [RegExp, Handler] => [/issueLinkType/, () => ({ body: { issueLinkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }, { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to' }] } })];
+  const auth7 = { key: 'SHOP-7', summary: 'Authentication fails after password reset', status: 'To Do', created: '2026-12-07T09:00:00.000Z', url: 'https://acme.atlassian.net/browse/SHOP-7' };
+  const linkCalls = () => calls.filter((c) => /\/rest\/api\/3\/issueLink$/.test(c.url));
+  async function withRelated(keys: string[], found = [auth7]) {
+    const s = await setup();
+    await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.relatedIssues': keys, relatedCandidates: found } });
+    return s;
+  }
+
+  it('finds the earlier issue for a new draft without turning it into an edit', async () => {
+    const { draftId } = await setup();
+    routes = [[/issue\/SHOP-7\?/, () => ({ body: { key: 'SHOP-7', id: '7', fields: { summary: auth7.summary, status: { name: 'To Do' }, created: auth7.created } } })], ...jiraOk()];
+    const r = await internal(`/issues/${draftId}/related`, { text: 'the authentication failure', key: 'SHOP-7' });
+    expect(r.status).toBe(200);
+    expect(r.body.candidates.map((c: { key: string }) => c.key)).toEqual(['SHOP-7']);
+    const row = (await db().collection('issue_drafts').findOne({}))!;
+    expect(row['mode'] ?? 'create').toBe('create');
+    expect(row['relatedCandidates'].map((c: { key: string }) => c.key)).toEqual(['SHOP-7']);
+  });
+
+  it('links the new issue to the earlier issue they chose, once, and does not hold it up as a duplicate of it', async () => {
+    const { draftId } = await withRelated(['SHOP-7']);
+    // Jira's search finds the earlier issue as similar – they asked to link it, so it is not a duplicate warning
+    routes = [linkTypes(), [/\/rest\/api\/3\/issueLink$/, () => ({ status: 201 })], [/search\/jql/, () => ({ body: { issues: [{ key: 'SHOP-7', fields: { summary: 'Login button does nothing on staging' } }] } })], ...jiraOk()];
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}`, name: 'Ravi' } });
+    expect(r.status).toBe(200);
+    expect(r.body.draft).toMatchObject({ status: 'created', jira: { key: 'SHOP-42', linked: ['SHOP-7'] }, linkProblems: [] });
+    expect(linkCalls()).toHaveLength(1);
+    expect(JSON.parse(String(linkCalls()[0]!.body))).toEqual({ type: { name: 'Relates' }, inwardIssue: { key: 'SHOP-42' }, outwardIssue: { key: 'SHOP-7' } });
+    await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
+    expect(linkCalls()).toHaveLength(1);
+  });
+
+  it('never links an issue the server did not find (no invented keys)', async () => {
+    const { draftId } = await withRelated(['SHOP-99']);
+    routes = [linkTypes(), [/\/rest\/api\/3\/issueLink$/, () => ({ status: 201 })], ...jiraOk()];
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
+    expect(r.body.draft.jira.key).toBe('SHOP-42');
+    expect(linkCalls()).toHaveLength(0);
+    expect(r.body.draft.linkProblems).toEqual([expect.objectContaining({ key: 'SHOP-99' })]);
+  });
+
+  it('a failed link is reported, the issue stays created, and approving again retries only the link', async () => {
+    const { draftId } = await withRelated(['SHOP-7']);
+    let denied = true;
+    routes = [linkTypes(), [/\/rest\/api\/3\/issueLink$/, () => (denied ? { status: 403, body: { errorMessages: ['You do not have permission to link issues.'] } } : { status: 201 })], ...jiraOk()];
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
+    expect(r.body.draft).toMatchObject({ status: 'created', jira: { key: 'SHOP-42', linked: [] } });
+    expect(r.body.draft.linkProblems).toEqual([expect.objectContaining({ key: 'SHOP-7' })]);
+    denied = false;
+    const again = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
+    expect(again.body.draft).toMatchObject({ jira: { key: 'SHOP-42', linked: ['SHOP-7'] }, linkProblems: [] });
+    expect(calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url))).toHaveLength(1); // the issue itself only once
+  });
+
+  it('a Jira site without a "relates" link type: created, not linked, and says why', async () => {
+    const { draftId } = await withRelated(['SHOP-7']);
+    routes = [[/issueLinkType/, () => ({ body: { issueLinkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }] } })], ...jiraOk()];
+    const r = await internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}` } });
+    expect(r.body.draft.jira.key).toBe('SHOP-42');
+    expect(linkCalls()).toHaveLength(0);
+    expect(r.body.draft.linkProblems[0].reason).toMatch(/relates/i);
+  });
+});

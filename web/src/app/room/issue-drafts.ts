@@ -21,6 +21,7 @@ const FIELD_LABELS: Array<[string, string]> = [
   ['assignee', 'Assignee'],
   ['acceptanceCriteria', 'Acceptance criteria'],
   ['labels', 'Labels'],
+  ['relatedIssues', 'Linked to'],
 ];
 
 /** Live preview of the Jira tickets the AI is preparing in this meeting; approve, cancel or attach files. */

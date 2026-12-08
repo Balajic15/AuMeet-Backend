@@ -26,6 +26,8 @@ export interface IssueFields {
   benefit?: string;
   /** Links a participant explicitly asked to add (never attachment URLs). */
   links?: Array<{ url: string; label?: string }>;
+  /** Keys of earlier issues to link the new one to ("relates to") – only keys the server found (relatedCandidates). */
+  relatedIssues?: string[];
 }
 
 export type IssueType = 'bug' | 'story' | 'task';
@@ -537,6 +539,41 @@ export async function createProjectVersion(hostId: string, projectKey: string, n
 }
 
 /** Workflow moves available from the issue's current status. */
+/**
+ * "Relates to" links from a new issue to earlier ones. Uses the site's own "relates" link type; a site without one
+ * gets no links, and the reason is returned instead. Each key is linked on its own, so one refusal does not stop
+ * the others.
+ */
+export async function linkJiraIssues(hostId: string, fromKey: string, toKeys: string[]): Promise<{ linked: string[]; failed: Array<{ key: string; reason: string }> }> {
+  if (!toKeys.length) return { linked: [], failed: [] };
+  const why = (err: unknown) => (err instanceof IntegrationError ? err.message : 'Jira could not be reached');
+  let typeName: string | undefined;
+  let conn;
+  try {
+    conn = await connected(hostId);
+    const r = await jiraRequest(conn.secret, '/rest/api/3/issueLinkType');
+    const types = (r['issueLinkTypes'] as Array<{ name?: string; outward?: string }>) ?? [];
+    typeName = types.find((t) => /^relates?$/i.test(t.name ?? '') || /^relates to$/i.test(t.outward ?? ''))?.name;
+  } catch (err) {
+    return { linked: [], failed: toKeys.map((key) => ({ key, reason: why(err) })) };
+  }
+  if (!typeName) return { linked: [], failed: toKeys.map((key) => ({ key, reason: 'this Jira site has no "relates to" link type' })) };
+  const linked: string[] = [];
+  const failed: Array<{ key: string; reason: string }> = [];
+  for (const key of toKeys) {
+    try {
+      await jiraRequest(conn.secret, '/rest/api/3/issueLink', {
+        method: 'POST',
+        body: JSON.stringify({ type: { name: typeName }, inwardIssue: { key: fromKey }, outwardIssue: { key } }),
+      });
+      linked.push(key);
+    } catch (err) {
+      failed.push({ key, reason: why(err) });
+    }
+  }
+  return { linked, failed };
+}
+
 export async function issueTransitions(hostId: string, key: string): Promise<Array<{ id: string; name: string; to: string }>> {
   const conn = await connected(hostId);
   const r = await jiraRequest(conn.secret, `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`);

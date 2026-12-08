@@ -44,7 +44,12 @@ const IssueDraftSchema = new Schema(
     },
     /** A likely duplicate the participants were told about. */
     duplicateOf: { key: String, url: String, summary: String },
-    jira: { key: String, id: String, url: String },
+    /** linked: earlier issues the new one was linked to ("relates to"), once each. */
+    jira: { key: String, id: String, url: String, linked: { type: [String], default: undefined } },
+    /** Earlier issues the server found for "link it to …" (only these may be linked – never an invented key). */
+    relatedCandidates: { type: [Schema.Types.Mixed], default: [] },
+    /** Links that could not be made, with the reason (told to the participants; retried on the next approval). */
+    linkProblems: { type: [Schema.Types.Mixed], default: [] },
     error: String,
     approvedBy: String,
     /** The approval that created / applied it: account, how (app / chat / voice), and the preview it covered. */
