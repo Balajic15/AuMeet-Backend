@@ -6,13 +6,14 @@ import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { HttpError } from '../utils/httpError.js';
 import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from './pool.js';
-import { openAiFromEnv, ProviderRouter, type ProviderHealth, type StructuredFn } from './providers.js';
+import { providersFromEnv } from './registry.js';
+import { ProviderRouter, type ProviderHealth, type StructuredFn } from './providers.js';
 
 /** The things the server needs from a model. Injected so tests can fake it. */
 export interface AiClient {
   structured<T>(
     schema: z.ZodType<T>,
-    opts: { system: string; prompt: string; temperature?: number; task?: string; images?: Array<{ mimeType: string; data: string }> },
+    opts: { system: string; prompt: string; temperature?: number; task?: string; images?: Array<{ mimeType: string; data: string }>; provider?: string },
   ): Promise<T>;
   /** Unit-length vectors, one per text. */
   embed(texts: string[], kind: 'document' | 'query'): Promise<number[][]>;
@@ -191,11 +192,14 @@ export function getAi(): AiClient {
       })
     : null;
   const providers = new Map<string, StructuredFn>();
+  const labels: Record<string, string> = { gemini: 'Gemini' };
   if (gemini) providers.set('gemini', gemini.structured.bind(gemini) as StructuredFn);
-  const openai = openAiFromEnv(process.env, recordUsage);
-  if (openai) providers.set('openai', openai);
-  if (!providers.size) throw new HttpError(503, 'AI features are not configured on this server (GOOGLE_API_KEY or OPENAI_API_KEY + OPENAI_MODELS)');
-  router = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg));
+  for (const p of providersFromEnv(process.env, recordUsage, (m) => logger.warn(m))) {
+    providers.set(p.id, p.structured);
+    labels[p.id] = p.label;
+  }
+  if (!providers.size) throw new HttpError(503, 'AI features are not configured on this server (GOOGLE_API_KEY, or a provider key such as GROQ_API_KEY)');
+  router = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg), labels);
   const r = router;
   client = {
     structured: (schema, opts) => r.structured(schema, opts),
@@ -214,8 +218,23 @@ export function aiProviderStatus(): { configured: string[]; routes: Record<strin
   return { configured: router?.names ?? [], routes: Object.fromEntries(tasks.map((t) => [t, router?.route(t) ?? []])), providers: router?.status() ?? [] };
 }
 
+/** The AI providers this server has keys for, Gemini first: ids and display names only, never keys. */
+export function availableProviders(): Array<{ id: string; label: string }> {
+  const gemini = geminiKeysFromEnv(process.env).length ? [{ id: 'gemini', label: 'Gemini' }] : [];
+  return [...gemini, ...providersFromEnv(process.env).map((p) => ({ id: p.id, label: p.label }))];
+}
+
 export function aiConfigured(): boolean {
-  return !!override || geminiKeysFromEnv(process.env).length > 0 || !!openAiFromEnv(process.env);
+  return !!override || availableProviders().length > 0;
+}
+
+/**
+ * The same AI, trying `provider` first (the meeting's choice) with the others as fallback. "auto", empty or null
+ * leave the usual order.
+ */
+export function withProvider(ai: AiClient, provider: string | null | undefined): AiClient {
+  if (!provider || provider === 'auto') return ai;
+  return { structured: (schema, opts) => ai.structured(schema, { ...opts, provider }), embed: (texts, kind) => ai.embed(texts, kind) };
 }
 
 /** Tests only. */

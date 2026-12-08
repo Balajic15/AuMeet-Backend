@@ -10,6 +10,11 @@ import { z } from 'zod';
  */
 
 export const Behaviour = z.object({
+  /**
+   * The AI provider tried first for this meeting's decisions, notes and answers: "auto" (the server's usual order) or
+   * a provider id configured on the server (GET /api/ai/providers). The others take over when it fails.
+   */
+  provider: z.string().regex(/^(auto|[a-z][a-z0-9_]{1,29})$/).optional(),
   /** What people call the AI. */
   name: z.string().trim().min(1).max(30),
   /** Other spellings speech-to-text produces for the name (any script). */

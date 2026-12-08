@@ -4,9 +4,9 @@ import { Budget, budgetOf, checkBudgets, pricing, spendFor } from '../services/a
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { UserModel } from '../models/User.js';
-import { BehaviourOverride, defaultBehaviour, mergeLayers, resolve, Behaviour } from '../services/aiBehaviour.js';
+import { assertProviderChoice, BehaviourOverride, defaultBehaviour, mergeLayers, resolve, Behaviour } from '../services/aiBehaviour.js';
 import { badRequest, notFound } from '../utils/httpError.js';
-import { aiConfigured, getAi } from '../ai/gemini.js';
+import { aiConfigured, availableProviders, getAi } from '../ai/gemini.js';
 import {
   corrections,
   feedbackStats,
@@ -36,6 +36,11 @@ async function accountView(userId: string) {
   return { defaults, account, effective: resolve(defaults, account) };
 }
 
+/** The AI providers a host can choose for meetings (ids and names only); the live voice always runs on Gemini. */
+router.get('/providers', (_req, res) => {
+  res.json({ providers: availableProviders(), liveVoice: 'gemini' });
+});
+
 router.get('/behaviour', async (req, res) => {
   res.json(await accountView(req.auth!.sub));
 });
@@ -46,6 +51,8 @@ router.put('/behaviour', async (req, res) => {
   if (account) {
     const check = Behaviour.safeParse(mergeLayers(await defaultBehaviour(), account));
     if (!check.success) throw badRequest('These settings are not valid together');
+    const stored = (await UserModel.findById(req.auth!.sub).select({ aiBehaviour: 1 }).lean()) as { aiBehaviour?: { provider?: string } } | null;
+    if (account.provider !== stored?.aiBehaviour?.provider) assertProviderChoice(account);
   }
   await UserModel.updateOne({ _id: req.auth!.sub }, account ? { $set: { aiBehaviour: account } } : { $unset: { aiBehaviour: 1 } });
   res.json(await accountView(req.auth!.sub));

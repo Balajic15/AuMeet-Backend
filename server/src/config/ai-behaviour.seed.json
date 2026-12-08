@@ -2,6 +2,7 @@
   "name": "Maaya",
   "wakeWords": ["Maya", "Mayaa", "Maia", "Maiya", "Mya", "Myaa", "Mia", "Moya", "Maaia", "माया", "मया", "मायाजी", "మాయ", "மாயா", "মায়া", "AuMeet", "Au Meet"],
   "talkativeness": 0.5,
+  "provider": "auto",
   "tone": "neutral",
   "replyLength": "brief",
   "watchFor": {

@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { col } from '../db/stores.js';
 import seed from '../config/ai-behaviour.seed.json' with { type: 'json' };
 import { logger } from '../logger.js';
+import { availableProviders } from '../ai/gemini.js';
+import { badRequest } from '../utils/httpError.js';
+import { MeetingModel } from '../models/Meeting.js';
+import { UserModel } from '../models/User.js';
 
 /*
  * The AI's behaviour is data: a system default in MongoDB (`ai_profiles`, _id "default"), the host's
@@ -102,6 +106,11 @@ const Memory = z.object({
 });
 
 export const Behaviour = z.object({
+  /**
+   * The AI provider tried first for this meeting's decisions, notes and answers: "auto" (the server's usual order) or
+   * a provider id configured on the server (GET /api/ai/providers). The others take over when it fails.
+   */
+  provider: z.string().regex(/^(auto|[a-z][a-z0-9_]{1,29})$/).optional(),
   name: z.string().trim().min(1).max(30),
   wakeWords: z.array(z.string().trim().min(2).max(40)).max(30),
   talkativeness: z.number().min(0).max(1),
@@ -123,6 +132,7 @@ export type Behaviour = z.infer<typeof Behaviour>;
 /** An override: any subset of the settings (engine tuning stays system-wide). */
 export const BehaviourOverride = z
   .object({
+    provider: Behaviour.shape.provider,
     name: Behaviour.shape.name,
     wakeWords: Behaviour.shape.wakeWords,
     talkativeness: Behaviour.shape.talkativeness,
@@ -196,4 +206,23 @@ export async function defaultBehaviour(): Promise<Behaviour> {
 export function resolve(base: Behaviour, ...overrides: unknown[]): Behaviour {
   const merged = Behaviour.safeParse(mergeLayers(base, ...overrides));
   return merged.success ? merged.data : base;
+}
+
+/**
+ * A newly chosen AI provider must be "auto" or one this server has a key for. Called only when the choice changes, so a
+ * stored choice whose key was later removed (meetings then run on Automatic) never blocks other edits.
+ */
+export function assertProviderChoice(b: { provider?: string } | null | undefined): void {
+  const id = b?.provider;
+  if (!id || id === 'auto') return;
+  if (!availableProviders().some((p) => p.id === id)) throw badRequest('That AI provider is not available on this server');
+}
+
+/** The AI provider a meeting runs on (system default ← host ← meeting); null for Automatic or an unknown meeting. */
+export async function meetingProvider(code: string): Promise<string | null> {
+  const meeting = await MeetingModel.findOne({ code }).select({ host: 1, aiBehaviour: 1 }).lean();
+  if (!meeting) return null;
+  const host = await UserModel.findById(meeting.host).select({ aiBehaviour: 1 }).lean();
+  const provider = mergeLayers(await defaultBehaviour(), (host as { aiBehaviour?: unknown } | null)?.aiBehaviour, (meeting as { aiBehaviour?: unknown }).aiBehaviour)['provider'];
+  return typeof provider === 'string' && provider !== 'auto' ? provider : null;
 }

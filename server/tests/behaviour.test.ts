@@ -135,3 +135,60 @@ describe('settings added in a newer version', () => {
     expect(after['voice']).toMatchObject({ slowReplyMs: 4000, noWordsPauseMs: 1500, interruptMinWords: 2, greet: true });
   });
 });
+
+describe('AI provider choice', () => {
+  const keep = { GROQ_API_KEY: process.env['GROQ_API_KEY'], GOOGLE_API_KEY: process.env['GOOGLE_API_KEY'] };
+  beforeEach(() => {
+    process.env['GROQ_API_KEY'] = 'test-groq-key';
+    process.env['GOOGLE_API_KEY'] = 'test-gemini-key';
+  });
+  afterAll(() => {
+    for (const [k, v] of Object.entries(keep)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  const unavailable = 'That AI provider is not available on this server';
+
+  it('provider defaults to auto from the seed', async () => {
+    const u = await user('p1@test.dev');
+    expect((await request(app).get('/api/ai/behaviour').set(u.auth)).body.effective.provider).toBe('auto');
+  });
+
+  it('layering: the meeting overrides the host default', async () => {
+    const host = await user('p2@test.dev');
+    expect((await request(app).put('/api/ai/behaviour').set(host.auth).send({ account: { provider: 'groq' } })).status).toBe(200);
+    const m = (await request(app).post('/api/meetings').set(host.auth).send({ title: 'Sync' })).body.meeting;
+    expect((await request(app).patch(`/api/meetings/${m.code}`).set(host.auth).send({ aiBehaviour: { provider: 'gemini' } })).status).toBe(200);
+    expect((await request(app).get(`/api/meetings/${m.code}/ai-behaviour`).set(host.auth)).body.effective.provider).toBe('gemini');
+    await request(app).patch(`/api/meetings/${m.code}`).set(host.auth).send({ aiBehaviour: null });
+    expect((await request(app).get(`/api/meetings/${m.code}/ai-behaviour`).set(host.auth)).body.effective.provider).toBe('groq');
+  });
+
+  it('save accepts configured ids and auto, rejects the rest', async () => {
+    const u = await user('p3@test.dev');
+    const put = (provider: string) => request(app).put('/api/ai/behaviour').set(u.auth).send({ account: { provider } });
+    expect((await put('groq')).status).toBe(200);
+    expect((await put('auto')).status).toBe(200);
+    const no = await put('cerebras');
+    expect(no.status).toBe(400);
+    expect(no.body.error).toBe(unavailable);
+    expect((await put('Not An Id!')).status).toBe(400);
+    const m = (await request(app).post('/api/meetings').set(u.auth).send({ title: 'Sync' })).body.meeting;
+    const pm = await request(app).patch(`/api/meetings/${m.code}`).set(u.auth).send({ aiBehaviour: { provider: 'cerebras' } });
+    expect(pm.status).toBe(400);
+    expect(pm.body.error).toBe(unavailable);
+  });
+
+  it('a stored choice whose key was removed does not block other edits', async () => {
+    const u = await user('p4@test.dev');
+    await request(app).put('/api/ai/behaviour').set(u.auth).send({ account: { provider: 'groq' } });
+    const m = (await request(app).post('/api/meetings').set(u.auth).send({ title: 'Sync' })).body.meeting;
+    await request(app).patch(`/api/meetings/${m.code}`).set(u.auth).send({ aiBehaviour: { provider: 'groq' } });
+    delete process.env['GROQ_API_KEY'];
+    expect((await request(app).put('/api/ai/behaviour').set(u.auth).send({ account: { provider: 'groq', tone: 'casual' } })).status).toBe(200);
+    expect((await request(app).patch(`/api/meetings/${m.code}`).set(u.auth).send({ aiBehaviour: { tone: 'casual' } })).status).toBe(200);
+    expect((await request(app).put('/api/ai/behaviour').set(u.auth).send({ account: { provider: 'gemini' } })).status).toBe(200);
+    expect((await request(app).put('/api/ai/behaviour').set(u.auth).send({ account: { provider: 'groq' } })).status).toBe(400);
+  });
+});

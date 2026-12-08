@@ -7,7 +7,7 @@ import { IssueDraftModel } from '../models/IssueDraft.js';
 import { applyEditDraft, createIssueFromDraft, findIssuesToEdit, IssueFlowError, loadIssueForEdit, resolveEditChanges, startScreenRecording, stopScreenRecording } from '../services/issues.js';
 import { audit } from '../services/audit.js';
 import { unauthorized } from '../utils/httpError.js';
-import { getAi } from '../ai/gemini.js';
+import { getAi, withProvider } from '../ai/gemini.js';
 import { memorySettingsFor, relatedThreads } from '../memory/knowledge.js';
 import { roomScope } from '../memory/roomScope.js';
 import { answerFromMeetings } from '../memory/answer.js';
@@ -16,7 +16,7 @@ import { MeetingModel } from '../models/Meeting.js';
 import { setUsageHost } from '../ai/usageContext.js';
 import { UserModel } from '../models/User.js';
 import { MeetingInsightModel } from '../models/Insights.js';
-import { defaultBehaviour, resolve } from '../services/aiBehaviour.js';
+import { defaultBehaviour, meetingProvider, resolve } from '../services/aiBehaviour.js';
 import { emailHtml, escapeHtml, sendMail } from '../services/mailer.js';
 import { BOT_REPORTS, bridgeListenerToken, bridgeParticipantToken, claimZoomJob, reportZoomStatus } from '../services/zoomBot.js';
 
@@ -219,7 +219,7 @@ router.post('/memory/context', async (req, res) => {
   if (!settings.enabled) return res.json({ threads: [] });
   setUsageHost(meeting?.host ? String(meeting.host) : null);
   const scope = await roomScope(body.meetingCode, body.sessionId, body);
-  const threads = await relatedThreads(getAi(), scope, body.query, body.limit ?? settings.liveItems);
+  const threads = await relatedThreads(withProvider(getAi(), await meetingProvider(body.meetingCode)), scope, body.query, body.limit ?? settings.liveItems);
   res.json({
     threads: threads.map((t) => ({
       threadId: t.threadId, kind: t.kind, project: t.project, title: t.title, state: t.current.state, statement: t.current.statement,
@@ -237,7 +237,8 @@ router.post('/memory/ask', async (req, res) => {
   const body = Room.extend({ question: z.string().min(2).max(500) }).parse(req.body);
   const host = await MeetingModel.findOne({ code: body.meetingCode }).select({ host: 1 }).lean();
   setUsageHost(host?.host ? String(host.host) : null);
-  const ai = getAi();
+  // The meeting's chosen provider first (its AI settings), the others as fallback.
+  const ai = withProvider(getAi(), await meetingProvider(body.meetingCode));
   const scope = await roomScope(body.meetingCode, body.sessionId, body);
   // Same pipeline as Ask: the room's meeting catalog ("our first meeting" = this series), the meeting(s) asked
   // about, knowledge, task ledger and search – limited to what everyone present may see.
