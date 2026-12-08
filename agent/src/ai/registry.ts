@@ -22,6 +22,8 @@ export interface ConfiguredProvider {
   structured: StructuredFn;
   /** For the spoken-reply fallback (an OpenAI-compatible chat model); `apiKey` is not enumerable. */
   voice: { baseUrl: string; models: string[]; apiKey: string };
+  /** Another name routes may use for it: "openai" for a provider set up with OPENAI_* before this registry. */
+  alias?: string;
 }
 
 export const KNOWN_PROVIDERS: Record<string, { label: string; baseUrl: string; models?: string[]; reasoningEffort?: string; routerMaxTokens?: number }> = {
@@ -124,8 +126,18 @@ export function providersFromEnv(
     const apiKeys = keysOf(env, 'OPENAI');
     const models = list(env['OPENAI_MODELS'] ?? env['OPENAI_MODEL']);
     if (out.some((p) => p.id === id)) warn(`OPENAI_API_KEY / OPENAI_BASE_URL ignored: ${id.toUpperCase()}_API_KEY is set for ${id}`);
-    else if (apiKeys.length && models.length) make(id, KNOWN_PROVIDERS[id]?.label ?? id, 'OPENAI', legacyBase!, apiKeys, models, KNOWN_PROVIDERS[id] ?? {});
+    else if (apiKeys.length && models.length) {
+      make(id, KNOWN_PROVIDERS[id]?.label ?? id, 'OPENAI', legacyBase!, apiKeys, models, KNOWN_PROVIDERS[id] ?? {});
+      // AI_ROUTE_* / AI_PROVIDERS written for that setup name it "openai".
+      if (id !== 'openai') out[out.length - 1]!.alias = 'openai';
+    }
     else if (apiKeys.length) warn(`AI provider ${id} not available: set OPENAI_MODELS`);
   }
   return out;
+}
+
+/** Route names that mean a configured provider under another id (alias → id), for ProviderRouter. */
+export function routerAliases(providers: ConfiguredProvider[]): Record<string, string> {
+  const ids = new Set(providers.map((p) => p.id));
+  return Object.fromEntries(providers.filter((p) => p.alias && !ids.has(p.alias)).map((p) => [p.alias!, p.id]));
 }

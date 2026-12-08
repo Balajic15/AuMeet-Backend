@@ -6,7 +6,7 @@ import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { HttpError } from '../utils/httpError.js';
 import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from './pool.js';
-import { providersFromEnv } from './registry.js';
+import { providersFromEnv, routerAliases } from './registry.js';
 import { ProviderRouter, type ProviderHealth, type StructuredFn } from './providers.js';
 
 /** The things the server needs from a model. Injected so tests can fake it. */
@@ -194,12 +194,13 @@ export function getAi(): AiClient {
   const providers = new Map<string, StructuredFn>();
   const labels: Record<string, string> = { gemini: 'Gemini' };
   if (gemini) providers.set('gemini', gemini.structured.bind(gemini) as StructuredFn);
-  for (const p of providersFromEnv(process.env, recordUsage, (m) => logger.warn(m))) {
+  const registry = providersFromEnv(process.env, recordUsage, (m) => logger.warn(m));
+  for (const p of registry) {
     providers.set(p.id, p.structured);
     labels[p.id] = p.label;
   }
   if (!providers.size) throw new HttpError(503, 'AI features are not configured on this server (GOOGLE_API_KEY, or a provider key such as GROQ_API_KEY)');
-  router = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg), labels);
+  router = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg), labels, routerAliases(registry));
   const r = router;
   client = {
     structured: (schema, opts) => r.structured(schema, opts),

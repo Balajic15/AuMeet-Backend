@@ -81,3 +81,18 @@ describe('provider registry', () => {
     expect(providerId('a b')).toBeNull();
   });
 });
+
+import { ProviderRouter, type StructuredFn } from '../src/ai/providers.js';
+import { routerAliases } from '../src/ai/registry.js';
+
+describe("today's production settings", () => {
+  it('AI_ROUTE_ROUTER=openai still means the legacy provider (Groq)', () => {
+    const env = { OPENAI_API_KEY: SECRET, OPENAI_BASE_URL: 'https://api.groq.com/openai/v1', OPENAI_PROVIDER_NAME: 'groq', OPENAI_MODELS: 'x', AI_ROUTE_ROUTER: 'openai,gemini' };
+    const reg = providersFromEnv(env);
+    const map = new Map<string, StructuredFn>([['gemini', reg[0]!.structured], ...reg.map((p) => [p.id, p.structured] as [string, StructuredFn])]);
+    const r = new ProviderRouter(map, env, Date.now, undefined, {}, routerAliases(reg));
+    expect(r.route('router')).toEqual(['groq', 'gemini']);
+    expect(r.route('router', 'openai')).toEqual(['groq', 'gemini']);
+    expect(r.route('notes')).toEqual(['gemini', 'groq']);
+  });
+});

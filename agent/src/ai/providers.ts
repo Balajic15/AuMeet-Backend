@@ -240,6 +240,8 @@ export class ProviderRouter {
     private readonly log?: (msg: string, data: Record<string, unknown>) => void,
     /** Display names by provider id ("groq" → "Groq"); default: the id. */
     private readonly labelsById: Record<string, string> = {},
+    /** Other names routes may use for a provider ("openai" → "groq" for the OPENAI_* setup), see ai/registry.ts. */
+    private readonly aliases: Record<string, string> = {},
   ) {
     for (const name of providers.keys()) this.health.set(name, { provider: name, calls: 0, failures: 0, consecutiveFailures: 0, openUntil: 0, avgMs: 0, lastOkAt: null, lastError: null, fallbacksServed: 0 });
   }
@@ -263,9 +265,10 @@ export class ProviderRouter {
    */
   route(task?: string, prefer?: string): string[] {
     const spec = (task && this.env[`AI_ROUTE_${task.toUpperCase()}`]) || this.env['AI_PROVIDERS'] || 'gemini';
-    const wanted = spec.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const canon = (n: string) => this.aliases[n] ?? n;
+    const wanted = spec.split(',').map((s) => canon(s.trim().toLowerCase())).filter(Boolean);
     const order = [...new Set([...wanted.filter((n) => this.providers.has(n)), ...[...this.providers.keys()].filter((n) => !wanted.includes(n))])];
-    const first = prefer?.trim().toLowerCase();
+    const first = prefer ? canon(prefer.trim().toLowerCase()) : undefined;
     return first && this.providers.has(first) ? [first, ...order.filter((n) => n !== first)] : order;
   }
 

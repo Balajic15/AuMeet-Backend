@@ -5,7 +5,7 @@ import * as deepgram from '@livekit/agents-plugin-deepgram';
 import * as google from '@livekit/agents-plugin-google';
 import * as openai from '@livekit/agents-plugin-openai';
 import { ProviderRouter, type StructuredFn } from './ai/providers.js';
-import { providersFromEnv } from './ai/registry.js';
+import { providersFromEnv, routerAliases } from './ai/registry.js';
 import { orderVoice, preferring } from './ai/preference.js';
 import type { RemoteTrack } from '@livekit/rtc-node';
 import { geminiStructured, parseModels } from './gemini.js';
@@ -107,7 +107,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       providers.set(p.id, p.structured);
       labels[p.id] = p.label;
     }
-    const aiRouter = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg), labels);
+    const aiRouter = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg), labels, routerAliases(registry));
     const notConfigured = new Set<string>();
     const structured = preferring(
       aiRouter.structured as StructuredFn,
