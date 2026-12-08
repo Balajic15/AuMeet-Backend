@@ -4,7 +4,9 @@ import * as cartesia from '@livekit/agents-plugin-cartesia';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import * as google from '@livekit/agents-plugin-google';
 import * as openai from '@livekit/agents-plugin-openai';
-import { openAiFromEnv, ProviderRouter, type StructuredFn } from './ai/providers.js';
+import { ProviderRouter, type StructuredFn } from './ai/providers.js';
+import { providersFromEnv } from './ai/registry.js';
+import { orderVoice, preferring } from './ai/preference.js';
 import type { RemoteTrack } from '@livekit/rtc-node';
 import { geminiStructured, parseModels } from './gemini.js';
 import { geminiKeysFromEnv, modelsForTask } from './ai/pool.js';
@@ -95,13 +97,29 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     const apiKeys = geminiKeysFromEnv(process.env);
     const usage = new UsageMeter('agent');
     // Structured model calls (notes, decisions, vision, Jira …) go over every configured provider with fallback
-    // (ai/providers.ts): Gemini, and an OpenAI-compatible API when OPENAI_API_KEY + OPENAI_MODELS are set.
+    // (ai/providers.ts): Gemini and the OpenAI-compatible providers with keys in .env (ai/registry.ts). The meeting's
+    // chosen provider (its AI settings, read at each call) is tried first.
     const providers = new Map<string, StructuredFn>();
+    const labels: Record<string, string> = { gemini: 'Gemini' };
     if (apiKeys.length) providers.set('gemini', geminiStructured({ apiKeys, models, thinking: cfg.GEMINI_THINKING, env: process.env, overloadCooldownMs: cfg.GEMINI_OVERLOAD_COOLDOWN_MS, onUsage: (u) => usage.add({ ...u, provider: 'gemini' }) }) as StructuredFn);
-    const openaiStructured = openAiFromEnv(process.env, (u) => usage.add(u));
-    if (openaiStructured) providers.set('openai', openaiStructured);
-    const aiRouter = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg));
-    const structured = aiRouter.structured as typeof aiRouter.structured;
+    const registry = providersFromEnv(process.env, (u) => usage.add(u), (m) => logger.warn(m));
+    for (const p of registry) {
+      providers.set(p.id, p.structured);
+      labels[p.id] = p.label;
+    }
+    const aiRouter = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg), labels);
+    const notConfigured = new Set<string>();
+    const structured = preferring(
+      aiRouter.structured as StructuredFn,
+      () => behaviour?.provider,
+      (id) => aiRouter.has(id),
+      (id) => {
+        if (notConfigured.has(id)) return;
+        notConfigured.add(id);
+        logger.warn({ provider: id }, 'chosen AI provider not configured in the agent – using Automatic');
+      },
+    ) as typeof aiRouter.structured;
+    // Optional second speech-to-text (OPENAI_STT_MODEL) uses the OPENAI_* key and address.
     const openaiKey = (process.env['OPENAI_API_KEY'] || (process.env['OPENAI_API_KEYS'] ?? '').split(',')[0] || '').trim();
     const openaiBase = process.env['OPENAI_BASE_URL']?.trim() || undefined;
 
@@ -160,19 +178,17 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     for (let i = 0; i < apiKeys.length; i++) {
       voiceModels.forEach((m, j) => voiceOptions.push([m, apiKeys[(offset + i + j) % apiKeys.length]!]));
     }
-    // A second provider for spoken replies (OPENAI_MODELS_VOICE, else OPENAI_MODELS): tried after the Gemini options,
-    // or first when AI_ROUTE_VOICE starts with "openai".
-    const openaiVoiceModels = (process.env['OPENAI_MODELS_VOICE'] || process.env['OPENAI_MODELS'] || '').split(',').map((m) => m.trim()).filter(Boolean);
-    const voiceLlms: llm.LLM[] = voiceOptions.map(([m, k]) => voiceLlm(m, k));
-    const openaiVoice = openaiKey ? openaiVoiceModels.map((model) => new openai.LLM({ apiKey: openaiKey, baseURL: openaiBase, model, temperature: 0.4 })) : [];
-    const voiceFirstOpenai = /^\s*openai/i.test(process.env['AI_ROUTE_VOICE'] ?? '');
-    const allVoice = voiceFirstOpenai ? [...openaiVoice, ...voiceLlms] : [...voiceLlms, ...openaiVoice];
-    if (!allVoice.length) throw new Error('No model for spoken replies: set GOOGLE_API_KEY or OPENAI_API_KEY + OPENAI_MODELS');
-    const brain =
-      allVoice.length > 1
-        ? new llm.FallbackAdapter({ llms: allVoice, attemptTimeout: Math.max(10, cfg.VOICE_LLM_TIMEOUT_SECONDS), maxRetryPerLLM: 0 })
-        : allVoice[0]!;
-    logger.info({ providers: aiRouter.names, voiceOptions: allVoice.length, sttFallback: !!(openaiKey && process.env['OPENAI_STT_MODEL']) }, 'AI providers');
+    // Spoken replies when the live voice is not used: the Gemini options plus every configured provider's models
+    // (<ID>_MODELS_VOICE, else its models). Ordered once the meeting's AI settings are loaded (below): its chosen
+    // provider first, then AI_ROUTE_VOICE, then Gemini.
+    const voiceGroups = new Map<string, llm.LLM[]>();
+    if (voiceOptions.length) voiceGroups.set('gemini', voiceOptions.map(([m, k]) => voiceLlm(m, k)));
+    for (const p of registry) {
+      const own = (process.env[`${p.id.toUpperCase()}_MODELS_VOICE`] ?? '').split(',').map((m) => m.trim()).filter(Boolean);
+      voiceGroups.set(p.id, (own.length ? own : p.voice.models).map((model) => new openai.LLM({ apiKey: p.voice.apiKey, baseURL: p.voice.baseUrl, model, temperature: 0.4 })));
+    }
+    if (![...voiceGroups.values()].some((g) => g.length)) throw new Error('No model for spoken replies: set GOOGLE_API_KEY or a provider key such as GROQ_API_KEY');
+    logger.info({ providers: aiRouter.names, sttFallback: !!(openaiKey && process.env['OPENAI_STT_MODEL']) }, 'AI providers');
     const voiceOut = new cartesia.TTS({
       apiKey: cfg.CARTESIA_API_KEY,
       model: cfg.CARTESIA_MODEL,
@@ -226,6 +242,13 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       }
     };
     await reloadBehaviour();
+    // The spoken-reply fallback, the meeting's chosen provider first (fixed for this meeting).
+    const allVoice = orderVoice(voiceGroups, (behaviour as Behaviour | null)?.provider, process.env['AI_ROUTE_VOICE']);
+    const brain =
+      allVoice.length > 1
+        ? new llm.FallbackAdapter({ llms: allVoice, attemptTimeout: Math.max(10, cfg.VOICE_LLM_TIMEOUT_SECONDS), maxRetryPerLLM: 0 })
+        : allVoice[0]!;
+    logger.info({ voiceOptions: allVoice.length, provider: (behaviour as Behaviour | null)?.provider ?? 'auto' }, 'spoken-reply fallback');
 
     // Lines the database did not take are spooled to disk (TRANSCRIPT_SPOOL_DIR, a volume in Docker) so they survive a
     // crash; lines an earlier process left there are uploaded now.
