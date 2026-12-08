@@ -24,6 +24,8 @@ export interface StructuredOpts {
   timeoutMs?: number;
   task?: string;
   images?: Images;
+  /** Start further down the provider's model list (a parallel second attempt). */
+  modelOffset?: number;
 }
 export type StructuredFn = <T>(schema: z.ZodType<T>, opts: StructuredOpts) => Promise<T>;
 
@@ -104,6 +106,28 @@ export interface OpenAiCompatOptions {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * Per-model / per-task request settings for OpenAI-compatible APIs (all optional, from the environment):
+ *  - <PREFIX>_REASONING_EFFORT: how much a reasoning model thinks before answering – one value for every model
+ *    ("low") or per model ("qwen/qwen3.8-27b=none,openai/gpt-oss-20b=low"). A yes/no decision needs none: measured
+ *    on Groq, Qwen answered in ~0.15 s with it off, and with default thinking used the wrong field names.
+ *  - <PREFIX>_MAX_TOKENS_<TASK>, else <PREFIX>_MAX_TOKENS: the longest answer. Some APIs (Groq) count the maximum
+ *    answer against the per-minute token limit, so an unset maximum got a short request refused as "too large".
+ */
+export function requestTuning(env: Record<string, string | undefined>, prefix: string, model: string, task?: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const effortSpec = env[`${prefix}_REASONING_EFFORT`]?.trim();
+  if (effortSpec) {
+    const pairs = effortSpec.split(',').map((x) => x.trim()).filter(Boolean);
+    const perModel = pairs.filter((x) => x.includes('='));
+    const effort = perModel.length ? perModel.map((x) => x.split('=')).find(([m]) => m!.trim() === model)?.[1]?.trim() : pairs[0];
+    if (effort) out['reasoning_effort'] = effort;
+  }
+  const max = Number((task && env[`${prefix}_MAX_TOKENS_${task.toUpperCase()}`]) || env[`${prefix}_MAX_TOKENS`]);
+  if (Number.isInteger(max) && max > 0) out['max_completion_tokens'] = max;
+  return out;
+}
+
 /** Structured calls against an OpenAI-compatible /chat/completions endpoint. */
 export function openAiCompatStructured(o: OpenAiCompatOptions): StructuredFn {
   const pool = new KeyPool(o.apiKeys, (k) => k);
@@ -134,6 +158,7 @@ export function openAiCompatStructured(o: OpenAiCompatOptions): StructuredFn {
         temperature: opts.temperature ?? 0.2,
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         response_format: simple ? { type: 'json_object' } : { type: 'json_schema', json_schema: { name: 'answer', schema: json, strict: false } },
+        ...requestTuning(o.env ?? {}, prefix, model, opts.task),
       }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? o.timeoutMs ?? 45_000),
     });
@@ -152,7 +177,10 @@ export function openAiCompatStructured(o: OpenAiCompatOptions): StructuredFn {
   return async <T>(schema: z.ZodType<T>, opts: StructuredOpts): Promise<T> => {
     const task = opts.task ?? 'default';
     let last: unknown;
-    for (const model of modelsFor(opts.task)) {
+    // A parallel second attempt (modelOffset) starts at the next model rather than queueing at the same one.
+    const listed = modelsFor(opts.task);
+    const k = listed.length ? (opts.modelOffset ?? 0) % listed.length : 0;
+    for (const model of [...listed.slice(k), ...listed.slice(0, k)]) {
       for (let attempt = 0; attempt < 2; attempt++) {
         let next = false;
         for (const key of pool.order()) {
