@@ -4,7 +4,7 @@ import { brainPrompt, type BrainDecision, type BrainInput } from '../src/brain.j
 import { emptyInsights } from '../src/intel/schema.js';
 import { Moderator } from '../src/intervene/moderator.js';
 import { renderLearning, summarise } from '../src/learning.js';
-import { geminiRouter, lastSpoken, routePrompt } from '../src/router.js';
+import { addresseeIn, geminiRouter, lastSpoken, routePrompt } from '../src/router.js';
 import type { Utterance } from '../src/transcript.js';
 
 // Test fixture only – the real default lives in MongoDB (seeded by the server).
@@ -120,6 +120,15 @@ describe('router', () => {
     expect(lastSpoken({ to: 'Asha', unprompted: false }, 'Friday.', T0, now)).toEqual({ to: 'Asha', text: 'Friday.', secondsAgo: 10, unprompted: false });
     expect(lastSpoken({ to: 'Ravi', unprompted: true }, 'Same as Monday?', T0, now)).toEqual({ to: 'Ravi', text: 'Same as Monday?', secondsAgo: 10, unprompted: true });
     expect(lastSpoken({ to: '', unprompted: true }, 'Same as Monday?', T0, now)?.to).toBe('everyone');
+  });
+
+  it('a remark addressed to someone who is not in the room counts as said to everyone', () => {
+    const present = ['Asha', 'Ravi'];
+    expect(addresseeIn('Ravi', present)).toBe('Ravi');
+    expect(addresseeIn(' ravi ', present)).toBe('Ravi'); // as the model wrote it, matched to the person present
+    expect(addresseeIn('Priya', present)).toBe('everyone'); // named in earlier notes, not here
+    expect(addresseeIn('everyone', present)).toBe('everyone');
+    expect(addresseeIn('', present)).toBe('everyone');
   });
 });
 

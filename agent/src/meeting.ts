@@ -14,7 +14,7 @@ import { UsageMeter } from './ai/usage.js';
 import { ThinkingLevel } from '@google/genai';
 import { Moderator } from './intervene/moderator.js';
 import { geminiBrain } from './brain.js';
-import { answerWithoutCheck, geminiRouter, hedged, lastSpoken } from './router.js';
+import { addresseeIn, answerWithoutCheck, geminiRouter, hedged, lastSpoken } from './router.js';
 import { loadBehaviour, wakeMatcher, type Behaviour } from './behaviour.js';
 import { loadLearning, recordReaction, type IntentStats } from './learning.js';
 import { config, tileName } from './config.js';
@@ -514,8 +514,10 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     tools['jira_issue'] = llm.tool({
       description:
         'Create or work on a Jira issue (bug, user story or task) from the conversation – use whenever someone asks to ' +
-        'create, file, raise or log a ticket/bug/story, to take a screenshot or record the screen for it, or answers ' +
-        'questions about the ticket. Say what it returns.',
+        'create, file, raise or log a ticket/bug/story (also one linked to an earlier issue: "link it to the auth failure ' +
+        'from Monday"), to take a screenshot or record the screen for it, or answers questions about the ticket. When ' +
+        'work that should be tracked comes up you may offer a ticket (linked to the earlier issue it belongs to), but ' +
+        'call this only once they say yes. Say what it returns.',
       parameters: z.object({ request: z.string().describe("What the participant asked for, in their words") }),
       execute: async ({ request }) => {
         if (!desk || !lastSpeaker) return 'Jira issues are not available in this meeting.';
@@ -1014,7 +1016,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         voiceOut.updateOptions({ language: voiceLanguage(lastLanguage) });
         voiceMeter.replyRequested('proactive');
         // A question she asked on her own: the answer ("yes", even without her name) is routed to her as a follow-up.
-        if (speak(message)) lastAddressed = { to: d.addressee, unprompted: true };
+        if (speak(message)) lastAddressed = { to: addresseeIn(d.addressee, presentNames()), unprompted: true };
       },
       onReaction: (r) => {
         logger.info({ intent: r.intent, reaction: r.reaction }, 'reaction to a remark');

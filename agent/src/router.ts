@@ -99,6 +99,15 @@ export function lastSpoken(
   };
 }
 
+/**
+ * Whom a remark the AI made on its own is for: a person present (as they are named in the room), else everyone – the
+ * model sometimes names someone from earlier meetings' notes who is not here, and their answer would then be missed.
+ */
+export function addresseeIn(addressee: string, present: readonly string[]): string {
+  const want = addressee.trim().toLowerCase();
+  return present.find((p) => p.trim().toLowerCase() === want) ?? 'everyone';
+}
+
 /** `attempt`: 0 first, 1 the hedged second one (starts at another model); `timeoutMs`: per model call. */
 export interface RouteCallOptions {
   attempt?: number;
