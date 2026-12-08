@@ -1,0 +1,72 @@
+# AuMeet
+
+AuMeet is the control plane for an AI meeting participant. **Maaya** joins meetings (a LiveKit room, or a Zoom call
+through the Zoom bot), listens, takes notes, answers when spoken to, remembers earlier meetings and drafts Jira work.
+People configure her and review meetings in the web app.
+
+## Repository
+
+| Folder | What it is | Stack |
+|---|---|---|
+| `server/` | API, auth, settings, memory/search, Jira, Zoom, admin; `src/worker.ts` runs background jobs (BullMQ on Redis) | Node, Express, Mongoose, zod |
+| `agent/` | Maaya herself: LiveKit Agents worker, one `runMeeting()` per room (`src/meeting.ts`) | Node, `@livekit/agents`, Gemini Live, Deepgram, Cartesia |
+| `web/` | Angular app (standalone components, signals); `/api` proxied to the server | Angular, vitest via `ng test` |
+| `zoom-bot/` | "maaya" container: Zoom Meeting SDK (native, arm64) bridging a Zoom call into LiveKit | C++ + Node |
+| `deploy/` | `deploy.sh` (production deploy), `schedule.sh` (on/off hours), `Caddyfile` | bash, Docker Compose |
+| `docs/superpowers/` | design docs (`specs/`) and implementation plans (`plans/`) | |
+
+## Things that are easy to get wrong
+
+- **Pairs kept in sync by hand.** `agent/src/ai/{pool,providers,registry}.ts` and `server/src/ai/{pool,providers,registry}.ts`
+  must stay identical apart from import paths and the "kept in sync with" comment. The AI behaviour schema exists
+  three times: `server/src/services/aiBehaviour.ts` (validation), `agent/src/behaviour.ts` (what the agent reads) and
+  `web/src/app/core/ai.service.ts` (`Behaviour` interface). Defaults live in `server/src/config/ai-behaviour.seed.json`;
+  new keys are filled into the stored default at server start.
+- **No hard-coded behaviour.** No fixed phrases, keyword rules or magic thresholds for what Maaya says or when.
+  Decisions come from the model at run time; tunable numbers go into the behaviour settings (seed + schemas above).
+- **Settings layers.** System default (`ai_profiles/default`) ← host account (`users.aiBehaviour`) ← meeting
+  (`meetings.aiBehaviour`). Server: `mergeLayers()` / `resolve()`; agent: `loadBehaviour(db, meetingCode)`, reloaded
+  live when the host edits settings mid-meeting.
+- **Four MongoDB stores** (`server/src/db/stores.ts`): core `MONGODB_URI`; conversation (transcripts, meeting_insights)
+  `MONGODB_URL_2`; memory `MONGODB_URL_3`; files + `ai_usage` `MONGODB_URL_4`. Reach collections through models or
+  `col()`, never a hard-wired connection.
+- **AI providers.** Gemini plus OpenAI-compatible providers from `.env` (`ai/registry.ts`: `GROQ_API_KEY`, …,
+  `AI_CUSTOM_PROVIDERS`, legacy `OPENAI_*`). `ProviderRouter` order: the meeting's chosen provider, then
+  `AI_ROUTE_<TASK>`, then `AI_PROVIDERS`, then Gemini first. Embeddings always use Gemini (stored vectors must match);
+  the live voice is Gemini Live. Agent and server read separate `.env` files and need the same keys.
+- **Agent ⇄ server calls** go to `/api/internal/*`, signed with `INTERNAL_API_SECRET` (`signInternal`), which must be
+  identical in `server/.env` and `agent/.env`.
+- **Secrets.** Never print, log or commit `.env` values. Local `server/.env` points at real MongoDB clusters: do not
+  click through the running app in a way that writes data without asking first.
+
+## Tests
+
+Run from each package folder:
+
+| Package | Command | Notes |
+|---|---|---|
+| agent | `npx tsc --noEmit` and `npx vitest run` | fast (~1 min) |
+| server | `npx tsc --noEmit` and `npx vitest run tests/<file>.test.ts` | each file starts an in-memory MongoDB; the full suite takes 20–30 min on this machine – run the touched files first, then the full suite with `npx vitest run --maxWorkers=4` (more workers time out on hooks) |
+| web | `npx ng test --watch=false --include=<spec> [--filter='<name>']` and `npx ng build` | `ng test` has no `-t`; use `--filter` |
+
+Known failures that predate the `ai-provider-choice` branch (don't chase them as regressions):
+- `server/tests/security.test.ts` › "a participant sees only the sessions they attended" – `/api/analytics` became
+  admin-only in c49135a (403).
+- `web/src/app/shared/behaviour-editor.spec.ts` › "emits the full updated behaviour when a control changes" – expects
+  watch-for checkboxes the editor no longer shows.
+
+Server tests mock LiveKit (`vi.mock('../src/services/livekit.js', …)`) and the AI (`setAiForTests(...)` or mocking
+`getAi`); internal routes are called with `signInternal(rawBody)` in the `x-aumeet-signature` header.
+
+## Editing on this Windows machine
+
+- Files mix LF and CRLF. When editing with a script, detect the file's line ending and keep it; check that an anchor
+  string occurs exactly once before replacing (Python `s.count(a) == 1`).
+- Use the scratchpad for temporary files, not the repo.
+
+## Production
+
+One arm64 EC2 host (1.8 GB RAM) runs everything with Docker Compose; https://aumeet.duckdns.org. Deploying, the
+on/off schedule, `.env` changes on the host and checks afterwards: use the `aumeet-deploy` skill
+(`.claude/skills/aumeet-deploy/`). **Never deploy, push to `origin/main` or change the host's `.env` files without the
+user's explicit "deploy" for that change.**
