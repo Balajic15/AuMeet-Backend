@@ -12,7 +12,7 @@ import { UsageMeter } from './ai/usage.js';
 import { ThinkingLevel } from '@google/genai';
 import { Moderator } from './intervene/moderator.js';
 import { geminiBrain } from './brain.js';
-import { geminiRouter, hedged } from './router.js';
+import { answerWithoutCheck, geminiRouter, hedged } from './router.js';
 import { loadBehaviour, wakeMatcher, type Behaviour } from './behaviour.js';
 import { loadLearning, recordReaction, type IntentStats } from './learning.js';
 import { config, tileName } from './config.js';
@@ -25,20 +25,22 @@ import { internalClient } from './jira/server.js';
 import { OrgMemory } from './orgmemory.js';
 import { VoiceMeter } from './voicemetrics.js';
 import { TurnGate } from './turngate.js';
+import { TurnRouting } from './turnrouting.js';
+import { SlowAnswers } from './slowanswers.js';
 import { fence } from './untrusted.js';
 import { languageName, voiceLanguage } from './language.js';
 import { ParticipantListener } from './listener.js';
 import { chatReplyInstruction, meetingInstructions, notesSection, replyInstruction, verbatimInstruction } from './prompts.js';
 import { liveVoiceAvailable, liveVoiceModel, MeetingVoiceSession } from './livevoice.js';
-import { controlsContext, endMeetingInstruction, farewellInstruction, greetInstruction, waitingRoomInstruction } from './prompts.js';
+import { controlsContext, endMeetingInstruction, farewellInstruction, greetInstruction, lateAnswerInstruction, leaveInstruction, lookupCheckingNote, lookupStillRunningNote, waitingRoomInstruction } from './prompts.js';
 import { ReplyQueue } from './replyqueue.js';
-import { getAssistantName, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink, type Utterance } from './transcript.js';
+import { getAssistantName, isPlaceholderLine, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink, type Utterance } from './transcript.js';
 import { SharedDeviceVoices } from './voices.js';
 import { SpeakerEmbedder } from './speakerembed.js';
 import { emptyPrep, loadPrep, renderPrep, type MeetingPrep } from './prep.js';
 import { connectMongo } from './db.js';
 import { FAREWELL_MAX_MS } from './room/zoom.js';
-import { decideControl } from './room/controlpolicy.js';
+import { decideControl, decideLeave } from './room/controlpolicy.js';
 import { CONTROL_ACTIONS, isFrameFeed, type ControlAction, type AudioIn, type MeetingRoom, type Person, type RoomHandlers, type VideoKind, type VideoSource } from './room/types.js';
 import { earlierSessionsBrief, historySearcher } from './memory.js';
 import { FOLLOW_UP_ITEM, loadContinuity, renderCarryover, type Continuity } from './carryover.js';
@@ -95,7 +97,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     // Structured model calls (notes, decisions, vision, Jira …) go over every configured provider with fallback
     // (ai/providers.ts): Gemini, and an OpenAI-compatible API when OPENAI_API_KEY + OPENAI_MODELS are set.
     const providers = new Map<string, StructuredFn>();
-    if (apiKeys.length) providers.set('gemini', geminiStructured({ apiKeys, models, thinking: cfg.GEMINI_THINKING, env: process.env, onUsage: (u) => usage.add({ ...u, provider: 'gemini' }) }) as StructuredFn);
+    if (apiKeys.length) providers.set('gemini', geminiStructured({ apiKeys, models, thinking: cfg.GEMINI_THINKING, env: process.env, overloadCooldownMs: cfg.GEMINI_OVERLOAD_COOLDOWN_MS, onUsage: (u) => usage.add({ ...u, provider: 'gemini' }) }) as StructuredFn);
     const openaiStructured = openAiFromEnv(process.env, (u) => usage.add(u));
     if (openaiStructured) providers.set('openai', openaiStructured);
     const aiRouter = new ProviderRouter(providers, process.env, Date.now, (msg, data) => logger.warn(data, msg));
@@ -360,21 +362,59 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       parameters: z.object({ question: z.string().describe('The question in full, as asked (keep words like "first", "last week")') }),
       execute: async ({ question }) => {
         const t = Date.now();
-        const asker = [...transcript.all].reverse().find((u) => !u.isAgent)?.speakerName;
+        const asker = lastSpeaker;
+        const askerName = asker?.name ?? [...transcript.all].reverse().find((u) => !u.isAgent)?.speakerName;
+        const key = asker?.identity ?? 'room';
+        if (pastLookups.busy(key)) return lookupStillRunningNote();
         const gen = roomGeneration;
-        const r = await org.ask(question, asker);
-        // Someone joined while the answer was being looked up: it was for the room before – never say it.
-        if (gen !== roomGeneration) return 'The people in the meeting changed while looking this up. Say you will check again if they ask once more; give no details.';
-        for (const id of r.sessionIds ?? []) toolSessions.add(id);
-        logger.info({ found: r.found, error: r.error ?? null, sources: r.sources.length, withheld: r.withheld ?? 0, ms: Date.now() - t }, 'past meetings question');
-        if (r.error) return "Meeting memory can't be reached right now – say so briefly and offer to try again; don't guess.";
-        const privateNote = r.withheld
-          ? ' Some earlier sessions of this meeting are not shared with everyone present, so they were not used; if it matters, say the host can share them (Prepare → "talk about earlier sessions in front of everyone") or ask in the app – never hint at their content.'
-          : '';
-        if (!r.found) return `Not found in the meetings everyone here may see. Say you could not find it – do not guess or invent.${privateNote}`;
-        return `${r.answer}\nSources: ${r.sources.map((x) => `${x.ref} "${x.meetingTitle}" ${x.date ?? ''}${x.speaker ? ` (${x.speaker})` : ''}`).join('; ')}\n(Say which meeting and date; don't read out the [M1]/[K1]-style refs.)${privateNote}`;
+        const work = org.ask(question, askerName).then((r) => {
+          logger.info({ found: r.found, error: r.error ?? null, sources: r.sources.length, withheld: r.withheld ?? 0, ms: Date.now() - t }, 'past meetings question');
+          return r;
+        });
+        const quick = await pastLookups.within(
+          key,
+          work,
+          (behaviour as Behaviour | null)?.voice?.slowLookupMs ?? 1500,
+          (r) => answerLater(key, asker, question, () => pastAnswer(r, gen)),
+          (err) => {
+            logger.warn({ err }, 'past meetings question failed');
+            answerLater(key, asker, question, () => "Meeting memory can't be reached right now – say so briefly and offer to try again; don't guess.");
+          },
+        );
+        if (quick) return pastAnswer(quick.value, gen);
+        voiceMeter.note('lookup_slow');
+        logger.info({ afterMs: Date.now() - t }, 'past meetings question is slow: answering once it is found');
+        return lookupCheckingNote();
       },
     });
+    /** The past-meetings result as the model is given it (also decides what may be said to this room). */
+    const pastAnswer = (r: Awaited<ReturnType<typeof org.ask>>, gen: number): string => {
+      // Someone joined while the answer was being looked up: it was for the room before – never say it.
+      if (gen !== roomGeneration) return 'The people in the meeting changed while looking this up. Say you will check again if they ask once more; give no details.';
+      for (const id of r.sessionIds ?? []) toolSessions.add(id);
+      if (r.error) return "Meeting memory can't be reached right now – say so briefly and offer to try again; don't guess.";
+      const privateNote = r.withheld
+        ? ' Some earlier sessions of this meeting are not shared with everyone present, so they were not used; if it matters, say the host can share them (Prepare → "talk about earlier sessions in front of everyone") or ask in the app – never hint at their content.'
+        : '';
+      if (!r.found) return `Not found in the meetings everyone here may see. Say you could not find it – do not guess or invent.${privateNote}`;
+      return `${r.answer}\nSources: ${r.sources.map((x) => `${x.ref} "${x.meetingTitle}" ${x.date ?? ''}${x.speaker ? ` (${x.speaker})` : ''}`).join('; ')}\n(Say which meeting and date; don't read out the [M1]/[K1]-style refs.)${privateNote}`;
+    };
+    /** Slow lookups (slowanswers.ts): the result is said in its own reply, whatever was said meanwhile. */
+    const pastLookups = new SlowAnswers();
+    const answerLater = (key: string, asker: { identity: string; name: string } | null, question: string, result: () => string) => {
+      const who = asker?.name ?? 'them';
+      queueReply(`lookup:${key}`, () => {
+        // Composed when it is said: someone may have joined since the lookup finished.
+        const text = result();
+        const lang = (asker && languageBy.get(asker.identity)) || lastLanguage;
+        voiceOut.updateOptions({ language: voiceLanguage(lang) });
+        voiceMeter.replyRequested('lookup_answer');
+        voiceMeter.note('lookup_answered_later');
+        logger.info({ who: asker?.identity ?? null }, 'answering the past-meetings question now that it was found');
+        watchReply('lookup_answer');
+        return session.generateReply({ instructions: lateAnswerInstruction(who, question, text, languageName(lang)), allowInterruptions: true });
+      });
+    };
     if (mongo) {
       try {
         prep = await loadPrep(mongo.db, info.meetingCode);
@@ -554,6 +594,46 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         },
       });
     }
+    // ---------- leaving when asked by voice (every kind of call) ----------
+    /** She leaves once her goodbye has been said (see AgentStateChanged), or after FAREWELL_MAX_MS at the latest. */
+    let leaveAfterGoodbye: ReturnType<typeof setTimeout> | null = null;
+    const leaveNow = () => {
+      if (leaveAfterGoodbye) clearTimeout(leaveAfterGoodbye);
+      leaveAfterGoodbye = null;
+      logger.info('leaving the meeting (asked by voice)');
+      room.shutdown('asked to leave');
+    };
+    room.onShutdown(async () => {
+      if (leaveAfterGoodbye) clearTimeout(leaveAfterGoodbye);
+      leaveAfterGoodbye = null;
+    });
+    tools['leave_meeting'] = llm.tool({
+      description:
+        'Leave this meeting yourself – everyone else stays. Use when someone asks you to leave, go, drop off or says you can go now. ' +
+        `Not for ending the meeting for everyone${controls ? ' (that is meeting_control end_meeting)' : ''}. ` +
+        'Never say you are leaving without calling this: only this makes you leave. Say what it returns.',
+      parameters: z.object({}),
+      execute: async () => {
+        const present = humans();
+        const asker = lastSpeaker;
+        const st = controls?.state();
+        const role = st && asker ? st.people.find((p) => p.identity === asker.identity)?.role : undefined;
+        const askerIsHost = role === 'host' || role === 'cohost' || (!!hostId && !!asker?.userId && asker.userId === hostId);
+        const hosts = st ? st.people.filter((p) => p.role === 'host').map((p) => p.name) : present.filter((p) => !!hostId && p.userId === hostId).map((p) => p.name);
+        const d = decideLeave({ peoplePresent: present.length, askerIsHost, hosts });
+        if (!d.go) {
+          logger.info({ asker: asker?.identity ?? null }, 'not leaving: asked by someone other than the host');
+          return d.say;
+        }
+        voiceMeter.note('leave_asked');
+        logger.info({ by: asker?.identity ?? null }, 'asked to leave: leaving after the goodbye');
+        leavingCall = true;
+        goodbyeAskedAt = Date.now();
+        if (leaveAfterGoodbye) clearTimeout(leaveAfterGoodbye);
+        leaveAfterGoodbye = setTimeout(leaveNow, FAREWELL_MAX_MS);
+        return leaveInstruction(languageName(lastLanguage));
+      },
+    });
     const presentNames = () => humans().map((p) => p.name);
     const composeBase = () =>
       [
@@ -1035,12 +1115,18 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         lastAgentReplyAt = Date.now();
         moderator.agentFinishedSpeaking();
         if (endAfterGoodbye && speakingSince >= goodbyeAskedAt) endMeetingNow(); // the goodbye has been said
+        if (leaveAfterGoodbye && speakingSince >= goodbyeAskedAt) leaveNow();
       }
     });
     // Record what the AI actually said (interrupted replies are truncated to what was spoken).
     session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (ev) => {
       const item = ev.item;
       if (item.type === 'message' && item.role === 'assistant' && item.textContent) {
+        if (isPlaceholderLine(item.textContent)) {
+          voiceMeter.note('placeholder_reply');
+          logger.info({ text: item.textContent.slice(0, 80) }, 'reply without words not recorded');
+          return;
+        }
         lastAgentText = item.textContent;
         transcript.add({
           speakerId: room.agentIdentity,
@@ -1105,6 +1191,8 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
       maxWaitMs: () => (behaviour as Behaviour | null)?.voice?.maxTurnWaitMs ?? 8000,
       noWordsMs: () => (behaviour as Behaviour | null)?.voice?.noWordsPauseMs ?? 1500,
     });
+    /** One "should I answer?" decision per turn, per speaker (turnrouting.ts). */
+    const turnRouting = new TurnRouting();
     /** Resolves when the AI is free (listening/idle) or after `ms`; true if it became free. */
     const waitUntilIdle = (ms: number) =>
       new Promise<boolean>((resolve) => {
@@ -1270,12 +1358,32 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
 
       /** Should the AI answer this line (said to it, a follow-up, a question it can answer)? Then answer. */
       const routeAndAnswer = async (ln: Utterance, turnOver: boolean) => {
+        // One decision per turn (turnrouting.ts): this line is judged together with this person's earlier lines that
+        // are still waiting for a decision – and those earlier decisions no longer count (no second reply).
+        const { token, turn } = turnRouting.begin(speakerKey, ln);
+        const superseded = () => {
+          voiceMeter.note('route_superseded');
+          logger.info({ line: ln.id }, 'decision dropped: the same person said more meanwhile');
+        };
         // Fast path: the configured name (or one of its spellings) was said.
-        if (isWake(ln.text)) return answer('they addressed you by name', ln, turnOver);
-        if (!behaviour) return;
+        if (isWake(turn.text)) {
+          turnRouting.settle(speakerKey, token);
+          return answer('they addressed you by name', ln, turnOver);
+        }
+        const voiceCfg = (behaviour as Behaviour | null)?.voice;
+        // Alone with the AI and asking it something: nobody else it could be meant for (AI settings decide).
+        if (answerWithoutCheck(turn, presentNames().length, voiceCfg?.aloneQuestionsSkipCheck ?? true)) {
+          turnRouting.settle(speakerKey, token);
+          voiceMeter.note('route_skipped_alone');
+          return answer('they are talking to you', ln, turnOver);
+        }
+        if (!behaviour) {
+          turnRouting.settle(speakerKey, token);
+          return;
+        }
         // Otherwise the model judges from context: follow-up, misheard name, question to the room.
         const routeArgs = () => ({
-          line: ln,
+          line: turn,
           recent: transcript.all.slice(-12),
           behaviour: behaviour as Behaviour,
           answerRoomQuestions: prep.replyMode === 'any',
@@ -1290,12 +1398,20 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         try {
           // Two attempts: a slow one gets company after voice.routeHedgeMs, a failed one is retried at once – a
           // failed or stuck decision must neither swallow a question nor leave the person waiting.
-          d = await hedged(() => route(routeArgs()), (behaviour as Behaviour | null)?.voice?.routeHedgeMs ?? 1500, () => voiceMeter.note('route_hedged'));
+          // The second attempt starts at another model; each model call has its own time limit (a busy model was
+          // measured hanging for 20 s).
+          d = await hedged(
+            (attempt) => route(routeArgs(), { attempt, timeoutMs: voiceCfg?.routeTimeoutMs ?? 4000 }),
+            voiceCfg?.routeHedgeMs ?? 1500,
+            () => voiceMeter.note('route_hedged'),
+          );
         } catch (err) {
+          if (!turnRouting.settle(speakerKey, token)) return superseded();
           voiceMeter.note('route_failed');
           logger.warn({ err, line: ln.id }, 'could not decide whether to answer');
           return;
         }
+        if (!turnRouting.settle(speakerKey, token)) return superseded();
         logger.info({ line: ln.id, respond: d.respond, kind: d.kind, reason: d.reason }, 'line routed');
         if (!d.respond) {
           voiceMeter.note('not_addressed');
@@ -1685,6 +1801,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         stopCamera(p.identity);
         moderator.participantLeft(p.identity);
         turnGate.forget(p.identity);
+        turnRouting.forget(p.identity);
         languageBy.delete(p.identity);
         refreshOrg();
         refreshScope(3000);

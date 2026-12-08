@@ -68,7 +68,23 @@ export function routePrompt(i: RouteInput): string {
   ].join('\n');
 }
 
-export type RouteFn = (input: RouteInput) => Promise<RouteDecision>;
+/** `attempt`: 0 first, 1 the hedged second one (starts at another model); `timeoutMs`: per model call. */
+export interface RouteCallOptions {
+  attempt?: number;
+  timeoutMs?: number;
+}
+export type RouteFn = (input: RouteInput, opts?: RouteCallOptions) => Promise<RouteDecision>;
+
+/** A spoken line that ends as a question (speech-to-text punctuates it), in any script. */
+export const askedQuestion = (text: string): boolean => /[?？؟;]["'”’)\]]*\s*$/u.test(text.trim());
+
+/**
+ * Alone with the AI and asking a question: there is nobody else it could be meant for, so the "should I answer?"
+ * model call (seconds when the model is busy) is skipped. AI settings → voice.aloneQuestionsSkipCheck turns it on/off.
+ */
+export function answerWithoutCheck(line: Pick<Utterance, 'text' | 'channel'>, peoplePresent: number, enabled: boolean): boolean {
+  return enabled && peoplePresent <= 1 && line.channel === 'voice' && askedQuestion(line.text);
+}
 
 /**
  * A slow call is usually a slow server, not a slow question: when the first attempt has not answered after
@@ -76,7 +92,7 @@ export type RouteFn = (input: RouteInput) => Promise<RouteDecision>;
  * attempt starts the other at once. Rejects only when both have failed. 0 = never a second attempt.
  */
 export function hedged<T>(
-  run: () => Promise<T>,
+  run: (attempt: number) => Promise<T>,
   afterMs: number,
   onHedge: () => void = () => {},
   setTimer: (fn: () => void, ms: number) => unknown = (fn, ms) => setTimeout(fn, ms),
@@ -90,7 +106,7 @@ export function hedged<T>(
     let timer: unknown = null;
     const attempt = () => {
       started++;
-      run().then(
+      run(started - 1).then(
         (v) => {
           if (done) return;
           done = true;
@@ -122,8 +138,15 @@ export function hedged<T>(
 }
 
 export function geminiRouter(call: StructuredCall): RouteFn {
-  return async (input) => {
-    const d = await call(RouteDecision, { system: SYSTEM, prompt: routePrompt(input), temperature: 0, task: 'router' });
+  return async (input, opts = {}) => {
+    const d = await call(RouteDecision, {
+      system: SYSTEM,
+      prompt: routePrompt(input),
+      temperature: 0,
+      task: 'router',
+      ...(opts.attempt ? { modelOffset: opts.attempt } : {}),
+      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+    });
     // A room question only counts when the host allows it.
     if (d.kind === 'room_question' && !input.answerRoomQuestions) return { ...d, respond: false };
     return { ...d, respond: d.respond && d.kind !== 'none' };

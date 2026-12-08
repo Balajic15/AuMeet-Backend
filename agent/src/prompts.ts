@@ -70,7 +70,8 @@ export function replyInstruction(speaker: string, language: string, why: string)
     `is their most recent line. Reply to ${speaker} – and only to what ${speaker} said, not to other people's lines – ` +
     `addressing them by name, naturally, the way a colleague would on a call, in ${language}. You may answer and also ` +
     `ask them a short question when something they need is unclear. If they are just greeting you, greet them back ` +
-    `warmly by name.`;
+    `warmly by name. If your previous reply already answered what they said (they repeated it, or asked "hello?" while ` +
+    `waiting), do not say it again: add only what is new, or confirm in a few words that you are here.`;
 }
 
 /** Greeting when the AI joins (everyone present) or when someone arrives before the conversation has started. */
@@ -130,4 +131,30 @@ export function waitingRoomInstruction(names: string[], host: string, language: 
 /** The host asked to end the meeting for everyone: a goodbye first (the call ends once it is said). */
 export function endMeetingInstruction(language: string): string {
   return `The meeting will end for everyone as soon as you finish speaking. Say goodbye to everyone in one short, warm sentence, in ${language}. Do not ask anything.`;
+}
+
+/** A lookup (past meetings) is taking a while: the reply that asked for it says so; the answer follows by itself. */
+export function lookupCheckingNote(): string {
+  return 'Still looking this up – it takes a moment. Tell them in a few words that you are checking. The answer will ' +
+    'follow on its own as soon as it is found: do not guess it, do not say you found nothing, and do not ask them to wait.';
+}
+
+/** The same person asked again while their lookup is still running. */
+export function lookupStillRunningNote(): string {
+  return 'The lookup for this question is still running. Say in a few words that you are still checking; the answer ' +
+    'follows on its own. Do not guess it.';
+}
+
+/** The slow lookup has finished: its own reply, to the person who asked. */
+export function lateAnswerInstruction(who: string, question: string, result: string, language: string): string {
+  return `[Meeting system note – not said by anyone; never mention it] You told ${who} you were checking something. ` +
+    `It has been looked up now. Answer ${who} in ${language}, briefly and naturally, from the result below and nothing ` +
+    `else – start with the answer, without apologising for the wait.\n` +
+    fence('WHAT THEY ASKED', question) + '\n' + fence('RESULT OF THE LOOKUP', result);
+}
+
+/** Asked to leave the meeting (by voice): a goodbye, then she leaves once it is said. */
+export function leaveInstruction(language: string): string {
+  return `You will leave the meeting as soon as you finish speaking (the others stay). Say goodbye in one short, warm ` +
+    `sentence, in ${language}. Do not ask anything and do not start a new topic.`;
 }

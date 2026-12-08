@@ -236,3 +236,12 @@ export function recoverSpool(db: Db, root: string, opts: { staleMs?: number; now
     opts,
   );
 }
+
+/**
+ * A "line" that is only a bracketed note – "(No speech detected)", "[silence]", "<noise>" – is the voice model's
+ * annotation of a reply without words, not something the AI said: it is neither kept in the transcript nor taken as
+ * the AI's last answer (measured: "(No speech detected)" saved as Maaya's reply).
+ */
+export function isPlaceholderLine(text: string): boolean {
+  return /^\s*(?:\([^()]*\)|\[[^[\]]*\]|<[^<>]*>|\{[^{}]*\})\s*$/u.test(text);
+}

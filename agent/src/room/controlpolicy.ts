@@ -51,3 +51,15 @@ export function decideControl(st: ControlState, askerIdentity: string | null, ac
   }
   return { go: true, target: {}, who: '', asker: asker.identity };
 }
+
+/**
+ * Who may send the AI out of the meeting by voice: whoever is alone with it, or the host (or a co-host) – it was
+ * brought in for everyone, so one participant among several cannot dismiss it. Anyone else is told to ask the host.
+ */
+export function decideLeave(o: { peoplePresent: number; askerIsHost: boolean; hosts: string[] }): { go: true } | { go: false; say: string } {
+  if (o.peoplePresent <= 1 || o.askerIsHost) return { go: true };
+  return {
+    go: false,
+    say: `Not leaving: only the host can send you out while others are here. Say so briefly, and that ${o.hosts.join(' or ') || 'the host'} can ask you to leave.`,
+  };
+}

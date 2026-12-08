@@ -70,6 +70,9 @@ export const Behaviour = z.object({
       interruptMinWords: z.number().int().min(1).max(10).optional(),
       endpointingMs: z.number().int().min(10).max(2000).optional(),
       routeHedgeMs: z.number().int().min(0).max(10_000).optional(),
+      routeTimeoutMs: z.number().int().min(1000).max(30_000).optional(),
+      aloneQuestionsSkipCheck: z.boolean().optional(),
+      slowLookupMs: z.number().int().min(0).max(30_000).optional(),
       engine: z.enum(['live', 'standard']).optional(),
       greet: z.boolean().optional(),
     })

@@ -15,6 +15,8 @@ export type StructuredCall = <T>(
     timeoutMs?: number;
     task?: string;
     images?: Array<{ mimeType: string; data: string }>;
+    /** Start this many models further down the list (a second, parallel attempt should not queue at the same model). */
+    modelOffset?: number;
   },
 ) => Promise<T>;
 
@@ -30,6 +32,12 @@ export interface GeminiOptions {
   env?: Record<string, string | undefined>;
   /** Every attempt, for usage tracking and cost control. */
   onUsage?: (u: UsageEvent) => void;
+  /**
+   * A model that answered "overloaded" (503, high demand, timeout) is tried last for this long, so the next calls go
+   * straight to one that answers instead of each waiting for the same failure first. 0 = off.
+   */
+  overloadCooldownMs?: number;
+  now?: () => number;
   /** Tests only. */
   makeClient?: (key: string) => Pick<GoogleGenAI, 'models'>;
 }
@@ -56,6 +64,17 @@ export function geminiStructured(o: GeminiOptions): StructuredCall {
   const pool = new KeyPool(o.apiKeys, o.makeClient ?? ((apiKey) => new GoogleGenAI({ apiKey })));
   const schemas = new WeakMap<object, Record<string, unknown>>();
   const noThinking = new Set<string>();
+  const now = o.now ?? Date.now;
+  /** Model → until when it counts as overloaded. */
+  const overloadedUntil = new Map<string, number>();
+  /** The task's models, rotated by `offset`, with models that were just overloaded moved to the end. */
+  const modelOrder = (list: string[], offset: number): string[] => {
+    const k = list.length ? ((offset % list.length) + list.length) % list.length : 0;
+    const rotated = [...list.slice(k), ...list.slice(0, k)];
+    const t = now();
+    const cool = (m: string) => (overloadedUntil.get(m) ?? 0) > t;
+    return [...rotated.filter((m) => !cool(m)), ...rotated.filter(cool)];
+  };
 
   const jsonSchemaFor = (schema: z.ZodType): Record<string, unknown> => {
     let s = schemas.get(schema);
@@ -67,8 +86,8 @@ export function geminiStructured(o: GeminiOptions): StructuredCall {
     return s;
   };
 
-  return async (schema, { system, prompt, temperature = 0.1, timeoutMs, task = 'default', images }) => {
-    const models = modelsForTask(task, o.models, o.env ?? {});
+  return async (schema, { system, prompt, temperature = 0.1, timeoutMs, task = 'default', images, modelOffset = 0 }) => {
+    const models = modelOrder(modelsForTask(task, o.models, o.env ?? {}), modelOffset);
     const contents = images?.length
       ? [{ role: 'user', parts: [{ text: prompt }, ...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.data } }))] }]
       : prompt;
@@ -112,6 +131,7 @@ export function geminiStructured(o: GeminiOptions): StructuredCall {
             o.onUsage?.({ task, model, keyId: key.id, ok: false, ms: Date.now() - t, inputTokens: 0, outputTokens: 0, error: kind });
             if (kind === 'quota') pool.cool(key, retryAfterMs(err));
             else if (kind === 'auth') pool.cool(key, AUTH_COOLDOWN_MS);
+            else if (kind === 'overload' && (o.overloadCooldownMs ?? 0) > 0) overloadedUntil.set(model, now() + o.overloadCooldownMs!);
           }
         }
         const kind = classify(lastErr);

@@ -46,6 +46,8 @@ const Env = z.object({
   VOICE_LLM_TIMEOUT_SECONDS: z.coerce.number().min(1).max(120).default(12),
   // Live voice (AI settings → voice.engine = 'live'): Gemini Live speaks the reply itself. Measured Dec 2026 from the
   // production host: first audio ~0.5–0.8 s (gemini-3.8-live) vs ~1–4.5 s for text + Cartesia.
+  /** A Gemini model that answered "overloaded" is tried last for this long (0 = off). */
+  GEMINI_OVERLOAD_COOLDOWN_MS: z.coerce.number().int().min(0).max(3_600_000).default(60_000),
   GEMINI_LIVE_MODEL: z.string().default('gemini-3.8-live'),
   GEMINI_LIVE_VOICE: z.string().default('Aoede'),
   CARTESIA_API_KEY: z.string().min(1, 'CARTESIA_API_KEY is required'),

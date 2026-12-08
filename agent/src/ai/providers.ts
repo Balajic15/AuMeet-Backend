@@ -24,6 +24,8 @@ export interface StructuredOpts {
   timeoutMs?: number;
   task?: string;
   images?: Images;
+  /** Start further down the provider's model list (Gemini; a parallel second attempt). */
+  modelOffset?: number;
 }
 export type StructuredFn = <T>(schema: z.ZodType<T>, opts: StructuredOpts) => Promise<T>;
 

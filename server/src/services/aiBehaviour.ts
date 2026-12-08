@@ -76,6 +76,12 @@ const Voice = z.object({
   endpointingMs: z.number().int().min(10).max(2000).optional(),
   /** "Should I answer this?" not decided after this long: a second attempt runs alongside, first answer wins (0 = off). */
   routeHedgeMs: z.number().int().min(0).max(10_000).optional(),
+  /** The longest one "should I answer?" model call may take before the next model is tried (a busy model can hang 20 s). */
+  routeTimeoutMs: z.number().int().min(1000).max(30_000).optional(),
+  /** Alone with the AI and asking a question: answered without the "should I answer?" model call (nobody else it could be for). */
+  aloneQuestionsSkipCheck: z.boolean().optional(),
+  /** A past-meetings lookup still running after this long: the AI says it is checking, and answers once it is found. */
+  slowLookupMs: z.number().int().min(0).max(30_000).optional(),
   /** 'live': Gemini Live speaks the replies (fastest); 'standard': a text model, read out by Cartesia. */
   engine: z.enum(['live', 'standard']).optional(),
   /** Greet when the AI joins, and people who arrive before the conversation has started (never later). */
