@@ -24,6 +24,8 @@ export interface StructuredOpts {
   timeoutMs?: number;
   task?: string;
   images?: Images;
+  /** The provider to try first (the meeting's choice); the others stay as fallback. */
+  provider?: string;
   /** Start further down the provider's model list (a parallel second attempt). */
   modelOffset?: number;
 }
@@ -236,6 +238,8 @@ export class ProviderRouter {
     private readonly env: Record<string, string | undefined>,
     private readonly now: () => number = Date.now,
     private readonly log?: (msg: string, data: Record<string, unknown>) => void,
+    /** Display names by provider id ("groq" → "Groq"); default: the id. */
+    private readonly labelsById: Record<string, string> = {},
   ) {
     for (const name of providers.keys()) this.health.set(name, { provider: name, calls: 0, failures: 0, consecutiveFailures: 0, openUntil: 0, avgMs: 0, lastOkAt: null, lastError: null, fallbacksServed: 0 });
   }
@@ -244,12 +248,25 @@ export class ProviderRouter {
     return [...this.providers.keys()];
   }
 
-  /** Provider order for a task (configured ones only). */
-  route(task?: string): string[] {
-    const spec = (task && this.env[`AI_ROUTE_${task.toUpperCase()}`]) || this.env['AI_PROVIDERS'] || 'gemini,openai';
+  /** The configured providers with their display names (no secrets). */
+  get labels(): Array<{ id: string; label: string }> {
+    return this.names.map((id) => ({ id, label: this.labelsById[id] ?? id }));
+  }
+
+  has(id: string): boolean {
+    return this.providers.has(id);
+  }
+
+  /**
+   * Provider order for a task (configured ones only): AI_ROUTE_<TASK>, else AI_PROVIDERS, else Gemini then the others
+   * in the order they were configured. `prefer` (the meeting's chosen provider) goes first when it is configured.
+   */
+  route(task?: string, prefer?: string): string[] {
+    const spec = (task && this.env[`AI_ROUTE_${task.toUpperCase()}`]) || this.env['AI_PROVIDERS'] || 'gemini';
     const wanted = spec.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-    const order = [...wanted.filter((n) => this.providers.has(n)), ...[...this.providers.keys()].filter((n) => !wanted.includes(n))];
-    return [...new Set(order)];
+    const order = [...new Set([...wanted.filter((n) => this.providers.has(n)), ...[...this.providers.keys()].filter((n) => !wanted.includes(n))])];
+    const first = prefer?.trim().toLowerCase();
+    return first && this.providers.has(first) ? [first, ...order.filter((n) => n !== first)] : order;
   }
 
   status(): ProviderHealth[] {
@@ -257,7 +274,7 @@ export class ProviderRouter {
   }
 
   readonly structured: StructuredFn = async <T>(schema: z.ZodType<T>, opts: StructuredOpts): Promise<T> => {
-    const order = this.route(opts.task);
+    const order = this.route(opts.task, opts.provider);
     const t = this.now();
     const usable = order.filter((n) => this.health.get(n)!.openUntil <= t);
     const tryList = usable.length ? [...usable, ...order.filter((n) => !usable.includes(n))] : order;
