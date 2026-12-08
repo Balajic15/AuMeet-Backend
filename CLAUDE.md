@@ -25,8 +25,9 @@ People configure her and review meetings in the web app.
 - **No hard-coded behaviour.** No fixed phrases, keyword rules or magic thresholds for what Maaya says or when.
   Decisions come from the model at run time; tunable numbers go into the behaviour settings (seed + schemas above).
 - **Settings layers.** System default (`ai_profiles/default`) ← host account (`users.aiBehaviour`) ← meeting
-  (`meetings.aiBehaviour`). Server: `mergeLayers()` / `resolve()`; agent: `loadBehaviour(db, meetingCode)`, reloaded
-  live when the host edits settings mid-meeting.
+  (`meetings.aiBehaviour`). Server: `mergeLayers()` / `resolve()`; agent: `loadBehaviour(db, meetingCode)`. A running
+  agent reloads only when the room's `prepVersion` changes – `pushRoomState()` in `server/src/routes/meetings.ts` does
+  that for meeting edits; account-level edits (`PUT /api/ai/behaviour`) currently reach the next meeting only.
 - **Four MongoDB stores** (`server/src/db/stores.ts`): core `MONGODB_URI`; conversation (transcripts, meeting_insights)
   `MONGODB_URL_2`; memory `MONGODB_URL_3`; files + `ai_usage` `MONGODB_URL_4`. Reach collections through models or
   `col()`, never a hard-wired connection.

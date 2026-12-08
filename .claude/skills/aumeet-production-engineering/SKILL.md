@@ -32,6 +32,13 @@ The supplied notes describe services including server, worker, web, agent, Redis
 - A rollback requires its own explicit approval.
 - Do not resize or replace infrastructure without presenting cost, downtime, and resource implications and obtaining approval.
 
+## What a restart interrupts
+- `agent` or `maaya`: ends every meeting it is in – only after `live-rooms.js` exits 0 (see `aumeet-deploy`).
+- `server`: a few seconds without API; running agents retry their calls; meetings continue.
+- `worker`: queued recaps wait and resume (BullMQ); no meeting is affected.
+- `redis`: queued jobs survive (append-only file); `redis-cache` loses only cache.
+Every restart still needs the user's OK; this list is what to tell them it costs.
+
 ## Incident response
 1. Establish whether the issue is scheduled downtime or an actual outage.
 2. Run read-only checks first: service status, unauthenticated health endpoint, recent relevant logs, disk/memory, and agent registration.
