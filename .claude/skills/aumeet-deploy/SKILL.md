@@ -37,8 +37,9 @@ earlier change, or a deadline are not approval: finish and test, then ask "Deplo
 
 ## 3. Deploy (after "deploy")
 
-1. Bring the work onto `main`: `git checkout main && git merge --ff-only <branch>`. If that fails, `main` moved:
-   `git merge --no-edit <branch>`, run the agent tests and typechecks again, then continue. Then `git push origin main`.
+1. Bring the work onto `main`: `git checkout main && git merge --ff-only <branch>`, then `git push origin main`.
+   If the fast-forward fails, `main` moved: stop and report – a merge commit or conflict resolution needs review and
+   the affected tests again before it ships.
 2. Run on the host in the foreground (detached `nohup`/`setsid` runs have been blocked). The build takes several
    minutes, so give the Bash call `timeout: 600000` or `run_in_background: true`:
 
@@ -60,7 +61,7 @@ ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'cd ~/aumeet && L=~/deploy-$(date 
 | `LiveKit could not be asked – nothing was changed` | the live-meeting check failed | report; nothing changed; retry later – never drop `--idle-only` |
 | `set INTERNAL_API_SECRET …` / `… differs between server/.env and agent/.env` | the shared secret is missing or different | nothing changed; report – fixing it is an `.env` change (section 6) |
 | build error (`compose build` failed) | an image did not build | nothing changed (the old containers run); fix the code locally, push, deploy again |
-| `no space left on device` | the disk is full | report; `docker builder prune -f --keep-storage 2gb && docker image prune -f` frees space (read the numbers first with `df -h /` and `docker system df`) |
+| `no space left on device` | the disk is full | report `df -h /` and `docker system df`; pruning (`docker builder prune -f --keep-storage 2gb`, `docker image prune -f`) needs the user's OK |
 | `health check failed – roll back with: …` | the new version doesn't answer | collect `dc logs --since 10m server` (section 8), tell the user, recommend the rollback in section 5 |
 
 ## 4. After
@@ -113,8 +114,9 @@ The schedule stops the app within 10 minutes of any start in off hours. Say it m
 
 ```bash
 ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'crontab -l > ~/crontab.bak && crontab -l | sed "s|^\(.*aumeet-schedule.sh\)|#\1|" | crontab - && cd ~/aumeet && docker compose --profile https --profile zoom start'
-# afterwards – restore the schedule (it stops the app at its next run if no meeting is live):
-ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'crontab ~/crontab.bak && crontab -l | grep aumeet-schedule'
+# afterwards – re-enable only the schedule line (other crontab edits made meanwhile stay); it stops the app at its
+# next run if no meeting is live:
+ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'crontab -l | sed "s|^#\(.*aumeet-schedule.sh\)|\1|" | crontab - && crontab -l | grep aumeet-schedule'
 ```
 
 ## 8. Production looks down / Maaya doesn't join (read-only first)
