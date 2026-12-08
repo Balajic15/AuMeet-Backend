@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { type Behaviour } from '../core/ai.service';
+import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { AiService, type Behaviour } from '../core/ai.service';
 
 /** Edits a full behaviour; the parent decides where it is saved (account or meeting). */
 @Component({
@@ -48,6 +48,24 @@ import { type Behaviour } from '../core/ai.service';
       </div>
     </section>
 
+    <section class="sec">
+      <h3>AI provider</h3>
+      <p class="hint">Used for {{ b.name || 'Maaya' }}'s decisions, notes and answers in meetings. Her voice always uses Gemini Live. If the chosen provider fails, the others take over.</p>
+      <div class="field">
+        <label for="be-provider">Provider</label>
+        @let chosen = b.provider || 'auto';
+        <select id="be-provider" class="input" (change)="set({ provider: $any($event.target).value })">
+          <option value="auto" [selected]="chosen === 'auto'">Automatic (recommended)</option>
+          @for (p of providers(); track p.id) {
+            <option [value]="p.id" [selected]="chosen === p.id">{{ p.label }}</option>
+          }
+          @if (chosen !== 'auto' && loaded() && !offered(chosen)) {
+            <option [value]="chosen" selected>{{ chosen }} (not available – Automatic is used)</option>
+          }
+        </select>
+      </div>
+    </section>
+
 
   `,
   styles: `
@@ -73,6 +91,26 @@ import { type Behaviour } from '../core/ai.service';
 export class BehaviourEditor {
   readonly value = input.required<Behaviour>();
   readonly changed = output<Behaviour>();
+  /** The providers the server has keys for. */
+  protected readonly providers = signal<Array<{ id: string; label: string }>>([]);
+  protected readonly loaded = signal(false);
+
+  constructor() {
+    inject(AiService)
+      .providers()
+      .then(
+        (r) => {
+          this.providers.set(r.providers);
+          this.loaded.set(true);
+        },
+        // Without the list, only Automatic and the stored choice are shown.
+        () => this.loaded.set(true),
+      );
+  }
+
+  protected offered(id: string): boolean {
+    return this.providers().some((p) => p.id === id);
+  }
 
   protected set(patch: Partial<Behaviour>): void {
     this.changed.emit({ ...this.value(), ...patch });

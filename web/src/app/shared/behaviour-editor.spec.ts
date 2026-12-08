@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it } from 'vitest';
-import { behaviourDiff, talkLabel, type Behaviour } from '../core/ai.service';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AiService, behaviourDiff, talkLabel, type Behaviour } from '../core/ai.service';
 import { BehaviourEditor } from './behaviour-editor';
 
 const base: Behaviour = {
@@ -11,6 +11,13 @@ const base: Behaviour = {
   limits: { minGapSeconds: 60, maxPerTenMinutes: 4, pauseMs: 1800, warmupSeconds: 20, repeatTopicMinutes: 15, minCheckSeconds: 8 },
   engine: { contextLines: 30 },
 };
+
+/** The providers the server has keys for (GET /api/ai/providers). */
+const providers = vi.fn(async () => ({ providers: [{ id: 'gemini', label: 'Gemini' }, { id: 'groq', label: 'Groq' }], liveVoice: 'gemini' }));
+beforeEach(() => {
+  providers.mockClear();
+  TestBed.configureTestingModule({ imports: [BehaviourEditor], providers: [{ provide: AiService, useValue: { providers } }] });
+});
 
 describe('AI behaviour editing', () => {
   it('saves only what differs from the layer below', () => {
@@ -47,5 +54,52 @@ describe('AI behaviour editing', () => {
     expect(out[1]!.watchFor.time).toBe(false);
     expect(out[2]!.wakeWords).toEqual(['Au Meet', 'Oh Meet']);
     expect(el.textContent).toContain('When it helps');
+  });
+});
+
+/** The "AI provider" dropdown: the providers the server has keys for, Automatic first. */
+describe('BehaviourEditor – AI provider', () => {
+  async function render(provider: string | undefined) {
+    const fixture = TestBed.createComponent(BehaviourEditor);
+    fixture.componentRef.setInput('value', { ...base, provider });
+    const emitted: Behaviour[] = [];
+    fixture.componentInstance.changed.subscribe((b) => emitted.push(b));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select = (fixture.nativeElement as HTMLElement).querySelector('#be-provider') as HTMLSelectElement;
+    return { fixture, select, emitted };
+  }
+  const options = (s: HTMLSelectElement) => Array.from(s.options).map((o) => o.textContent!.trim());
+
+  it('lists Automatic and the configured providers, with the stored one selected', async () => {
+    const { select } = await render('groq');
+    expect(options(select)).toEqual(['Automatic (recommended)', 'Gemini', 'Groq']);
+    expect(select.value).toBe('groq');
+  });
+
+  it('no choice shows Automatic', async () => {
+    const { select } = await render(undefined);
+    expect(select.value).toBe('auto');
+  });
+
+  it('choosing a provider emits it', async () => {
+    const { select, emitted } = await render('groq');
+    select.value = 'gemini';
+    select.dispatchEvent(new Event('change'));
+    expect(emitted.at(-1)?.provider).toBe('gemini');
+  });
+
+  it('a stored provider that is no longer available is shown as such', async () => {
+    const { select } = await render('cerebras');
+    expect(options(select)).toContain('cerebras (not available – Automatic is used)');
+    expect(select.value).toBe('cerebras');
+  });
+
+  it('explains what the choice covers', async () => {
+    const { fixture } = await render(undefined);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      "Used for Maaya's decisions, notes and answers in meetings. Her voice always uses Gemini Live. If the chosen provider fails, the others take over.",
+    );
   });
 });

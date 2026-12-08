@@ -4,6 +4,8 @@ import { firstValueFrom } from 'rxjs';
 
 /** How the AI behaves (server: services/aiBehaviour.ts). */
 export interface Behaviour {
+  /** "auto" or the id of an AI provider the server has a key for (GET /api/ai/providers). */
+  provider?: string;
   name: string;
   wakeWords: string[];
   talkativeness: number;
@@ -151,6 +153,11 @@ export function behaviourDiff(value: Behaviour, base: Behaviour): BehaviourOverr
 @Injectable({ providedIn: 'root' })
 export class AiService {
   private readonly http = inject(HttpClient);
+
+  /** The AI providers a host can choose for meetings (ids and names only); the live voice always runs on Gemini. */
+  providers(): Promise<{ providers: Array<{ id: string; label: string }>; liveVoice: string }> {
+    return firstValueFrom(this.http.get<{ providers: Array<{ id: string; label: string }>; liveVoice: string }>('/api/ai/providers'));
+  }
 
   account(): Promise<{ defaults: Behaviour; account: BehaviourOverride; effective: Behaviour }> {
     return firstValueFrom(this.http.get<{ defaults: Behaviour; account: BehaviourOverride; effective: Behaviour }>('/api/ai/behaviour'));
