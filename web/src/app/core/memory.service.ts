@@ -125,6 +125,8 @@ export interface KnowledgeVersion {
   ownerUserId: string | null;
   dueDate: string | null;
   people: string[];
+  /** The viewer hosts the meeting this came from, so may hide it. */
+  canHide?: boolean;
   /** person = marked by someone; tool = status read from the project tool (Jira). */
   origin: 'meeting' | 'person' | 'tool';
   validFrom: string;
@@ -162,7 +164,21 @@ export interface KnowledgeQuery {
   view?: 'all' | 'attention' | 'changed';
 }
 
-export type KnowledgeMark = 'still_valid' | 'outdated' | 'done' | 'reopen';
+export type KnowledgeMark = 'still_valid' | 'outdated' | 'done' | 'reopen' | 'correct';
+
+/** A version the host hid (wrong / not to keep), for restoring. */
+export interface HiddenVersion {
+  id: string;
+  threadId: string;
+  kind: KnowledgeKind;
+  title: string;
+  statement: string;
+  meetingCode: string;
+  meetingTitle: string;
+  date: string;
+  hiddenAt: string | null;
+  hiddenReason: string;
+}
 
 @Injectable({ providedIn: 'root' })
 export class MemoryService {
@@ -194,8 +210,18 @@ export class MemoryService {
     return firstValueFrom(this.http.get<KnowledgeOverview>('/api/memory/knowledge' + (qs ? '?' + qs : '')));
   }
 
-  markKnowledge(threadId: string, mark: KnowledgeMark): Promise<{ thread: KnowledgeThread }> {
-    return firstValueFrom(this.http.post<{ thread: KnowledgeThread }>('/api/memory/knowledge/' + encodeURIComponent(threadId) + '/mark', { mark }));
+  /** For "correct": the corrected statement and, optionally, what was wrong. */
+  markKnowledge(threadId: string, mark: KnowledgeMark, correction?: { statement: string; note?: string }): Promise<{ thread: KnowledgeThread }> {
+    return firstValueFrom(this.http.post<{ thread: KnowledgeThread }>('/api/memory/knowledge/' + encodeURIComponent(threadId) + '/mark', { mark, ...correction }));
+  }
+
+  /** Hide one version (host of its meeting only) – or restore it. */
+  setKnowledgeHidden(versionId: string, hide: boolean): Promise<{ ok: boolean }> {
+    return firstValueFrom(this.http.post<{ ok: boolean }>(`/api/memory/knowledge/versions/${encodeURIComponent(versionId)}/${hide ? 'hide' : 'restore'}`, {}));
+  }
+
+  hiddenKnowledge(): Promise<{ versions: HiddenVersion[] }> {
+    return firstValueFrom(this.http.get<{ versions: HiddenVersion[] }>('/api/memory/knowledge/hidden'));
   }
 
   /** Who owns what across all my meetings. */

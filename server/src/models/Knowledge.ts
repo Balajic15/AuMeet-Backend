@@ -99,6 +99,11 @@ const KnowledgeSchema = new Schema(
     /** After this, the knowledge should be re-confirmed (stored AI settings per kind). */
     reviewAfter: { type: Date, default: null },
     embedding: { type: [Number], default: [] },
+    /** Hidden by the meeting's host (wrong or not to be kept): left out everywhere, kept for restoring. */
+    hidden: {
+      type: new Schema({ at: { type: Date, required: true }, by: { type: String, required: true }, reason: { type: String, default: '' } }, { _id: false }),
+      default: undefined,
+    },
   },
   { collection: 'knowledge', timestamps: true },
 );

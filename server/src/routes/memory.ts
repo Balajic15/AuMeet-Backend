@@ -13,7 +13,7 @@ import { buildLedger, type LedgerTask } from '../memory/ledger.js';
 import { FollowActionModel, type FollowAction } from '../models/FollowAction.js';
 import { publicAction, reportTaskProgress } from '../services/followThrough.js';
 import { KNOWLEDGE_KINDS } from '../models/Knowledge.js';
-import { markThread, MARKS, summarise, syncTaskStatus, visibleThreads } from '../memory/knowledge.js';
+import { hiddenVersions, markThread, MARKS, setVersionHidden, summarise, syncTaskStatus, visibleThreads, type ThreadView, type VersionView } from '../memory/knowledge.js';
 import { badRequest } from '../utils/httpError.js';
 
 const router = Router();
@@ -181,6 +181,13 @@ const KnowledgeQuery = z.object({
  * The organisation's knowledge as this user may see it: projects, people's commitments, decision history,
  * conflicts and possibly outdated items. Every thread shows its current state, its history and its sources.
  */
+/** Marks the versions the viewer may hide (they host the meeting it came from) – the page offers it only there. */
+async function withHostRights(userId: string, threads: ThreadView[]) {
+  const hosted = new Set((await MeetingModel.find({ host: userId }).select({ code: 1 }).lean()).map((m) => m.code));
+  const mark = (v: VersionView) => ({ ...v, canHide: hosted.has(v.source.meetingCode) });
+  return threads.map((t) => ({ ...t, current: mark(t.current), conflict: t.conflict ? mark(t.conflict) : null, history: t.history.map(mark) }));
+}
+
 router.get('/knowledge', async (req, res) => {
   const q = KnowledgeQuery.parse(req.query);
   const uid = req.auth!.sub;
@@ -189,22 +196,42 @@ router.get('/knowledge', async (req, res) => {
   let threads = await visibleThreads(scope, { project: q.project, person: q.person, personUserId: q.mine ? uid : undefined, kind: q.kind });
   if (q.view === 'attention') threads = threads.filter((t) => t.flags.conflict || t.flags.stale || t.flags.overdue || ['blocked', 'waiting'].includes(t.current.state));
   if (q.view === 'changed') threads = threads.filter((t) => t.flags.changed);
-  res.json({ ...summarise(all), threads: threads.slice(0, 200), total: threads.length });
+  res.json({ ...summarise(all), threads: await withHostRights(uid, threads.slice(0, 200)), total: threads.length });
 });
+
+/** Versions hidden in meetings I host (to restore them). */
+router.get('/knowledge/hidden', async (req, res) => {
+  res.json({ versions: await hiddenVersions(req.auth!.sub) });
+});
+
+for (const [action, hide] of [['hide', true], ['restore', false]] as const) {
+  router.post(`/knowledge/versions/:versionId/${action}`, async (req, res) => {
+    const body = z.object({ reason: z.string().max(300).optional() }).safeParse(req.body ?? {});
+    if (!body.success) throw badRequest('reason: at most 300 characters');
+    const r = await setVersionHidden(req.auth!.sub, String(req.params.versionId), hide, body.data.reason ?? '');
+    if (r.result === 'not_found') throw notFound('Not found');
+    if (r.result === 'forbidden') throw forbidden('Only the host of the meeting it came from can do this');
+    res.locals['auditMeeting'] = r.meetingCode;
+    res.json({ ok: true });
+  });
+}
 
 router.get('/knowledge/:threadId', async (req, res) => {
   const scope = await accessScope(req.auth!.sub);
   const [thread] = await visibleThreads(scope, { threadIds: [String(req.params.threadId)] });
   if (!thread) throw notFound('Not found');
-  res.json({ thread });
+  res.json({ thread: (await withHostRights(req.auth!.sub, [thread]))[0] });
 });
 
 router.post('/knowledge/:threadId/mark', async (req, res) => {
-  const parsed = z.object({ mark: z.enum(MARKS) }).safeParse(req.body);
-  if (!parsed.success) throw badRequest('mark must be one of ' + MARKS.join(', '));
-  const thread = await markThread(req.auth!.sub, String(req.params.threadId), parsed.data.mark);
+  const parsed = z
+    .object({ mark: z.enum(MARKS), statement: z.string().max(600).optional(), note: z.string().max(300).optional() })
+    .refine((b) => b.mark !== 'correct' || !!b.statement?.trim(), { message: 'a correction needs the corrected statement' })
+    .safeParse(req.body);
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message === 'a correction needs the corrected statement' ? 'A correction needs the corrected statement' : 'mark must be one of ' + MARKS.join(', '));
+  const thread = await markThread(req.auth!.sub, String(req.params.threadId), parsed.data.mark, new Date(), { statement: parsed.data.statement, note: parsed.data.note });
   if (!thread) throw notFound('Not found');
-  res.json({ thread });
+  res.json({ thread: (await withHostRights(req.auth!.sub, [thread]))[0] });
 });
 
 export default router;

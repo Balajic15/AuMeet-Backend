@@ -306,3 +306,88 @@ describe('execution memory: Jira links', () => {
     expect(renderThreads(ts)).toContain('Jira SHOP-42');
   });
 });
+
+describe('corrections and hiding', () => {
+  /** sA: Postgres (shared with Uma); sB: MongoDB (Hana alone), linked to the same thread. */
+  async function linked() {
+    const w = await world();
+    answers.push({ entries: [entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2] })] });
+    await consolidateSession('sA', fakeAi);
+    answers.push((p: string) => ({ entries: [entry({ item: 'D1', thread: refOf(p, 'Primary database'), statement: 'The shop moves to MongoDB.', change: 'changed', evidence: [1] })] }));
+    await consolidateSession('sB', fakeAi);
+    const [t] = await visibleThreads(await accessScope(w.h.id), {}, new Date('2026-05-10'));
+    return { ...w, threadId: t!.threadId };
+  }
+
+  it('a correction replaces what is valid, keeps the original in history, and says who corrected it', async () => {
+    const { h, u, threadId } = await linked();
+    const bad = await request(app).post(`/api/memory/knowledge/${threadId}/mark`).set(u.auth).send({ mark: 'correct', statement: '  ' });
+    expect(bad.status).toBe(400);
+    const r = await request(app).post(`/api/memory/knowledge/${threadId}/mark`).set(u.auth).send({ mark: 'correct', statement: 'The shop uses Postgres 16 with read replicas.', note: 'the version was missing' });
+    expect(r.status).toBe(200);
+    expect(r.body.thread.current).toMatchObject({ statement: 'The shop uses Postgres 16 with read replicas.', change: 'changed', origin: 'person' });
+    expect(r.body.thread.current.changeNote).toMatch(/Corrected by Uma.*the version was missing/);
+    expect(r.body.thread.history.map((v: { statement: string }) => v.statement)).toContain('The shop uses Postgres.');
+    // Hana saw a newer version (MongoDB, from B): Uma's correction of the Postgres version does not override it
+    const hana = (await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10')))[0]!;
+    expect(hana.current.statement).toBe('The shop moves to MongoDB.');
+    // a thread Uma cannot see cannot be corrected
+    const none = await request(app).post('/api/memory/knowledge/nope/mark').set(u.auth).send({ mark: 'correct', statement: 'x' });
+    expect(none.status).toBe(404);
+  });
+
+  it('only the meeting host hides a version; hidden is gone everywhere, logged, and can be restored', async () => {
+    const { h, u, threadId } = await linked();
+    const mongoVersion = (await KnowledgeModel.findOne({ 'source.sessionId': 'sB' }).lean())!;
+    const pgVersion = (await KnowledgeModel.findOne({ 'source.sessionId': 'sA' }).lean())!;
+    // the page offers hiding only where the viewer hosts the meeting
+    const asHost = await request(app).get(`/api/memory/knowledge/${threadId}`).set(h.auth);
+    expect(asHost.body.thread.history.map((v: { canHide: boolean }) => v.canHide)).toEqual([true, true]);
+    const asUma = await request(app).get(`/api/memory/knowledge/${threadId}`).set(u.auth);
+    expect(asUma.body.thread.history.map((v: { canHide: boolean }) => v.canHide)).toEqual([false]);
+    // Uma may see sA but is not its host
+    expect((await request(app).post(`/api/memory/knowledge/versions/${pgVersion._id}/hide`).set(u.auth).send({ reason: 'wrong' })).status).toBe(403);
+    // Uma cannot see sB at all
+    expect((await request(app).post(`/api/memory/knowledge/versions/${mongoVersion._id}/hide`).set(u.auth).send({})).status).toBe(404);
+
+    const r = await request(app).post(`/api/memory/knowledge/versions/${mongoVersion._id}/hide`).set(h.auth).send({ reason: 'Misheard: this was a proposal' });
+    expect(r.status).toBe(200);
+    const [t] = await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10'));
+    expect(t!.threadId).toBe(threadId);
+    expect(t!.history.map((v) => v.statement)).toEqual(['The shop uses Postgres.']);
+    // not found by search either
+    const { relatedThreads } = await import('../src/memory/knowledge.js');
+    expect((await relatedThreads(fakeAi, await accessScope(h.id), 'MongoDB', 5, new Date('2026-05-10'))).flatMap((x) => x.history.map((v) => v.statement))).not.toContain('The shop moves to MongoDB.');
+
+    const hidden = await request(app).get('/api/memory/knowledge/hidden').set(h.auth);
+    expect(hidden.body.versions).toEqual([expect.objectContaining({ id: String(mongoVersion._id), statement: 'The shop moves to MongoDB.', hiddenReason: 'Misheard: this was a proposal' })]);
+    expect((await request(app).get('/api/memory/knowledge/hidden').set(u.auth)).body.versions).toEqual([]);
+    await expect.poll(() => db().collection('audit_events').countDocuments({ action: 'memory.version_hidden', target: String(mongoVersion._id) })).toBe(1);
+
+    expect((await request(app).post(`/api/memory/knowledge/versions/${mongoVersion._id}/restore`).set(h.auth)).status).toBe(200);
+    const [back] = await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10'));
+    expect(back!.current.statement).toBe('The shop moves to MongoDB.');
+  });
+
+  it('reprocessing a meeting keeps its threads, what was hidden, and corrections', async () => {
+    const { h, u, threadId } = await linked();
+    const pg = (await KnowledgeModel.findOne({ 'source.sessionId': 'sA' }).lean())!;
+    // a second, separate item of sA that the host hides
+    answers.push({ entries: [entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2] }), entry({ item: 'T1', kind: 'commitment', title: 'Cluster setup', statement: 'Uma sets up the cluster.', state: 'open', evidence: [3] })] });
+    await consolidateSession('sA', fakeAi);
+    const setup = (await KnowledgeModel.findOne({ title: 'Cluster setup' }).lean())!;
+    await request(app).post(`/api/memory/knowledge/versions/${setup._id}/hide`).set(h.auth).send({ reason: 'not ours' });
+    await request(app).post(`/api/memory/knowledge/${setup.threadId}/mark`).set(h.auth).send({ mark: 'still_valid' });
+    const fix = await request(app).post(`/api/memory/knowledge/${threadId}/mark`).set(u.auth).send({ mark: 'correct', statement: 'The shop uses Postgres 16.' });
+    expect(fix.status).toBe(200);
+
+    // the notes are edited → the session is consolidated again (same result from the model)
+    answers.push({ entries: [entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2] }), entry({ item: 'T1', kind: 'commitment', title: 'Cluster setup', statement: 'Uma sets up the cluster.', state: 'open', evidence: [3] })] });
+    await consolidateSession('sA', fakeAi);
+    const [again] = await KnowledgeModel.find({ 'source.sessionId': 'sA', origin: 'meeting', title: 'Primary database' }).lean();
+    expect(again!.threadId).toBe(pg.threadId);
+    expect((await KnowledgeModel.findOne({ 'source.sessionId': 'sA', origin: 'meeting', title: 'Cluster setup' }).lean())!).toMatchObject({ threadId: setup.threadId, hidden: expect.objectContaining({ reason: 'not ours' }) });
+    const uma = (await visibleThreads(await accessScope(u.id), {}, new Date('2026-05-10'))).find((t) => t.threadId === threadId)!;
+    expect(uma.current.statement).toBe('The shop uses Postgres 16.');
+  });
+});

@@ -94,7 +94,7 @@ async function openThreads(key: string): Promise<Array<{ head: Version; carrier:
   const threadIds = await KnowledgeModel.distinct('threadId', { 'issue.key': key });
   const out: Array<{ head: Version; carrier: Version }> = [];
   for (const threadId of threadIds) {
-    const vs = (await KnowledgeModel.find({ threadId }).sort({ validFrom: 1, createdAt: 1 }).select({ embedding: 0 }).lean()) as unknown as Version[];
+    const vs = (await KnowledgeModel.find({ threadId, hidden: null }).sort({ validFrom: 1, createdAt: 1 }).select({ embedding: 0 }).lean()) as unknown as Version[];
     const head = vs.at(-1);
     const carrier = [...vs].reverse().find((v) => v.issue?.key === key);
     if (head && carrier && OPEN_STATES.has(head.state)) out.push({ head, carrier });
