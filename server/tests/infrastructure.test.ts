@@ -77,3 +77,12 @@ describe('stopping (deploys, the nightly switch-off)', () => {
     expect(seconds(services['worker']!.stop_grace_period)).toBeGreaterThanOrEqual(120);
   });
 });
+
+describe('disk', () => {
+  it('every container log is rotated (Docker keeps them forever otherwise)', () => {
+    for (const [name, s] of Object.entries(services)) {
+      expect(resolve(s.logging?.options?.['max-size']), name).toMatch(/^\d+[km]$/);
+      expect(Number(resolve(s.logging?.options?.['max-file'])), name).toBeGreaterThanOrEqual(2);
+    }
+  });
+});

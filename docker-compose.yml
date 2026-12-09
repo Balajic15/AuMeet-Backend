@@ -35,6 +35,13 @@ x-server-env: &server-env
   # .env files) on the same LiveKit project can never take production meetings.
   AGENT_NAME: ${PROD_AGENT_NAME:-aumeet}
 
+# Container logs: rotated, at most 3 × 10 MB per container (Docker keeps them forever otherwise).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILES:-3}"
+
 services:
   web:
     build: ./web
@@ -48,6 +55,7 @@ services:
       server:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
 
   server:
     build: ./server
@@ -64,6 +72,7 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
     # The API: meetings need it (agent calls, joining), so it goes after the worker and the cache.
     oom_score_adj: -300
     # One host runs everything: limits keep any one service from starving the live agent. Tune per instance size.
@@ -96,6 +105,7 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
     # Background work yields to live meetings: lowest CPU weight, a hard cap, and first to go when memory runs out
     # (an interrupted job is picked up again by BullMQ).
     oom_score_adj: 600
@@ -126,6 +136,7 @@ services:
     volumes:
       - agent-spool:/app/spool
     restart: unless-stopped
+    logging: *logging
     # Live meetings come first: highest CPU weight (speech, voice models), last to go when memory runs out, and the
     # memory it uses reserved (idle 250 MB measured, plus a meeting).
     oom_score_adj: -600
@@ -164,6 +175,7 @@ services:
       server:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
     # Live meetings come first, as for the agent (idle 145 MB measured, plus a Zoom call).
     oom_score_adj: -600
     cpu_shares: 4096
@@ -196,6 +208,7 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    logging: *logging
 
   redis-cache:
     image: redis:7.4-alpine
@@ -209,6 +222,7 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -233,6 +247,7 @@ services:
     depends_on:
       - web
     restart: unless-stopped
+    logging: *logging
 
 volumes:
   redis-data:
