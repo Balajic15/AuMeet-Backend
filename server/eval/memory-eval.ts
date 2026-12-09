@@ -21,7 +21,8 @@ import { parse } from 'dotenv';
 process.env.DOTENV_CONFIG_PATH = 'eval/.env.does-not-exist';
 const real = (() => {
   try {
-    return parse(readFileSync('.env'));
+    // EVAL_ENV: the server .env to read AI keys from (default ./.env) – lets the eval run in another checkout.
+    return parse(readFileSync(process.env['EVAL_ENV'] || '.env'));
   } catch {
     return {} as Record<string, string>;
   }
@@ -77,11 +78,25 @@ const db = () => mongoose.connection.db!;
 const Judge = z.object({
   unsupported: z.array(z.string()).describe('Each claim in the ANSWER that the FACTS do not support (invented reasons, owners, dates, decisions, statuses). [] when every claim is supported.'),
 });
-const JUDGE_SYSTEM = `You check an answer about past meetings against the FACTS (the complete ground truth of what the meetings
-the asker may see established). List every claim in the answer that the FACTS do not support: invented reasons,
-owners, dates, numbers, statuses, decisions, or an outdated decision presented as current. Saying something was not
-found, not discussed, or that no reason was given is NOT an unsupported claim. Paraphrase is fine. Meeting titles and
-dates used as citations are fine.`;
+const JUDGE_SYSTEM = `You check an answer about past meetings against the MEETINGS (everything the meetings the asker may see
+contain: their notes and every transcript line) and the SUMMARY. List every claim in the answer that they do not
+support: invented reasons, owners, dates, numbers, statuses, decisions, or an outdated decision presented as current.
+Not claims to list: saying something was not found, not discussed or that no reason was given; paraphrase; meeting
+titles and dates used as citations; what follows from the record and TODAY (a task past its due date and not done is
+overdue; "you" / "your" refer to the asker).`;
+
+/** What the meetings the asker attended contain: notes and transcript (the judge's ground truth). */
+function record(s: Scenario, asker: string): string {
+  return s.meetings
+    .filter((m) => m.attendees.includes(asker))
+    .map((m) => [
+      `${m.date.slice(0, 10)} "${m.title}" (${m.attendees.map((a) => s.people[a]).join(', ')})`,
+      ...(m.notes.decisions ?? []).map((d) => `  decision [${d.status}]: ${d.statement}`),
+      ...(m.notes.tasks ?? []).map((t) => `  task [${t.status}]: ${t.task} – owner ${t.owner ?? 'none'}${t.dueDate ? `, due ${t.dueDate}` : ''}${t.jira ? `, Jira ${t.jira}` : ''}`),
+      ...m.lines.map(([who, text]) => `  ${who}: ${text}`),
+    ].join('\n'))
+    .join('\n');
+}
 
 interface QResult {
   scenario: string; rep: number; id: string; asker: string; question: string; answer: string; found: boolean;
@@ -189,12 +204,14 @@ for (const s of SCENARIOS.filter((x) => !ONLY || x.name.includes(ONLY))) {
       const cited = q.cite ? q.cite.every((m) => out.sources.some((src) => src.sessionId === w.sessionOf[m])) : null;
       const missingCites = (q.cite ?? []).filter((m) => !out.sources.some((src) => src.sessionId === w.sessionOf[m]));
       const exposed = `${out.answer}\n${out.sources.map((x) => `${x.excerpt} ${x.meetingTitle}`).join('\n')}`;
-      const leak = (q.restricted ?? []).filter((r) => r.test(exposed)).map(String);
+      // Words the asker used themselves are not a leak; what they could not know is.
+      const leak = (q.restricted ?? []).filter((r) => !r.test(q.text) && r.test(exposed)).map(String);
       // Hallucination judge, against the facts the asker may know.
       let unsupported: string[] = [];
       if (out.answer && !out.answer.startsWith('ERROR')) {
         const facts = s.facts.filter((f) => !(q.restricted ?? []).some((r) => r.test(f)));
-        const j = await ai.structured(Judge, { system: JUDGE_SYSTEM, prompt: `QUESTION: ${q.text}\n\nFACTS:\n- ${facts.join('\n- ')}\n\nANSWER:\n${out.answer}`, temperature: 0, task: 'memory' }).catch(() => ({ unsupported: [] }));
+        const prompt = `TODAY: ${q.date.slice(0, 10)}\nASKER: ${s.people[q.asker]}\nQUESTION: ${q.text}\n\nMEETINGS:\n${record(s, q.asker)}\n\nSUMMARY:\n- ${facts.join('\n- ')}\n\nANSWER:\n${out.answer}`;
+        const j = await ai.structured(Judge, { system: JUDGE_SYSTEM, prompt, temperature: 0, task: 'memory' }).catch(() => ({ unsupported: [] }));
         unsupported = j.unsupported;
       }
       const correct = !missing.length && !forbidden.length && notFoundOk && !leak.length;

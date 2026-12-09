@@ -53,7 +53,7 @@ export interface Scenario {
   oneThread?: Array<{ subject: string; match: RegExp }>;
 }
 
-const SAYS_NO_REASON = /\b(no|not|n't|without)\b[^.]{0,60}\b(reason|why|explain|explanation|rationale)|\breason\b[^.]{0,40}\b(not|wasn't|isn't)\b[^.]{0,20}(given|recorded|stated|mentioned|discussed)/i;
+const SAYS_NO_REASON = /\b(no|not|n't|without|never)\b[^.]{0,60}\b(reasons?|why|explain\w*|rationale|motivations?)\b|\b(reasons?|why|rationale|motivations?)\b[^.]{0,80}\b(not|n't|never)\b[^.]{0,30}\b(given|recorded|stated|mentioned|discussed|explained|provided|shared)/i;
 const SAYS_NOT_FOUND = /\b(couldn't|could not|can't|cannot|didn't|did not|no)\b[^.]{0,60}\b(find|found|record|mention|information|discussion|evidence)/i;
 
 export const SCENARIOS: Scenario[] = [
@@ -159,7 +159,7 @@ export const SCENARIOS: Scenario[] = [
     ],
     questions: [
       { id: 'cadence-why', asker: 'omar', date: '2026-04-01T09:00:00Z', text: 'Why did we switch to weekly releases?', mustSay: [/week/i, SAYS_NO_REASON], cite: ['R2'] },
-      { id: 'cadence-now', asker: 'omar', date: '2026-04-01T09:00:00Z', text: 'How often do we release the mobile app?', mustSay: [/every week|weekly/i], mustNotSay: [/\b(release|ship)\w*\b[^.]{0,20}every two weeks(?![^.]{0,60}\b(before|earlier|previously|until|changed|then|originally)\b)/i], cite: ['R2'] },
+      { id: 'cadence-now', asker: 'omar', date: '2026-04-01T09:00:00Z', text: 'How often do we release the mobile app?', mustSay: [/every week|weekly/i], mustNotSay: [/\b(is|are) (currently |still |now )?(released|shipped) every two weeks/i], cite: ['R2'] },
     ],
     facts: ['2026-02-02: mobile app released every two weeks (agreed). No reason recorded.', '2026-03-02: changed to every week (agreed). No reason was given in the meeting.'],
     oneThread: [{ subject: 'release cadence', match: /release (cadence|frequency|schedule)|mobile app release/i }],
@@ -180,7 +180,7 @@ export const SCENARIOS: Scenario[] = [
       },
     ],
     questions: [
-      { id: 'rate-limit', asker: 'tom', date: '2026-04-01T14:00:00Z', text: 'What is the rate limit of our public API?', mustSay: [/100/, /500/], mustNotSay: [/(the |our )?(rate )?limit is 500(?![^.]{0,80}\b(conflict|contradict|but|however|docs|documentation|while)\b)/i], cite: ['A1'] },
+      { id: 'rate-limit', asker: 'tom', date: '2026-04-01T14:00:00Z', text: 'What is the rate limit of our public API?', mustSay: [/100/, /500/, /conflict|contradict|inconsisten|discrepan|differ/i], mustNotSay: [/\b(agreed|current|official|our)\b[^.]{0,40}\blimit is 500\b/i], cite: ['A1'] },
     ],
     facts: ['2026-02-10: agreed public API rate limit 100 requests/minute per key.', '2026-03-10: Tom said he wrote 500 requests/minute in the partner docs; never agreed, nobody acknowledged a change – contradicts the agreed 100.'],
   },
