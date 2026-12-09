@@ -9,6 +9,10 @@
 #   caddy   → HTTPS with automatic Let's Encrypt certificates (opt-in):
 #             DOMAIN=meet.example.com PUBLIC_URL=https://meet.example.com docker compose --profile https up -d
 #
+# Memory on a small host: if it runs out, the kernel ends the process with the highest oom_score_adj first – the
+# worker (its jobs resume), never a live meeting (agent, maaya: lowest). A reservation keeps the memory a live meeting
+# uses from being pushed out to swap (cgroup memory.low; it is not set aside while unused).
+#
 # MongoDB Atlas and LiveKit Cloud are external: configure server/.env and agent/.env first
 # (copy the .env.example files). Values under `environment:` below override the .env files
 # so the containers find each other.
@@ -36,6 +40,7 @@ services:
     build: ./web
     ports:
       - "${WEB_PORT:-8080}:80"
+    oom_score_adj: -100
     environment:
       # Hosts the browser may connect to for media (Content-Security-Policy). Self-hosted LiveKit: set your host.
       LIVEKIT_CSP_HOSTS: ${LIVEKIT_CSP_HOSTS:-*.livekit.cloud}
@@ -59,6 +64,8 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    # The API: meetings need it (agent calls, joining), so it goes after the worker and the cache.
+    oom_score_adj: -300
     # One host runs everything: limits keep any one service from starving the live agent. Tune per instance size.
     cpu_shares: 1024
     deploy:
@@ -87,7 +94,9 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
-    # Background work yields to live meetings: lowest CPU weight, and a hard cap.
+    # Background work yields to live meetings: lowest CPU weight, a hard cap, and first to go when memory runs out
+    # (an interrupted job is picked up again by BullMQ).
+    oom_score_adj: 600
     cpu_shares: 256
     deploy:
       resources:
@@ -111,13 +120,17 @@ services:
     volumes:
       - agent-spool:/app/spool
     restart: unless-stopped
-    # Live meetings come first: highest CPU weight (speech, voice models), and its own memory cap.
+    # Live meetings come first: highest CPU weight (speech, voice models), last to go when memory runs out, and the
+    # memory it uses reserved (idle 250 MB measured, plus a meeting).
+    oom_score_adj: -600
     cpu_shares: 4096
     deploy:
       resources:
         limits:
           cpus: "${AGENT_CPUS:-2.0}"
           memory: ${AGENT_MEMORY:-2g}
+        reservations:
+          memory: ${AGENT_MEMORY_RESERVATION:-512m}
     # On SIGTERM the agent stops taking new meetings and lets running ones finish (AGENT_DRAIN_MINUTES, default 180).
     # Docker would kill it after 10 s: its grace period is a little longer than the drain. Both must cover the longest
     # meeting. deploy/deploy.sh starts the new agent first, then drains the old one.
@@ -145,13 +158,16 @@ services:
       server:
         condition: service_healthy
     restart: unless-stopped
-    # Live meetings come first, as for the agent.
+    # Live meetings come first, as for the agent (idle 145 MB measured, plus a Zoom call).
+    oom_score_adj: -600
     cpu_shares: 4096
     deploy:
       resources:
         limits:
           cpus: "${MAAYA_CPUS:-2.0}"
           memory: ${MAAYA_MEMORY:-1500m}
+        reservations:
+          memory: ${MAAYA_MEMORY_RESERVATION:-384m}
     # On a deploy the running Zoom meeting may finish (AGENT_DRAIN_MINUTES); Docker waits a little longer.
     stop_grace_period: ${AGENT_STOP_GRACE:-185m}
 
@@ -161,6 +177,8 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "${QUEUE_REDIS_MAXMEMORY:-256mb}", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
+    # Queued jobs are saved to disk, but a killed queue stops all background work: after the meeting agents.
+    oom_score_adj: -500
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -172,6 +190,8 @@ services:
     image: redis:7.4-alpine
     # The shared memory cache: bounded, least-recently-used keys evicted, nothing written to disk (it is a cache).
     command: ["redis-server", "--maxmemory", "${CACHE_REDIS_MAXMEMORY:-128mb}", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    # Only a cache: losing it costs a few slower lookups.
+    oom_score_adj: 300
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -190,6 +210,8 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+    # Serves the site (and the "down" page during off hours).
+    oom_score_adj: -300
     environment:
       # Your public hostname (DNS must point here). Defaults to localhost with a local certificate.
       DOMAIN: ${DOMAIN:-localhost}
