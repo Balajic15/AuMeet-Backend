@@ -17,7 +17,8 @@
 #   4. agent: a second container with the new image starts and registers with LiveKit; only then the old one gets
 #      SIGTERM – LiveKit gives it no new meetings and it lets running ones finish (AGENT_DRAIN_MINUTES; Docker waits
 #      AGENT_STOP_GRACE). The transcript spool is a named volume, kept when the container is removed.
-#   5. health check; on failure it prints the rollback command
+#   5. checks (deploy/verify.sh): the API answers, agent / worker / Zoom bot report healthy. On failure the previous
+#      version is deployed again, once, the same way (DEPLOY_AUTO_ROLLBACK=0: only print the command instead)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -125,16 +126,31 @@ if echo ",$PROFILE," | grep -q ",zoom,"; then
   fi
 fi
 
-for _ in $(seq 1 30); do
-  if curl -fsS "${HEALTH_URL:-http://localhost:${WEB_PORT:-8080}/api/health}" >/dev/null 2>&1; then
-    echo "healthy: ${now:0:7}"
-    # Build cache is capped by size, not age (frequent deploys keep every layer "recent"): 6+ GB had piled up on the
-    # host. The most recently used layers, up to the cap, stay so the next build is still fast.
-    docker builder prune -f --keep-storage "${BUILD_CACHE_KEEP:-2gb}" >/dev/null 2>&1 || true
-    docker image prune -f >/dev/null 2>&1 || true
-    exit 0
-  fi
-  sleep 2
-done
-echo "health check failed – roll back with: deploy/deploy.sh $(cat deploy/.previous)"
+# ---- 5. checks; on failure, back to the previous version ----
+if bash deploy/verify.sh "${VERIFY_SECONDS:-240}"; then
+  echo "healthy: ${now:0:7}"
+  # Build cache is capped by size, not age (frequent deploys keep every layer "recent"): 6+ GB had piled up on the
+  # host. The most recently used layers, up to the cap, stay so the next build is still fast.
+  docker builder prune -f --keep-storage "${BUILD_CACHE_KEEP:-2gb}" >/dev/null 2>&1 || true
+  docker image prune -f >/dev/null 2>&1 || true
+  exit 0
+fi
+mode=""
+[ "$IDLE_ONLY" = 1 ] && mode="--idle-only"
+if [ -n "${DEPLOY_ROLLING_BACK:-}" ]; then
+  # This run was itself the rollback: never roll back again.
+  echo "the rollback to ${now:0:7} failed its checks too."
+  exit 1
+fi
+if [ "${DEPLOY_AUTO_ROLLBACK:-1}" = 0 ] || [ "$previous" = "$now" ]; then
+  echo "health check failed – roll back with: deploy/deploy.sh${mode:+ $mode} $previous"
+  exit 1
+fi
+echo "${now:0:7} failed its checks – rolling back to ${previous:0:7} …"
+# shellcheck disable=SC2086
+if DEPLOY_ROLLING_BACK=1 bash deploy/deploy.sh $mode "$previous"; then
+  echo "rolled back to ${previous:0:7}: healthy. ${now:0:7} is still on origin/main – the next deploy would bring it back."
+else
+  echo "the rollback to ${previous:0:7} also failed – check: docker compose ps; bash deploy/verify.sh"
+fi
 exit 1
