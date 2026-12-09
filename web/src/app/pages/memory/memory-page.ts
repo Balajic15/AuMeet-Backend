@@ -110,6 +110,8 @@ const CHANGE: Record<string, string> = {
                   <span class="kind">{{ kind(t.kind) }}</span>
                   @if (t.project) { <button type="button" class="proj" (click)="project.set(t.project)">{{ t.project }}</button> }
                   <span class="state" [attr.data-s]="t.current.state">{{ state(t.current.state) }}</span>
+                  @if (t.current.certainty === 'implied') { <span class="flag" title="Nobody said this in so many words; it follows from the discussion">implied</span> }
+                  @if (t.current.certainty === 'tentative') { <span class="flag" title="An idea or a condition, not a firm commitment">tentative</span> }
                   @if (t.flags.conflict) { <span class="flag warn"><app-icon name="alert" [size]="12" /> conflicts with earlier</span> }
                   @if (t.flags.overdue) { <span class="flag warn"><app-icon name="clock" [size]="12" /> overdue</span> }
                   @if (t.flags.stale) { <span class="flag"><app-icon name="clock" [size]="12" /> possibly outdated</span> }

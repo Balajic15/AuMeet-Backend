@@ -32,6 +32,8 @@ export interface OrgThread {
   conflict?: { date: string; meetingTitle: string; statement: string } | null;
   /** The sessions behind it (what the AI says from it is tagged with them). */
   sessions?: string[];
+  /** How it was said: outright, as a tentative idea, or only implied (absent for older knowledge). */
+  certainty?: 'explicit' | 'tentative' | 'implied' | null;
 }
 
 export interface RoomPeople {
@@ -129,7 +131,8 @@ export class OrgMemory {
     const seen = new Set(existing.map((d) => d.statement.trim().toLowerCase()));
     const out: PastDecisionRef[] = [];
     for (const t of this.threads) {
-      if (t.kind !== 'decision' || t.state !== 'agreed' || seen.has(t.statement.trim().toLowerCase())) continue;
+      // Only what was agreed outright: an implied or tentative decision is not something to hold people to.
+      if (t.kind !== 'decision' || t.state !== 'agreed' || (t.certainty && t.certainty !== 'explicit') || seen.has(t.statement.trim().toLowerCase())) continue;
       seen.add(t.statement.trim().toLowerCase());
       out.push({ ref: `P${existing.length + out.length + 1}`, sessionIds: t.sessions ?? [], statement: `${t.project ? `[${t.project}] ` : ''}${t.statement}`, date: t.date, title: t.meetingTitle });
     }
@@ -155,7 +158,7 @@ export class OrgMemory {
   render(): string {
     if (!this.threads.length) return '';
     const lines = this.threads.map((t) => {
-      const flags = [t.flags.conflict && 'in conflict with earlier', t.flags.changed && 'changed over time', t.flags.stale && 'possibly outdated', t.flags.overdue && 'overdue']
+      const flags = [t.certainty === 'implied' && 'implied, not said outright', t.certainty === 'tentative' && 'tentative', t.flags.conflict && 'in conflict with earlier', t.flags.changed && 'changed over time', t.flags.stale && 'possibly outdated', t.flags.overdue && 'overdue']
         .filter(Boolean)
         .join(', ');
       const before = t.earlier.length ? ` (before: ${t.earlier.map((e) => `${e.date} ${e.statement}`).join(' → ')})` : '';

@@ -26,6 +26,9 @@ export const KNOWLEDGE_STATES = [
 
 /** How this version relates to the one before it (as the consolidating model judged it). */
 export const KNOWLEDGE_CHANGES = ['new', 'confirmed', 'changed', 'reversed', 'progressed', 'completed', 'conflicts'] as const;
+/** How it was said: outright, as a tentative idea, or only implied by the discussion. */
+export const KNOWLEDGE_CERTAINTIES = ['explicit', 'tentative', 'implied'] as const;
+export type KnowledgeCertainty = (typeof KNOWLEDGE_CERTAINTIES)[number];
 
 const EvidenceSchema = new Schema(
   {
@@ -58,6 +61,8 @@ const KnowledgeSchema = new Schema(
      */
     reason: { type: String, default: undefined },
     reasonEvidence: { type: [EvidenceSchema], default: undefined },
+    /** How it was said (absent on versions stored before this was recorded: unknown). */
+    certainty: { type: String, enum: KNOWLEDGE_CERTAINTIES, default: undefined },
     /** The work item in a project tool this is about (Jira …) – copied from the meeting notes, never from the model. */
     issue: {
       type: new Schema(

@@ -125,6 +125,8 @@ export interface KnowledgeVersion {
   ownerUserId: string | null;
   dueDate: string | null;
   people: string[];
+  /** Said outright, tentatively, or only implied; null = not recorded (older knowledge). */
+  certainty: 'explicit' | 'tentative' | 'implied' | null;
   /** The viewer hosts the meeting this came from, so may hide it. */
   canHide?: boolean;
   /** person = marked by someone; tool = status read from the project tool (Jira). */

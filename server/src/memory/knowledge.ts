@@ -7,7 +7,7 @@ import { logger } from '../logger.js';
 import { MeetingModel } from '../models/Meeting.js';
 import { MeetingInsightModel, TranscriptLineModel } from '../models/Insights.js';
 import { UserModel } from '../models/User.js';
-import { KNOWLEDGE_CHANGES, KNOWLEDGE_KINDS, KNOWLEDGE_STATES, KnowledgeModel, type KnowledgeKind } from '../models/Knowledge.js';
+import { KNOWLEDGE_CERTAINTIES, KNOWLEDGE_CHANGES, KNOWLEDGE_KINDS, KNOWLEDGE_STATES, KnowledgeModel, type KnowledgeCertainty, type KnowledgeKind } from '../models/Knowledge.js';
 import { defaultBehaviour, resolve, type Behaviour } from '../services/aiBehaviour.js';
 import { accessScope, type AccessScope } from './access.js';
 import { dot } from './search.js';
@@ -59,6 +59,8 @@ export interface VersionView {
   reasonEvidence: Array<{ seq: number; speaker: string; quote: string }>;
   /** The project-tool work item (Jira …) this version is about, when the notes linked one. */
   issue: IssueLink | null;
+  /** Said outright, tentatively, or only implied; null = not recorded (older knowledge). */
+  certainty: KnowledgeCertainty | null;
   owner: string | null;
   ownerUserId: string | null;
   dueDate: string | null;
@@ -88,7 +90,7 @@ export const OPEN_STATES = new Set(['proposed', 'disputed', 'open', 'blocked', '
 
 type Row = {
   _id: unknown; threadId: string; kind: KnowledgeKind; project: string; projectKey: string; title: string; statement: string; state: string; change: string;
-  changeNote: string; reason?: string; reasonEvidence?: Array<{ seq: number; speaker: string; quote: string }>; issue?: IssueLink | null; owner: string | null; ownerUserId: string | null; people: string[]; dueDate: string | null; dependsOn: string[];
+  changeNote: string; reason?: string; reasonEvidence?: Array<{ seq: number; speaker: string; quote: string }>; issue?: IssueLink | null; certainty?: KnowledgeCertainty | null; owner: string | null; ownerUserId: string | null; people: string[]; dueDate: string | null; dependsOn: string[];
   source: VersionView['source'] & { date: Date }; origin: 'meeting' | 'person' | 'tool'; validFrom: Date; reviewAfter: Date | null; embedding?: number[]; basedOn?: string | null;
 };
 
@@ -102,6 +104,7 @@ const toView = (r: Row, previous: Row | undefined): VersionView => ({
   reason: typeof r.reason === 'string' ? r.reason : null,
   reasonEvidence: (r.reasonEvidence ?? []).map((e) => ({ seq: e.seq, speaker: e.speaker, quote: e.quote })),
   issue: r.issue?.key ? { provider: r.issue.provider, key: r.issue.key, url: r.issue.url ?? '' } : null,
+  certainty: r.certainty ?? null,
   owner: r.owner,
   ownerUserId: r.ownerUserId,
   dueDate: r.dueDate,
@@ -226,7 +229,7 @@ export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i 
   return threads
     .map((t, i) => {
       const c = t.current;
-      const flags = [t.flags.stale && 'possibly outdated', t.flags.overdue && 'OVERDUE'].filter(Boolean).join(', ');
+      const flags = [c.certainty === 'implied' && 'implied, not said outright', c.certainty === 'tentative' && 'tentative', t.flags.stale && 'possibly outdated', t.flags.overdue && 'OVERDUE'].filter(Boolean).join(', ');
       const before = t.history.slice(0, t.history.indexOf(c));
       const earlier = before.slice(-3).map((h) => `${day(h.validFrom)}: [${h.state}] ${h.statement}${h.reason === '' ? ' (no reason given)' : h.reason ? ` (why: ${h.reason})` : ''}`).join(' → ');
       const x = t.conflict;
@@ -286,6 +289,7 @@ export const ConsolidateOutput = z.object({
       title: S.describe('The SUBJECT, neutral so it stays true when the outcome changes ("Primary database", not "Use PostgreSQL"; "Checkout launch", not "Launch checkout on April 10"); reuse the existing title for an existing thread'),
       statement: S.describe('What THIS meeting established, self-contained, using only what was said in this meeting'),
       state: z.enum(KNOWLEDGE_STATES).describe('State after this meeting'),
+      certainty: z.enum([...KNOWLEDGE_CERTAINTIES, '']).default('').describe('explicit = said or agreed outright; tentative = an idea, maybe, condition or trial; implied = nobody said it in so many words, it follows from the discussion'),
       change: z.enum(KNOWLEDGE_CHANGES).describe('Relation to the existing knowledge (new when thread is "")'),
       changeNote: S.describe('For changed/reversed/conflicts/progressed: what is different, in this meeting\'s words; else ""'),
       reason: S.default('').describe('WHY, only if someone in this meeting said why (in their words); "" when nobody gave a reason. Never infer or guess one.'),
@@ -322,6 +326,9 @@ verified fact.
 - reason: only a reason someone in this meeting actually gave for this (a decision, a change, a postponement …),
   with the transcript lines where it was said. If nobody said why, reason is "" – never fill it with a plausible
   guess or a reason from the existing knowledge.
+- certainty: explicit only when someone said it outright (or it was agreed); tentative for ideas, "maybe", conditions
+  and trials; implied when nobody said it in so many words but it follows from what was said. Prefer leaving
+  something out to recording a weak implication.
 - Skip small talk and anything without lasting value. Don't invent owners, dates or projects.
 - Cite transcript line numbers as evidence.
 - Project: group related work under the same project name across meetings (reuse existing names exactly).
@@ -467,6 +474,7 @@ export async function consolidateSession(sessionId: string, ai: AiClient, now = 
       changeNote: existing ? e.changeNote.trim().slice(0, 400) : '',
       reason,
       reasonEvidence: reason ? reasonSeqs.map(quote) : [],
+      ...(e.certainty ? { certainty: e.certainty } : {}),
       // Only a link the notes hold: a key the model mentions stays text.
       ...(item?.issue ? { issue: item.issue } : {}),
       owner: e.owner.trim() || null,
@@ -564,7 +572,7 @@ export async function markThread(
     changeNote: `${mark === 'still_valid' ? 'Confirmed as still valid' : mark === 'outdated' ? 'Marked as outdated' : mark === 'done' ? 'Marked as done' : mark === 'correct' ? 'Corrected' : 'Reopened'} by ${user?.name ?? 'a participant'}${mark === 'correct' && correction.note?.trim() ? `: ${correction.note.trim().slice(0, 300)}` : ''}`,
     owner: head.owner, ownerUserId: head.ownerUserId, people: head.people, dueDate: head.dueDate,
     source: { ...head.source, date: new Date(head.source.date) },
-    origin: 'person', markedBy: userId, basedOn: thread.history.at(-1)!.id, validFrom: now,
+    origin: 'person', markedBy: userId, basedOn: thread.history.at(-1)!.id, validFrom: now, certainty: 'explicit',
     reviewAfter: days > 0 && mark !== 'outdated' ? new Date(now.getTime() + days * 86_400_000) : null,
   });
   return (await visibleThreads(scope, { threadIds: [threadId] }, now))[0] ?? null;
@@ -631,6 +639,8 @@ open/done/overdue status of every task, decision and open risk) and the EXCERPTS
   currently valid and, when relevant, what was true before and when it changed.
 - "now" is what is currently valid. An UNRESOLVED CONFLICT is a later statement that contradicts it and was never
   settled: it does NOT change what is valid – mention it as a contradiction to clear up.
+- Knowledge marked "tentative" was only an idea or condition, "implied" was never said outright: say so ("it was
+  suggested, not confirmed" / "this seems implied, nobody said it explicitly"); never present it as a firm decision.
 - Why something was decided, changed or postponed: give the reason recorded with it ("why: …", with who said it).
   When a version says "(no reason given)", say that no reason was given in the meeting – never supply a plausible
   one. A reason quoted in a transcript line or excerpt also counts; anything else is a guess and is left out.

@@ -111,7 +111,7 @@ async function complete(head: Version, carrier: Version, key: string, status: st
     owner: head.owner, ownerUserId: head.ownerUserId, people: head.people ?? [], dueDate: head.dueDate,
     // Seen by exactly the people who may see the meeting that linked the item.
     source: { ...carrier.source, evidence: [] },
-    origin: 'tool' as const, basedOn: null, validFrom: now, reviewAfter: null, embedding: [],
+    origin: 'tool' as const, certainty: 'explicit' as const, basedOn: null, validFrom: now, reviewAfter: null, embedding: [],
     issue: { provider: carrier.issue!.provider, key, url: carrier.issue!.url ?? '', checkedAt: now },
   });
   // The task in the notes, as ticking it off would (the ledger reads it); only while it is still open.

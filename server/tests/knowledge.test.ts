@@ -391,3 +391,32 @@ describe('corrections and hiding', () => {
     expect(uma.current.statement).toBe('The shop uses Postgres 16.');
   });
 });
+
+describe('how certain knowledge is', () => {
+  it('records whether it was said outright, tentatively or only implied – and says so to answers and the live agent', async () => {
+    const { h, u } = await world();
+    answers.push({
+      entries: [
+        entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2], certainty: 'explicit' }),
+        entry({ item: '', title: 'Cluster deadline', kind: 'commitment', statement: 'The cluster is ready by March 20.', state: 'open', evidence: [3], certainty: 'implied' }),
+        entry({ item: '', title: 'Read replicas', statement: 'Maybe add read replicas later.', state: 'proposed', certainty: 'tentative' }),
+        entry({ item: '', title: 'Hosting', statement: 'Hosted in the EU.', certainty: '' }),
+      ],
+    });
+    await consolidateSession('sA', fakeAi);
+    const ts = await visibleThreads(await accessScope(h.id), {}, new Date('2026-03-10'));
+    const by = (title: string) => ts.find((t) => t.title === title)!;
+    expect(by('Primary database').current.certainty).toBe('explicit');
+    expect(by('Cluster deadline').current.certainty).toBe('implied');
+    expect(by('Hosting').current.certainty).toBeNull();
+    const text = renderThreads(ts);
+    expect(text).toMatch(/"Cluster deadline" – now \[open; implied, not said outright\]/);
+    expect(text).toMatch(/"Read replicas" – now \[proposed; tentative\]/);
+    expect(text).toMatch(/"Primary database" – now \[agreed\]/);
+
+    const c = (await request(app).post('/api/meetings').set(h.auth).send({ title: 'Weekly' })).body.meeting.code as string;
+    const raw = JSON.stringify({ meetingCode: c, sessionId: 'now', userIds: [h.id, u.id], guests: false, query: 'cluster deadline database replicas hosting' });
+    const r = await request(app).post('/api/internal/memory/context').set('content-type', 'application/json').set('x-aumeet-signature', signInternal(raw)).send(raw);
+    expect(r.body.threads.find((t: { title: string }) => t.title === 'Cluster deadline').certainty).toBe('implied');
+  });
+});

@@ -98,3 +98,20 @@ describe('the room changes while the server is answering', () => {
     expect(await down.sessions()).toBeNull(); // the caller then uses none (fail closed)
   });
 });
+
+describe('how certain earlier knowledge is', () => {
+  it('says when knowledge was only implied or tentative, and never hands it to the analyzer as a firm decision', async () => {
+    const s = setup([
+      thread({ threadId: 'a', statement: 'Use Postgres', certainty: 'explicit' }),
+      thread({ threadId: 'b', statement: 'Freeze the API in June', certainty: 'implied' }),
+      thread({ threadId: 'c', statement: 'Launch in May', certainty: 'tentative' }),
+      thread({ threadId: 'd', statement: 'Ship on Fridays' }), // stored before certainty was recorded
+    ]);
+    await s.org.refresh();
+    expect(s.org.pastDecisions([]).map((d) => d.statement)).toEqual(['[Shop] Use Postgres', '[Shop] Ship on Fridays']);
+    const text = s.org.render();
+    expect(text).toMatch(/\[agreed; implied, not said outright\] Freeze the API in June/);
+    expect(text).toMatch(/\[agreed; tentative\] Launch in May/);
+    expect(text).toMatch(/\[agreed\] Use Postgres/);
+  });
+});
