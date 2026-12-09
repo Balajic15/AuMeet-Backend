@@ -166,6 +166,32 @@ export async function backupDays(storage: BackupStorage): Promise<string[]> {
   return Object.keys((await readIndex(storage)).days).sort();
 }
 
+/** When the newest backup was made (null when there is none). */
+export async function lastBackupAt(storage: BackupStorage): Promise<Date | null> {
+  const day = (await backupDays(storage)).at(-1);
+  const manifest = day ? await readManifest(storage, day) : null;
+  return manifest ? new Date(manifest.createdAt) : day ? new Date(`${day}T00:00:00Z`) : null;
+}
+
+/**
+ * Watchdog check: alerts when the newest backup is older than `maxHours` (backups stopped without a failed job, e.g.
+ * the nightly run fell into hours the worker was switched off). Reads the backup index at most once an hour.
+ */
+export function backupFreshnessCheck(storage: BackupStorage, maxHours: number, clock: () => Date = () => new Date()) {
+  let cached: { at: number; last: Date | null } | null = null;
+  return {
+    key: 'backup-age',
+    subject: 'Backups are out of date',
+    run: async (): Promise<string | null> => {
+      const now = clock();
+      if (!cached || now.getTime() - cached.at >= 60 * 60_000) cached = { at: now.getTime(), last: await lastBackupAt(storage) };
+      if (!cached.last) return 'There is no backup yet.';
+      const hours = Math.floor((now.getTime() - cached.last.getTime()) / 3_600_000);
+      return hours > maxHours ? `The newest backup is from ${cached.last.toISOString().slice(0, 10)} (${hours} hours ago); expected one at least every ${maxHours} hours.` : null;
+    },
+  };
+}
+
 /** Delete backup days older than `keepDays`. */
 export async function pruneBackups(storage: BackupStorage, keepDays: number, now = new Date()): Promise<string[]> {
   const cutoff = new Date(now.getTime() - keepDays * 86_400_000).toISOString().slice(0, 10);

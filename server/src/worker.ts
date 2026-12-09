@@ -24,11 +24,36 @@ import { MeetingInsightModel } from './models/Insights.js';
 import { MeetingModel } from './models/Meeting.js';
 import { checkBudgets } from './services/aiBudget.js';
 import { raiseAlert, resolveAlert, runChecks, standardChecks } from './services/alerts.js';
-import { backupsConfigured, pruneBackups, runBackup, s3Storage } from './services/backup.js';
+import { backupFreshnessCheck, backupsConfigured, lastBackupAt, pruneBackups, runBackup, s3Storage } from './services/backup.js';
+import { scheduleCatchUp } from './services/catchUp.js';
 import { storeHealth } from './db/stores.js';
 import { resumeAccountDeletions } from './services/account.js';
 import { recoverSpool } from './memory/spool.js';
 import { TranscriptLineModel } from './models/Insights.js';
+
+/** Redis key: when a scheduled job without its own record (retention) last finished. */
+const lastRunKey = (name: string) => `aumeet:last-run:${name}`;
+const RETENTION_CRON = '0 3 * * *';
+
+/** Daily jobs due while the worker was off: one late run each (see services/catchUp.ts). */
+async function catchUpMissedRuns(queue: { add(name: string, data: unknown, opts: Record<string, unknown>): Promise<unknown> }, redisClient: Redis, backupOpts: Record<string, unknown>): Promise<void> {
+  if (backupsConfigured()) {
+    const last = await lastBackupAt(s3Storage()).catch((err) => {
+      logger.warn({ err }, 'could not read the backup index: no late backup now');
+      return undefined;
+    });
+    if (await scheduleCatchUp(queue, { name: 'backup', pattern: env.BACKUP_CRON, lastRanAt: last, opts: backupOpts })) {
+      logger.info({ lastBackup: last?.toISOString() ?? null }, 'the nightly backup was missed while the worker was off: running it late');
+    }
+  }
+  if (env.DATA_RETENTION_DAYS > 0) {
+    const raw = await redisClient.get(lastRunKey('retention')).catch(() => undefined);
+    const last = raw === undefined ? undefined : raw ? new Date(raw) : null;
+    if (await scheduleCatchUp(queue, { name: 'retention', pattern: RETENTION_CRON, lastRanAt: last, opts: { removeOnComplete: true, removeOnFail: 20 } })) {
+      logger.info('the daily retention run was missed while the worker was off: running it late');
+    }
+  }
+}
 
 /** The meeting host a session's AI work is billed to. */
 async function hostOfSession(sessionId: string): Promise<string | null> {
@@ -50,8 +75,9 @@ async function main() {
   // AI budgets: spend vs. budget, emails at thresholds, "over" flag for the agent.
   await queue.upsertJobScheduler('budgets', { every: 60 * 60_000 }, { name: 'budgets', opts: { removeOnComplete: true, removeOnFail: 20 } });
   // Nightly backup of every store.
+  const backupOpts = { removeOnComplete: true, removeOnFail: 20, attempts: 2, backoff: { type: 'fixed', delay: 15 * 60_000 } };
   if (backupsConfigured()) {
-    await queue.upsertJobScheduler('backup', { pattern: env.BACKUP_CRON, tz: 'UTC' }, { name: 'backup', opts: { removeOnComplete: true, removeOnFail: 20, attempts: 2, backoff: { type: 'fixed', delay: 15 * 60_000 } } });
+    await queue.upsertJobScheduler('backup', { pattern: env.BACKUP_CRON, tz: 'UTC' }, { name: 'backup', opts: backupOpts });
   } else {
     await queue.removeJobScheduler('backup');
     logger.warn('backups are off: set BACKUP_S3_BUCKET (or RECORDING_S3_BUCKET)');
@@ -61,16 +87,22 @@ async function main() {
   await queue.upsertJobScheduler('learn', { every: env.LEARN_SWEEP_SECONDS * 1000 }, { name: 'learn', opts: { removeOnComplete: true, removeOnFail: 50 } });
   if (env.DATA_RETENTION_DAYS > 0) {
     // Daily at 03:00 UTC.
-    await queue.upsertJobScheduler('retention', { pattern: '0 3 * * *', tz: 'UTC' }, { name: 'retention', opts: { removeOnComplete: true, removeOnFail: 20 } });
+    await queue.upsertJobScheduler('retention', { pattern: RETENTION_CRON, tz: 'UTC' }, { name: 'retention', opts: { removeOnComplete: true, removeOnFail: 20 } });
   } else {
     await queue.removeJobScheduler('retention');
   }
+  // Daily jobs due while the worker was off (on/off hours, a deploy) run once, late, a few minutes after start –
+  // BullMQ itself only schedules the next occurrence.
+  const redisClient = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 1 });
+  // In the background: a slow backup store must not hold up the worker.
+  void catchUpMissedRuns(queue, redisClient, backupOpts).catch((err) => logger.warn({ err }, 'catching up missed scheduled jobs failed'));
 
   const worker = new Worker(
     MEMORY_QUEUE,
     async (job) => {
       if (job.name === 'retention') {
         const res = await purgeOldContent(env.DATA_RETENTION_DAYS);
+        await redisClient.set(lastRunKey('retention'), new Date().toISOString()).catch(() => {});
         logger.info({ ...res, days: env.DATA_RETENTION_DAYS }, 'retention: old meeting content deleted');
         return res;
       }
@@ -196,9 +228,9 @@ async function main() {
   });
   worker.on('completed', (job) => void resolveAlert(`job:${job.name}`).catch(() => {}));
 
-  let redisInfo: Redis | null = null;
   // Watchdog (independent of the queue, so it still runs when Redis has trouble): API, stores, agent, Redis.
   const checks = [
+    ...(backupsConfigured() ? [backupFreshnessCheck(s3Storage(), env.BACKUP_ALERT_HOURS)] : []),
     ...standardChecks({ storeHealth, agentName: env.AGENT_NAME, healthUrl: env.HEALTH_URL ?? null, heartbeatMinutes: env.AGENT_HEARTBEAT_MINUTES }),
     {
       key: 'redis',
@@ -217,8 +249,7 @@ async function main() {
       key: 'redis-memory',
       subject: 'The job queue (Redis) is running out of memory or may evict jobs',
       run: async () => {
-        redisInfo ??= new Redis(env.REDIS_URL!, { maxRetriesPerRequest: 1, lazyConnect: true });
-        const info = await redisInfo.info('memory').catch(() => '');
+        const info = await redisClient.info('memory').catch(() => '');
         const field = (k: string) => new RegExp(`^${k}:(.*)$`, 'm').exec(info)?.[1]?.trim() ?? '';
         const used = Number(field('used_memory'));
         const max = Number(field('maxmemory'));
@@ -235,7 +266,7 @@ async function main() {
 
   const shutdown = async () => {
     clearInterval(watchdog);
-    redisInfo?.disconnect();
+    redisClient.disconnect();
     await worker.close();
     await queue.close();
     await disconnectDb();
