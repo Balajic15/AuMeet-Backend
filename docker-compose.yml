@@ -85,6 +85,8 @@ services:
       # Uploads transcript lines that a stopped agent left in its spool (every sweep).
       TRANSCRIPT_SPOOL_DIR: /spool
       NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-550}
+      # One job at a time: a meeting recap is the one memory burst that can coincide with a live meeting.
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
     volumes:
       - agent-spool:/spool
     # The image's healthcheck probes the HTTP API, which the worker doesn't serve.
@@ -179,6 +181,11 @@ services:
       - redis-data:/data
     # Queued jobs are saved to disk, but a killed queue stops all background work: after the meeting agents.
     oom_score_adj: -500
+    # Above maxmemory: room for the append-only file rewrite (a forked copy) and Redis' own overhead.
+    deploy:
+      resources:
+        limits:
+          memory: ${QUEUE_REDIS_MEMORY:-384m}
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s

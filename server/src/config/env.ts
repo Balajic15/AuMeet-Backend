@@ -70,6 +70,8 @@ const EnvSchema = z.object({
   BACKUP_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
   // Cron (UTC) for the nightly backup. A run missed while the worker was off runs late, when it starts.
   BACKUP_CRON: z.string().default('30 2 * * *'),
+  // Background jobs the worker runs at once. docker-compose.yml sets 1 for the small production host.
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
   // The watchdog alerts when the newest backup is older than this.
   BACKUP_ALERT_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(48),
   // Who hears about outages and failed jobs: comma-separated emails and/or a Slack/Discord/Teams webhook.

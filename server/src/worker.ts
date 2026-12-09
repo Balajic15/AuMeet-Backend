@@ -212,7 +212,7 @@ async function main() {
     },
     {
       connection: redisConnection(env.REDIS_URL),
-      concurrency: 2,
+      concurrency: env.WORKER_CONCURRENCY,
       // Hosted Redis (e.g. Upstash) bills per command: poll an idle queue rarely.
       drainDelay: 30, // seconds a blocking wait lasts before polling again
       stalledInterval: 120_000,

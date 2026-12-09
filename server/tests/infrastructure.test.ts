@@ -51,3 +51,18 @@ describe('when the host runs out of memory', () => {
     expect(total).toBeLessThanOrEqual(HOST_MB - OS_MB);
   });
 });
+
+describe('background work next to live meetings', () => {
+  const env = (name: string) => (services[name] as { environment?: Record<string, unknown> }).environment ?? {};
+
+  it('the worker runs one job at a time on this host (a recap is the one memory burst that can meet a live meeting)', () => {
+    expect(resolve(env('worker')['WORKER_CONCURRENCY'])).toBe('1');
+  });
+
+  it('the job queue has a memory cap above its own maxmemory (room for the background save)', () => {
+    const cmd = (services['redis']!.command ?? []).map(resolve);
+    const maxmemory = mb(cmd[cmd.indexOf('--maxmemory') + 1]);
+    expect(maxmemory).toBeGreaterThan(0);
+    expect(mb(services['redis']!.deploy?.resources?.limits?.memory)).toBeGreaterThanOrEqual(maxmemory * 1.25);
+  });
+});
