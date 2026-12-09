@@ -4,6 +4,7 @@ import type { AiClient } from '../ai/gemini.js';
 import { MemoryChunkModel } from '../models/MemoryChunk.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
+import { fuseRanks, keywordRanking } from './keyword.js';
 import type { AccessScope } from './access.js';
 
 export interface MemoryHit {
@@ -62,19 +63,19 @@ export async function searchMemory(ai: AiClient, scope: AccessScope, query: stri
     .select({ meetingCode: 1, sessionId: 1, title: 1, startedAt: 1, kind: 1, text: 1, embedding: 1 })
     .lean();
 
-  return chunks
-    .map((c) => ({
-      meetingCode: c.meetingCode,
-      sessionId: c.sessionId,
-      title: c.title,
-      startedAt: c.startedAt ?? null,
-      kind: c.kind,
-      text: c.text,
-      score: dot(q, c.embedding as number[]),
-    }))
-    .filter((h) => h.score >= MIN_SCORE)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, k);
+  const hits = chunks.map((c) => ({
+    meetingCode: c.meetingCode,
+    sessionId: c.sessionId,
+    title: c.title,
+    startedAt: c.startedAt ?? null,
+    kind: c.kind,
+    text: c.text,
+    score: dot(q, c.embedding as number[]),
+  }));
+  // Hybrid: what the embedding finds, fused with exact keyword matches (ids, names, figures) – memory/keyword.ts.
+  const byMeaning = hits.map((h, i) => [h.score, i] as const).filter(([s]) => s >= MIN_SCORE).sort((a, b) => b[0] - a[0]).map(([, i]) => i);
+  const byWords = keywordRanking(query, hits.map((h) => `${h.title} ${h.text}`));
+  return fuseRanks([byMeaning, byWords]).slice(0, k).map((i) => hits[i]!);
 }
 
 /**

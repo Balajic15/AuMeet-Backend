@@ -10,6 +10,7 @@ import { KNOWLEDGE_CHANGES, KNOWLEDGE_KINDS, KNOWLEDGE_STATES, KnowledgeModel, t
 import { defaultBehaviour, resolve, type Behaviour } from '../services/aiBehaviour.js';
 import { accessScope, type AccessScope } from './access.js';
 import { dot } from './search.js';
+import { fuseRanks, keywordRanking } from './keyword.js';
 import type { LedgerEntry } from './ledger.js';
 import type { SessionDoc, TranscriptRow } from './types.js';
 import { ownInsights, ownLines } from './provenance.js';
@@ -234,20 +235,23 @@ export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i 
     .join('\n');
 }
 
-/** Threads most related to a text (semantic), from what the scope may see. */
+/** Threads most related to a text (meaning and exact words, fused – memory/keyword.ts), from what the scope may see. */
 /** minScore: below it a thread is noise for an answer; linking a new meeting uses -1 (the closest k, whatever they score). */
 export async function relatedThreads(ai: AiClient, scope: AccessScope, text: string, k: number, now = new Date(), minScore = 0.35): Promise<ThreadView[]> {
   if (!scope.sessionIds.length || !text.trim() || k <= 0) return [];
   const [q] = await ai.embed([text.slice(0, 4000)], 'query');
   if (!q) return [];
-  const rows = (await KnowledgeModel.find({ 'source.sessionId': { $in: scope.sessionIds } }).sort({ validFrom: -1 }).limit(5000).select({ threadId: 1, embedding: 1 }).lean()) as unknown as Array<{ threadId: string; embedding: number[] }>;
+  const rows = (await KnowledgeModel.find({ 'source.sessionId': { $in: scope.sessionIds } }).sort({ validFrom: -1 }).limit(5000)
+    .select({ threadId: 1, embedding: 1, project: 1, title: 1, statement: 1 }).lean()) as unknown as Array<{ threadId: string; embedding: number[]; project?: string; title: string; statement: string }>;
   const best = new Map<string, number>();
   for (const r of rows) {
     if (!r.embedding?.length) continue;
     const s = dot(q, r.embedding);
     if (s > (best.get(r.threadId) ?? -1)) best.set(r.threadId, s);
   }
-  const ids = [...best.entries()].filter(([, s]) => s >= minScore).sort((a, b) => b[1] - a[1]).slice(0, k).map(([id]) => id);
+  const byMeaning = [...best.entries()].filter(([, s]) => s >= minScore).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const byWords = [...new Set(keywordRanking(text, rows.map((r) => `${r.project ?? ''} ${r.title} ${r.statement}`)).map((i) => rows[i]!.threadId))];
+  const ids = fuseRanks([byMeaning, byWords]).slice(0, k);
   if (!ids.length) return [];
   const order = new Map(ids.map((id, i) => [id, i]));
   return (await visibleThreads(scope, { threadIds: ids }, now)).sort((a, b) => order.get(a.threadId)! - order.get(b.threadId)!);
