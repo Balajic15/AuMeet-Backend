@@ -12,7 +12,7 @@ People configure her and review meetings in the web app.
 | `agent/` | Maaya herself: LiveKit Agents worker, one `runMeeting()` per room (`src/meeting.ts`) | Node, `@livekit/agents`, Gemini Live, Deepgram, Cartesia |
 | `web/` | Angular app (standalone components, signals); `/api` proxied to the server | Angular, vitest via `ng test` |
 | `zoom-bot/` | "maaya" container: Zoom Meeting SDK (native, arm64) bridging a Zoom call into LiveKit | C++ + Node |
-| `deploy/` | `deploy.sh` (production deploy), `schedule.sh` (on/off hours), `Caddyfile` | bash, Docker Compose |
+| `deploy/` | `deploy.sh` (production deploy; checks with `verify.sh`, rolls back on failure), `schedule.sh` (on/off hours), `monitor.sh` (resource record), `Caddyfile` | bash, Docker Compose |
 | `docs/superpowers/` | design docs (`specs/`) and implementation plans (`plans/`) | |
 
 ## Things that are easy to get wrong
@@ -50,6 +50,7 @@ Run from each package folder:
 | agent | `npx tsc --noEmit` and `npx vitest run` | fast (~1 min) |
 | server | `npx tsc --noEmit` and `npx vitest run tests/<file>.test.ts` | each file starts an in-memory MongoDB; the full suite takes 20–30 min on this machine – run the touched files first, then the full suite with `npx vitest run --maxWorkers=4` (more workers time out on hooks) |
 | web | `npx ng test --watch=false --include=<spec> [--filter='<name>']` and `npx ng build` | `ng test` has no `-t`; use `--filter` |
+| deploy scripts | `bash deploy/tests/<name>.test.sh` (monitor, verify, deploy) | fake docker/git/curl; `server/tests/infrastructure.test.ts` checks `docker-compose.yml` (memory priorities, health checks, log rotation) |
 
 Known failures that predate the `ai-provider-choice` branch (don't chase them as regressions):
 - `server/tests/security.test.ts` › "a participant sees only the sessions they attended" – `/api/analytics` became

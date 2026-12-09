@@ -21,7 +21,9 @@ earlier change, or a deadline are not approval: finish and test, then ask "Deplo
   same deploy after it was refused.
 - A production `.env` change the user asked for is its own approval – for the edit, and, when they want it live now,
   for recreating the affected containers *if no meeting is live* (section 6). With a meeting live: edit, report, ask.
-- Needs its own approval: a rollback (section 5), any other restart, pausing the schedule (section 7).
+- The automatic rollback `deploy.sh` does when its checks fail is part of the approved deploy. A rollback by hand
+  (section 5) needs its own approval, as do any other restart, pausing the schedule (section 7) and installing the
+  monitoring cron (section 9).
 - Never: `git push --force` to `main`, dropping `--idle-only`, printing a key.
 - Free (no approval): read-only checks on the host (`ps`, `logs`, `grep -c`, `live-rooms.js`), pushing a feature
   branch, opening a pull request.
@@ -62,16 +64,19 @@ ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'cd ~/aumeet && L=~/deploy-$(date 
 | `set INTERNAL_API_SECRET …` / `… differs between server/.env and agent/.env` | the shared secret is missing or different | nothing changed; report – fixing it is an `.env` change (section 6) |
 | build error (`compose build` failed) | an image did not build | nothing changed (the old containers run); fix the code locally, push, deploy again |
 | `no space left on device` | the disk is full | report `df -h /` and `docker system df`; pruning (`docker builder prune -f --keep-storage 2gb`, `docker image prune -f`) needs the user's OK |
-| `health check failed – roll back with: …` | the new version doesn't answer | collect `dc logs --since 10m server` (section 8), tell the user, recommend the rollback in section 5 |
+| `<sha> failed its checks – rolling back to <sha> …` then `rolled back to <sha>: healthy` | the new version failed `deploy/verify.sh` (the `FAIL <service>: …` lines say which); the previous version is live again | tell the user which check failed and that the bad commit is still on `origin/main` (the next deploy would bring it back); look at `dc logs --since 15m <service>`, fix locally |
+| `the rollback to <sha> also failed` | neither version passes the checks – production may be down | read-only checks (section 8), report; any further change needs the user |
+| `health check failed – roll back with: …` | checks failed and no automatic rollback (same version redeployed, or `DEPLOY_AUTO_ROLLBACK=0`) | collect `dc logs --since 10m server`, tell the user, recommend the rollback in section 5 |
 
 ## 4. After
 
 ```bash
-ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'cd ~/aumeet && dc() { docker compose --profile https --profile zoom "$@"; }; dc ps --format "{{.Service}} {{.Status}}"; curl -fsS http://localhost:8080/api/health; echo; dc logs --since 15m agent | grep -m1 "registered worker"; dc logs --since 15m maaya | grep -m1 "Maaya Zoom bot ready"'
+ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'cd ~/aumeet && dc() { docker compose --profile https --profile zoom "$@"; }; dc ps --format "{{.Service}} {{.Status}}"; COMPOSE_PROFILES=https,zoom bash deploy/verify.sh 60; dc logs --since 15m agent | grep -m1 "registered worker"; dc logs --since 15m maaya | grep -m1 "Maaya Zoom bot ready"'
 ```
 
-Healthy = `deploy.sh` printed `healthy: <sha>` and `EXIT=0`, `/api/health` answers, the agent logged `registered
-worker`, and the Zoom bot logged `Maaya Zoom bot ready`. `/api/ai/*` and most routes need a signed-in session – not
+Healthy = `deploy.sh` printed `healthy: <sha>` and `EXIT=0`, `verify.sh` printed `ok` for api, agent, worker and
+maaya, the agent logged `registered worker`, and the Zoom bot logged `Maaya Zoom bot ready`.
+`deploy/verify.sh` only reads; run it any time. `/api/ai/*` and most routes need a signed-in session – not
 health checks. Tell the user the short sha + subject now live, and that a test meeting shows whether Maaya joins
 and speaks.
 
@@ -129,8 +134,21 @@ Work down the table; report what you found before changing anything.
 | Site errors / doesn't load | `dc ps`; `curl -fsS http://localhost:8080/api/health`; `dc logs --since 30m server \| tail -50` | container stopped or restarting → report logs; a start/restart needs approval |
 | Maaya never joins an AuMeet meeting | `dc logs --since 30m agent \| grep -E "registered worker\|error" \| tail`; `dc logs --since 30m server \| grep "AI dispatched"` | agent not registered → its logs show why (keys, LiveKit); no dispatch line → server side |
 | Agent keeps restarting | `docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' $(dc ps -q agent)`; `free -m` | out of memory on the 1.8 GB host → report numbers; don't resize without the user |
+| Speech stutters / memory alerts (`The server is short of memory`) | `bash deploy/monitor.sh report 1` (if installed, section 9); `free -m`; `cat /proc/pressure/memory` | a recap or a second meeting beside a live one → report the peaks; limits/reservations are tuned in `docker-compose.yml` from these numbers |
 | Maaya doesn't join a Zoom call | `dc logs --since 30m maaya \| grep -E "ready\|joining\|could not ask"` | no "ready" → bot not up; "could not ask AuMeet" → server/secret; stuck at connecting → Zoom SDK/runtime (needs SDK 7.2.1+, Ubuntu 22.04 base) |
 | Maaya joins but is slow / silent | `dc logs --since 2h agent \| grep -ciE "429\|overload\|rate limit"` and the same with `-iE` (no `c`) `\| tail` | Gemini overload or Groq free-tier 429s (fallback works but slower) → report counts; a paid Groq plan or other model is the user's call |
+
+## 9. Resource record (`deploy/monitor.sh`)
+
+Once a minute: memory and CPU per service, the host's available memory, swap and memory pressure, in
+`~/aumeet-metrics/<day>.tsv` (14 days; reads only `docker stats` and `/proc`). Installing the cron needs the user's OK:
+
+```bash
+ssh -i ~/.ssh/aumeet.pem ubuntu@32.236.23.162 'crontab -l > ~/crontab.bak && (crontab -l; echo "* * * * * bash \$HOME/aumeet/deploy/monitor.sh sample") | crontab - && crontab -l | grep monitor'
+```
+
+Report (read-only, free): `ssh … 'cd ~/aumeet && bash deploy/monitor.sh report 1'` – peak and average memory per
+service, lowest available memory, most swap. The script must exist on the host (it arrives with the deploy).
 
 ## Common mistakes
 
