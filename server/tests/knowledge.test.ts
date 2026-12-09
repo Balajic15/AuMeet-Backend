@@ -400,7 +400,7 @@ describe('how certain knowledge is', () => {
         entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2], certainty: 'explicit' }),
         entry({ item: '', title: 'Cluster deadline', kind: 'commitment', statement: 'The cluster is ready by March 20.', state: 'open', evidence: [3], certainty: 'implied' }),
         entry({ item: '', title: 'Read replicas', statement: 'Maybe add read replicas later.', state: 'proposed', certainty: 'tentative' }),
-        entry({ item: '', title: 'Hosting', statement: 'Hosted in the EU.', certainty: '' }),
+        entry({ item: '', title: 'Hosting', statement: 'Hosted in the EU.' }), // the model left it out: unknown
       ],
     });
     await consolidateSession('sA', fakeAi);

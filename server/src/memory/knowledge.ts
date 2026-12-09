@@ -289,7 +289,7 @@ export const ConsolidateOutput = z.object({
       title: S.describe('The SUBJECT, neutral so it stays true when the outcome changes ("Primary database", not "Use PostgreSQL"; "Checkout launch", not "Launch checkout on April 10"); reuse the existing title for an existing thread'),
       statement: S.describe('What THIS meeting established, self-contained, using only what was said in this meeting'),
       state: z.enum(KNOWLEDGE_STATES).describe('State after this meeting'),
-      certainty: z.enum([...KNOWLEDGE_CERTAINTIES, '']).default('').describe('explicit = said or agreed outright; tentative = an idea, maybe, condition or trial; implied = nobody said it in so many words, it follows from the discussion'),
+      certainty: z.enum(KNOWLEDGE_CERTAINTIES).optional().describe('explicit = said or agreed outright; tentative = an idea, maybe, condition or trial; implied = nobody said it in so many words, it follows from the discussion'),
       change: z.enum(KNOWLEDGE_CHANGES).describe('Relation to the existing knowledge (new when thread is "")'),
       changeNote: S.describe('For changed/reversed/conflicts/progressed: what is different, in this meeting\'s words; else ""'),
       reason: S.default('').describe('WHY, only if someone in this meeting said why (in their words); "" when nobody gave a reason. Never infer or guess one.'),
