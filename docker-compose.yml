@@ -98,9 +98,14 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
     volumes:
       - agent-spool:/spool
-    # The image's healthcheck probes the HTTP API, which the worker doesn't serve.
+    # The image's healthcheck probes the HTTP API, which the worker doesn't serve: it rewrites /tmp/aumeet-alive
+    # every 30 s instead (a stuck job is the job-backlog alert's business).
     healthcheck:
-      disable: true
+      test: ["CMD", "node", "-e", "const s = require('fs').statSync('/tmp/aumeet-alive', { throwIfNoEntry: false }); process.exit(s && Date.now() - s.mtimeMs < 120000 ? 0 : 1)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
     depends_on:
       redis:
         condition: service_healthy
@@ -135,6 +140,14 @@ services:
       NODE_OPTIONS: --max-old-space-size=${AGENT_HEAP_MB:-1024}
     volumes:
       - agent-spool:/app/spool
+    # Healthy while connected to LiveKit (served by @livekit/agents on :8081). Docker does not restart an unhealthy
+    # container on its own (that would end meetings); deploy/verify.sh and `docker ps` read it.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
     restart: unless-stopped
     logging: *logging
     # Live meetings come first: highest CPU weight (speech, voice models), last to go when memory runs out, and the
@@ -174,6 +187,13 @@ services:
     depends_on:
       server:
         condition: service_healthy
+    # The bot rewrites /tmp/aumeet-alive every 30 s while it runs, also during a Zoom call (agent/src/heartbeat.ts).
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s = require('fs').statSync('/tmp/aumeet-alive', { throwIfNoEntry: false }); process.exit(s && Date.now() - s.mtimeMs < 120000 ? 0 : 1)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
     restart: unless-stopped
     logging: *logging
     # Live meetings come first, as for the agent (idle 145 MB measured, plus a Zoom call).

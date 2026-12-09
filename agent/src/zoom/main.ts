@@ -2,7 +2,7 @@ import { hostname } from 'node:os';
 import { initializeLogger, log } from '@livekit/agents';
 import * as silero from '@livekit/agents-plugin-silero';
 import { config } from '../config.js';
-import { startHeartbeat } from '../heartbeat.js';
+import { startAliveFile, startHeartbeat } from '../heartbeat.js';
 import { runMeeting } from '../meeting.js';
 import { skipLocalTurnDetector } from '../process-budget.js';
 import { botApi } from './api.js';
@@ -30,6 +30,7 @@ async function main(): Promise<void> {
 
   skipLocalTurnDetector(cfg.AGENT_LOCAL_TURN_DETECTOR);
   void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME);
+  startAliveFile();
   // Loaded once, shared by every meeting this process runs.
   const vad = await silero.VAD.load({ minSpeechDuration: 250, minSilenceDuration: 500 });
 

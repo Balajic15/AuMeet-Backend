@@ -4,6 +4,7 @@
  * Every few minutes (MEMORY_SWEEP_SECONDS) a sweep finds finished meeting sessions without a recap and queues them.
  * Each job writes a recap and indexes the session into searchable memory.
  */
+import { writeFile } from 'node:fs/promises';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { env } from './config/env.js';
@@ -263,6 +264,11 @@ async function main() {
       },
     },
   ];
+  // "Still running" for Docker's health check (docker-compose.yml): rewritten while the event loop runs.
+  const alive = () => void writeFile('/tmp/aumeet-alive', String(Date.now())).catch(() => {});
+  alive();
+  const aliveTimer = setInterval(alive, 30_000);
+  aliveTimer.unref();
   const watchdog = setInterval(() => void runChecks(checks).catch((err) => logger.warn({ err }, 'watchdog failed')), 60_000);
   watchdog.unref();
   logger.info('AuMeet worker running (memory queue)');
@@ -272,6 +278,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     clearInterval(watchdog);
+    clearInterval(aliveTimer);
     logger.info('stopping: no new jobs; the running one finishes first');
     // The running job first (it may still use Redis and the databases), then the connections.
     await worker.close();

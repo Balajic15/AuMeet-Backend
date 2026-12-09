@@ -1,5 +1,19 @@
+import { writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { connectMongo } from './db.js';
+
+/**
+ * "This process is running": `path` holds the time and is rewritten every `everyMs` (the timer runs as long as the
+ * event loop does, also during a meeting). Docker's health check of the Zoom bot reads its age (docker-compose.yml).
+ * Returns a function that stops it.
+ */
+export function startAliveFile(path = '/tmp/aumeet-alive', everyMs = 30_000): () => void {
+  const write = () => void writeFile(path, String(Date.now())).catch(() => {});
+  write();
+  const timer = setInterval(write, everyMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
 
 /**
  * "The agent is alive" for the server's watchdog (alerts when it stops), written whether or not a meeting is

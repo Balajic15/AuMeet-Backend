@@ -86,3 +86,18 @@ describe('disk', () => {
     }
   });
 });
+
+describe('health checks (read by deploy/verify.sh after a deploy, and shown by docker ps)', () => {
+  const health = (name: string) => (services[name] as { healthcheck?: { test?: string[] | string; disable?: boolean } }).healthcheck;
+
+  it('the agent reports healthy only while connected to LiveKit (its framework serves that on :8081)', () => {
+    expect(health('agent')?.disable).not.toBe(true);
+    expect(String(health('agent')?.test)).toContain('127.0.0.1:8081/');
+  });
+
+  it('the Zoom bot and the worker are checked by a file they rewrite while their process runs', () => {
+    expect(String(health('maaya')?.test)).toContain('/tmp/aumeet-alive');
+    expect(health('worker')?.disable).not.toBe(true);
+    expect(String(health('worker')?.test)).toContain('/tmp/aumeet-alive');
+  });
+});
