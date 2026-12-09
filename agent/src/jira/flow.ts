@@ -34,6 +34,8 @@ export const IssueFields = z.object({
   userRole: S.describe('For stories: who ("a returning customer")'),
   goal: S.describe('For stories: what they want to do'),
   benefit: S.describe('For stories: why it matters (business value)'),
+  affectedVersions: z.array(S).describe('Version(s) where the problem happens, as said ("it happens in 2.4"); [] when not said'),
+  fixVersions: z.array(S).describe('Version(s) it should be fixed in, as said; [] when not said'),
 });
 export type IssueFields = z.infer<typeof IssueFields>;
 
@@ -131,7 +133,9 @@ THE PARTICIPANTS DECIDE – do exactly what they say, nothing else:
 - "Don't include X" / "leave X out" / "remove X" means X is not in the issue: put X in clear (it is removed from the
   draft) and in declined; never fill it again from the conversation.
 - "Do it" / "yes" / "create it" means do it now – no extra questions first (Jira only needs a summary, plus for a
-  bug what happens and for a story the goal – or a short description instead).
+  bug what happens and for a story the goal – or a short description instead – and whatever jiraRequires lists).
+- jiraRequires in the OPEN DRAFT is what this Jira project requires before the issue can be created: ask for it
+  (one short question, naming the options listed) before the preview. Never guess a value or pick an option for them.
 - Only what they said or showed goes into the issue. Never add a field, label, assignee, priority or text they did
   not give, and never re-add something they removed.
 - When they want to skip questions ("just create it", "that's enough"), stop asking and go to the preview / creation.
@@ -219,6 +223,8 @@ export interface DraftView {
   /** create = a new issue; edit = changing an existing one. */
   mode: 'create' | 'edit';
   candidates: Array<{ key: string; summary: string; status: string; created: string }>;
+  /** New issue: what the Jira project still requires before it can be created (asked for before the preview). */
+  jiraRequires: Array<{ field: string; name: string; options: string[] }>;
   /** New issue: earlier issues the server found for "link it to …" (only these can be linked). */
   relatedCandidates: Array<{ key: string; summary: string; created: string }>;
   target: { key: string; url: string; summary: string } | null;
@@ -295,6 +301,7 @@ export class IssueDesk {
       duplicateOf: d['duplicateOf']?.key ? d['duplicateOf'] : null,
       mode: d['mode'] === 'edit' ? 'edit' : 'create',
       candidates: ((d['candidates'] as Array<Record<string, unknown>>) ?? []).map((c) => ({ key: String(c['key']), summary: String(c['summary'] ?? ''), status: String(c['status'] ?? ''), created: String(c['created'] ?? '') })),
+      jiraRequires: ((d['jiraRequires'] as Array<Record<string, unknown>>) ?? []).map((m) => ({ field: String(m['field']), name: String(m['name'] ?? m['field']), options: ((m['options'] as string[]) ?? []).map(String) })),
       relatedCandidates: ((d['relatedCandidates'] as Array<Record<string, unknown>>) ?? []).map((c) => ({ key: String(c['key']), summary: String(c['summary'] ?? ''), created: String(c['created'] ?? '') })),
       target: d['target']?.key ? { key: d['target'].key, url: d['target'].url ?? '', summary: d['target'].summary ?? '' } : null,
       original: d['original'] ?? null,
@@ -330,7 +337,7 @@ export class IssueDesk {
                 evidence: active.evidence,
               }),
             )
-          : fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence, DECLINED: active.declined, relatedCandidates: active.relatedCandidates.length ? active.relatedCandidates : undefined }))
+          : fence('OPEN DRAFT', JSON.stringify({ type: active.type, status: active.status, fields: active.fields, missing: active.missing, evidence: active.evidence, DECLINED: active.declined, jiraRequires: active.jiraRequires.length ? active.jiraRequires : undefined, relatedCandidates: active.relatedCandidates.length ? active.relatedCandidates : undefined }))
         : 'OPEN DRAFT: none',
       created.length
         ? fence('ISSUES THIS MEETING ALREADY CREATED OR EDITED', created.map((d) => (d.jira ? `${d.jira.key}: ${d.fields.summary ?? ''}` : `${d.target!.key}: ${d.target!.summary} (edited)`)).join('\n'))
@@ -436,7 +443,15 @@ export class IssueDesk {
     }
     if (out.evidenceDecision && !('evidence.decision' in set)) set['evidence.decision'] = out.evidenceDecision;
     await col.updateOne({ _id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) });
-    if (out.action === 'show_preview') await this.markPreview(draft.id);
+    // What the project requires is checked against the draft as it is now (the server asks Jira); it is asked for
+    // before the preview, so an approval is never for a ticket Jira would refuse.
+    // Checked when the draft starts or changes type, before the preview, and while something is still outstanding.
+    const recheck = out.action === 'start' || out.action === 'show_preview' || (out.action === 'update' && (!!out.issueType || draft.jiraRequires.length > 0));
+    const needs = recheck ? await this.requirements(draft.id) : [];
+    if (out.action === 'show_preview' && needs.length) {
+      await col.updateOne({ _id }, { $set: { status: 'drafting' } });
+      say = await this.phrase(line, `Before the ticket can be read back, the Jira project requires: ${needsText(needs)}. Ask for it briefly; don't read back the ticket yet.`);
+    } else if (out.action === 'show_preview') await this.markPreview(draft.id);
     if (linkNote) say = await this.phrase(line, say ? `${linkNote} Also say: ${say}` : linkNote);
 
     if (out.action === 'create' || out.action === 'create_anyway') {
@@ -463,10 +478,20 @@ export class IssueDesk {
         await this.markPreview(draft.id);
         const now = (await this.reload()).find((d) => d.id === draft!.id);
         say = await this.phrase(line, `Nothing was created: the ticket ${reason === 'preview_changed' ? 'changed after it was read back' : 'was not read back yet'}. Read back this version briefly and ask for approval again: ${JSON.stringify({ type: now?.type, fields: now?.fields, attachments: now?.evidence.attachments.map((a) => a.name) })}`);
+      } else if (r.status === 422 && ((r.body['details'] as { required?: unknown[] } | null | undefined)?.required ?? []).length) {
+        const required = (r.body['details'] as { required: Array<{ field: string; name: string; options?: string[] }> }).required;
+        await col.updateOne({ _id }, { $set: { status: 'drafting', jiraRequires: required } });
+        say = await this.phrase(line, `Nothing was created: the Jira project requires ${needsText(required)}. Ask for it briefly.`);
       } else say = await this.phrase(line, `The issue was not created: ${String(r.body['message'] ?? `server answered ${r.status}`)}.`);
     }
     await this.reload();
     return { acted: true, say };
+  }
+
+  /** What the Jira project still requires for this new issue ([] when nothing, or when Jira could not be asked). */
+  private async requirements(draftId: string): Promise<Array<{ field: string; name: string; options?: string[] }>> {
+    const r = await this.o.internal(`/issues/${draftId}/requirements`, {}).catch(() => ({ status: 0, body: {} as Record<string, unknown> }));
+    return r.status === 200 ? ((r.body['missing'] as Array<{ field: string; name: string; options?: string[] }>) ?? []) : [];
   }
 
   /**
@@ -732,6 +757,11 @@ export class IssueDesk {
       return situation;
     }
   }
+}
+
+/** "Affects versions (options: 2.4, 2.5); Team" – what the project requires, for the assistant to ask. */
+function needsText(needs: Array<{ name: string; options?: string[] }>): string {
+  return needs.map((n) => (n.options?.length ? `${n.name} (options: ${n.options.join(', ')})` : n.name)).join('; ');
 }
 
 /** Only http(s) links are ever written (as server/src/integrations/jiraIssues.ts safeUrl). */

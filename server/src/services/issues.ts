@@ -6,7 +6,7 @@ import { IntegrationError } from '../integrations/errors.js';
 import {
   adfAddLinks, adfRemoveUrl, adfReplaceUrl, adfSetIntro, adfSetSection, attachToJira, createJiraIssue, deleteJiraAttachment, DESCRIPTION_SECTIONS,
   addJiraComment, assignableUsers, createSprint, updateSprint, issueSprint, jiraPriorities, moveIssueToBacklog, moveIssueToSprint, projectSprints, createProjectVersion, issueTransitions, matchByName, projectComponents, projectVersions, transitionIssue,
-  getJiraIssue, issueForRef, jiraFieldValues, linkJiraIssues, safeUrl, searchJiraIssues, similarJiraIssues, updateJiraIssue, type ExistingIssue, type IssueFields, type IssueType,
+  createRequirements, getJiraIssue, issueForRef, jiraFieldValues, linkJiraIssues, safeUrl, searchJiraIssues, similarJiraIssues, updateJiraIssue, type ExistingIssue, type IssueFields, type IssueType, type MissingField,
 } from '../integrations/jiraIssues.js';
 import { MeetingInsightModel } from '../models/Insights.js';
 import { IssueAttachmentModel, IssueDraftModel, MAX_ATTACHMENT_BYTES, type IssueDraft } from '../models/IssueDraft.js';
@@ -103,6 +103,7 @@ export function publicDraft(d: DraftDoc) {
     duplicateOf: d.duplicateOf?.key ? d.duplicateOf : null,
     jira: d.jira?.key ? { ...d.jira, linked: d.jira.linked ?? [] } : null,
     relatedCandidates: ((d as { relatedCandidates?: Candidate[] }).relatedCandidates ?? []).map((c) => ({ key: c.key, summary: c.summary, status: c.status, created: c.created, url: c.url })),
+    jiraRequires: ((d as { jiraRequires?: MissingField[] }).jiraRequires ?? []).map((m) => ({ field: m.field, name: m.name, options: m.options ?? [] })),
     linkProblems: ((d as { linkProblems?: Array<{ key: string; reason: string }> }).linkProblems ?? []).map((p) => ({ key: p.key, reason: p.reason })),
     error: d.error ?? null,
     mode: d.mode ?? 'create',
@@ -149,6 +150,12 @@ export async function createIssueFromDraft(
   const f = (d.fields ?? {}) as IssueFields;
   const missing = essentialsMissing(d.type as IssueType, f);
   if (missing.length) throw new IssueFlowError(`Still missing: ${missing.join(', ')}`, 422, { missing });
+  // What this Jira project requires (assignee, versions, custom fields …): asked for, never guessed or dropped.
+  const requirements = await createRequirements(d.hostId, d.type as IssueType, f).catch(() => null);
+  await IssueDraftModel.updateOne({ _id: d._id }, { $set: { jiraRequires: requirements?.missing ?? [] } });
+  if (requirements?.missing.length) {
+    throw new IssueFlowError(`Jira needs before creating: ${requirements.missing.map((m) => m.name).join(', ')}`, 422, { required: requirements.missing });
+  }
 
   if (!opts.allowDuplicate) {
     const created = (await IssueDraftModel.find({ meetingCode: d.meetingCode, status: 'created', _id: { $ne: d._id } }).select({ jira: 1, fields: 1 }).lean()) as DraftDoc[];
@@ -191,7 +198,7 @@ export async function createIssueFromDraft(
     const earlier = d.status === 'failed' ? await issueForRef(d.hostId, String(d._id)).catch(() => null) : null;
     issue = earlier
       ? { ...earlier, dropped: [] as string[] }
-      : await createJiraIssue(d.hostId, d.type as IssueType, f, { meetingLink: opts.meetingLink, evidenceNote, ref: String(d._id) });
+      : await createJiraIssue(d.hostId, d.type as IssueType, f, { meetingLink: opts.meetingLink, evidenceNote, ref: String(d._id), requirements });
   } catch (err) {
     const message = err instanceof IntegrationError ? err.message : String((err as Error).message ?? err);
     await IssueDraftModel.updateOne({ _id: d._id }, { $set: { status: 'failed', error: message.slice(0, 300) } });
@@ -205,6 +212,16 @@ export async function createIssueFromDraft(
   await audit(null, 'jira.issue_created', { actorId: approverId, meetingCode: d.meetingCode, sessionId: d.sessionId, target: issue.key, meta: { type: d.type, dropped: issue.dropped } });
   const fresh = (await IssueDraftModel.findById(d._id).lean()) as DraftDoc;
   return { draft: publicDraft(fresh) };
+}
+
+/** What the project still requires for this new-issue draft (stored on it, so the AI asks before the preview). */
+export async function draftRequirements(draftId: string): Promise<{ missing: MissingField[]; known: boolean }> {
+  const d = (await IssueDraftModel.findById(draftId).lean()) as DraftDoc | null;
+  if (!d) throw new IssueFlowError('Draft not found', 404);
+  if (d.mode === 'edit') return { missing: [], known: false };
+  const r = await createRequirements(d.hostId, d.type as IssueType, (d.fields ?? {}) as IssueFields).catch(() => null);
+  await IssueDraftModel.updateOne({ _id: d._id }, { $set: { jiraRequires: r?.missing ?? [] } });
+  return { missing: r?.missing ?? [], known: !!r };
 }
 
 /**

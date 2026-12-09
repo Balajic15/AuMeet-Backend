@@ -839,3 +839,89 @@ describe('linking a new issue to an earlier one', () => {
     expect(r.body.draft.linkProblems[0].reason).toMatch(/relates/i);
   });
 });
+
+describe('fields the Jira project requires', () => {
+  /** SHOP's Bug screen: assignee and Affects versions required (no default), reporter required but defaulted. */
+  const meta = (extra: Array<Record<string, unknown>> = []): Array<[RegExp, Handler]> => [
+    [/createmeta\/SHOP\/issuetypes\/10004/, () => ({ body: { fields: [
+      { fieldId: 'summary', name: 'Summary', required: true, hasDefaultValue: false },
+      { fieldId: 'issuetype', name: 'Issue Type', required: true, hasDefaultValue: false },
+      { fieldId: 'reporter', name: 'Reporter', required: true, hasDefaultValue: true },
+      { fieldId: 'assignee', name: 'Assignee', required: true, hasDefaultValue: false },
+      { fieldId: 'versions', name: 'Affects versions', required: true, hasDefaultValue: false },
+      { fieldId: 'priority', name: 'Priority', required: false, hasDefaultValue: true },
+      ...extra,
+    ] } })],
+    [/createmeta\/SHOP\/issuetypes/, () => ({ body: { issueTypes: [{ id: '10004', name: 'Bug' }, { id: '10001', name: 'Story' }, { id: '10002', name: 'Task' }] } })],
+    [/project\/SHOP\/versions/, () => ({ body: [{ id: '10', name: '2.4', released: false }, { id: '11', name: '2.5', released: false }] })],
+  ];
+  const assignable = (people: Array<{ accountId: string; displayName: string }>): [RegExp, Handler] => [/user\/assignable\/search\?project=SHOP/, () => ({ body: people })];
+  const posted = () => calls.filter((c) => /\/rest\/api\/3\/issue$/.test(c.url));
+  const approve = (draftId: string) => internal(`/issues/${draftId}/create`, { approver: { identity: `user:${RAVI}`, name: 'Ravi' } });
+
+  it('tells the agent what the project still needs before the preview', async () => {
+    const { draftId } = await setup();
+    routes = [...meta(), assignable([{ accountId: 'acc-ravi', displayName: 'Ravi Kumar' }]), ...jiraOk()];
+    const r = await internal(`/issues/${draftId}/requirements`, {});
+    expect(r.status).toBe(200);
+    expect(r.body.missing).toEqual([expect.objectContaining({ field: 'versions', name: 'Affects versions', options: ['2.4', '2.5'] })]);
+    expect((await db().collection('issue_drafts').findOne({}))!['jiraRequires']).toEqual(r.body.missing);
+  });
+
+  it('refuses to create while a required field is missing – nothing is posted, the draft stays open', async () => {
+    const { draftId } = await setup();
+    routes = [...meta([{ fieldId: 'customfield_100', name: 'Team', required: true, hasDefaultValue: false }]), assignable([{ accountId: 'acc-ravi', displayName: 'Ravi Kumar' }]), ...jiraOk()];
+    const r = await approve(draftId);
+    expect(r.status).toBe(422);
+    expect(r.body.details.required.map((m: { name: string }) => m.name)).toEqual(['Affects versions', 'Team']);
+    expect(posted()).toHaveLength(0);
+    expect((await db().collection('issue_drafts').findOne({}))!['status']).toBe('ready');
+  });
+
+  it('creates once the required fields are given: the version id and the assignable person', async () => {
+    const { draftId } = await setup();
+    await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.affectedVersions': ['2.4'] } });
+    routes = [...meta(), assignable([{ accountId: 'acc-ravi', displayName: 'Ravi Kumar' }]), ...jiraOk()];
+    const r = await approve(draftId);
+    expect(r.status).toBe(200);
+    const fields = JSON.parse(String(posted()[0]!.body)).fields;
+    expect(fields).toMatchObject({ versions: [{ id: '10' }], assignee: { accountId: 'acc-ravi' } });
+  });
+
+  it('a required assignee who matches several people is asked about with the options, never guessed', async () => {
+    const { draftId } = await setup();
+    await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.affectedVersions': ['2.4'] } });
+    routes = [...meta(), assignable([{ accountId: 'a1', displayName: 'Ravi Kumar' }, { accountId: 'a2', displayName: 'Ravi Shankar' }]), ...jiraOk()];
+    const r = await approve(draftId);
+    expect(r.status).toBe(422);
+    expect(r.body.details.required).toEqual([expect.objectContaining({ field: 'assignee', options: ['Ravi Kumar', 'Ravi Shankar'] })]);
+    expect(posted()).toHaveLength(0);
+  });
+
+  it('a version the project does not have is asked about with the versions it has', async () => {
+    const { draftId } = await setup();
+    await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.affectedVersions': ['3.0'] } });
+    routes = [...meta(), assignable([{ accountId: 'acc-ravi', displayName: 'Ravi Kumar' }]), ...jiraOk()];
+    const r = await approve(draftId);
+    expect(r.status).toBe(422);
+    expect(r.body.details.required).toEqual([expect.objectContaining({ field: 'versions', options: ['2.4', '2.5'] })]);
+  });
+
+  it('a required field is never dropped to get past a 400', async () => {
+    const { draftId } = await setup();
+    await db().collection('issue_drafts').updateOne({}, { $set: { 'fields.affectedVersions': ['2.4'] } });
+    routes = [...meta(), assignable([{ accountId: 'acc-ravi', displayName: 'Ravi Kumar' }]), [/\/rest\/api\/3\/issue$/, () => ({ status: 400, body: { errors: { assignee: 'User cannot be assigned' } } })], ...jiraOk()];
+    const r = await approve(draftId);
+    expect(r.status).toBe(400);
+    expect(posted()).toHaveLength(1);
+    expect(JSON.parse(String(posted()[0]!.body)).fields.assignee).toEqual({ accountId: 'acc-ravi' });
+  });
+
+  it('when the project metadata cannot be read, it creates as before', async () => {
+    const { draftId } = await setup();
+    routes = [[/createmeta\/SHOP\/issuetypes\/10004/, () => ({ status: 500, body: { errorMessages: ['boom'] } })], ...meta().slice(1), ...jiraOk()];
+    const r = await approve(draftId);
+    expect(r.status).toBe(200);
+    expect(r.body.draft.jira.key).toBe('SHOP-42');
+  });
+});

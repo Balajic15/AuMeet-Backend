@@ -184,6 +184,8 @@ export interface IssueDraftView {
   jira: { key: string; url: string } | null;
   error: string | null;
   duplicateOf?: { key: string; url: string; summary: string } | null;
+  /** What the Jira project still requires before this can be created (with the options Jira has). */
+  jiraRequires?: Array<{ field: string; name: string; options?: string[] }>;
   /** create = a new issue; edit = changing an existing one (only the requested fields). */
   mode?: 'create' | 'edit';
   /** Edit: issues the request may mean (several → the participants choose). */
