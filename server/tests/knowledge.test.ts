@@ -277,3 +277,32 @@ describe('why knowledge changed', () => {
     expect(renderThreads([t!])).not.toMatch(/why:|no reason given/);
   });
 });
+
+describe('execution memory: Jira links', () => {
+  it('records the Jira issue of a task and of an issue created in the meeting, from the notes – never from the model', async () => {
+    const { h } = await world();
+    await db().collection('meeting_insights').updateOne({ sessionId: 'sA' }, {
+      $set: { 'insights.actionItems.0.external': { provider: 'jira', id: '10042', key: 'SHOP-42', url: 'https://x.atlassian.net/browse/SHOP-42' } },
+      $push: { jiraIssues: { key: 'SHOP-43', url: 'https://x.atlassian.net/browse/SHOP-43', summary: 'Cluster backups fail', type: 'bug', draftId: 'd1', createdAt: '2026-03-02T10:20:00Z' } } as never,
+    });
+    answers.push((p: string) => {
+      // the model is shown both links
+      expect(p).toContain('SHOP-42');
+      expect(p).toMatch(/J1 [^\n]*SHOP-43[^\n]*Cluster backups fail/);
+      return {
+        entries: [
+          entry({ item: 'T1', kind: 'commitment', title: 'Postgres cluster setup', statement: 'Uma sets up the Postgres cluster (SHOP-42).', state: 'open', evidence: [3] }),
+          entry({ item: 'J1', kind: 'issue', title: 'Cluster backups', statement: 'Bug SHOP-43 filed: cluster backups fail.', state: 'open' }),
+          // a key the notes don't have stays text: no link is invented
+          entry({ item: '', kind: 'issue', title: 'Monitoring', statement: 'Someone mentioned SHOP-99.', state: 'open' }),
+        ],
+      };
+    });
+    await consolidateSession('sA', fakeAi);
+    const ts = await visibleThreads(await accessScope(h.id), {}, new Date('2026-03-10'));
+    expect(ts.find((t) => t.title === 'Postgres cluster setup')!.current.issue).toEqual({ provider: 'jira', key: 'SHOP-42', url: 'https://x.atlassian.net/browse/SHOP-42' });
+    expect(ts.find((t) => t.title === 'Cluster backups')!.current.issue).toMatchObject({ key: 'SHOP-43' });
+    expect(ts.find((t) => t.title === 'Monitoring')!.current.issue).toBeNull();
+    expect(renderThreads(ts)).toContain('Jira SHOP-42');
+  });
+});

@@ -129,11 +129,12 @@ const CHANGE: Record<string, string> = {
                 <p class="meta">
                   @if (t.current.owner) { <button type="button" class="link" (click)="person.set(t.current.owner)">{{ t.current.owner }}</button> }
                   @if (t.current.dueDate) { · due {{ t.current.dueDate }} }
+                  @if (issueOf(t); as i) { · @if (i.url) { <a [href]="i.url" target="_blank" rel="noopener">{{ i.key }}</a> } @else { {{ i.key }} } }
                   @if (t.dependsOn.length) { · depends on @for (d of t.dependsOn; track d.threadId) { “{{ d.title }}” ({{ state(d.state) }}){{ $last ? '' : ', ' }} } }
                 </p>
                 <div class="src">
                   <a [routerLink]="['/', t.current.source.meetingCode, 'insights']" [queryParams]="link(t.current)">{{ t.current.source.meetingTitle }}</a>
-                  <span class="muted">{{ date(t.current.source.date) }}@if (t.current.origin === 'person') { · marked by a participant }</span>
+                  <span class="muted">{{ date(t.current.source.date) }}@if (t.current.origin === 'person') { · marked by a participant } @else if (t.current.origin === 'tool') { · status from the project tool }</span>
                   @if (t.current.source.evidence[0]; as e) { <q>{{ e.speaker }}: {{ e.quote }}</q> }
                 </div>
                 <div class="actions">
@@ -235,6 +236,11 @@ const CHANGE: Record<string, string> = {
   `,
 })
 export class MemoryPage {
+  /** The work item of a thread: the newest version that names one. */
+  protected issueOf(t: KnowledgeThread) {
+    return [...t.history].reverse().find((v) => v.issue)?.issue ?? null;
+  }
+
   private readonly memory = inject(MemoryService);
   private readonly toast = inject(ToastService);
 

@@ -119,11 +119,14 @@ export interface KnowledgeVersion {
   /** Why, as said in its meeting: '' = no reason was given; null = not recorded (older knowledge). */
   reason: string | null;
   reasonEvidence: Array<{ seq: number; speaker: string; quote: string }>;
+  /** The project-tool item (Jira …) the notes linked this to. */
+  issue: { provider: string; key: string; url: string } | null;
   owner: string | null;
   ownerUserId: string | null;
   dueDate: string | null;
   people: string[];
-  origin: 'meeting' | 'person';
+  /** person = marked by someone; tool = status read from the project tool (Jira). */
+  origin: 'meeting' | 'person' | 'tool';
   validFrom: string;
   source: { sessionId: string; meetingCode: string; meetingTitle: string; date: string; itemId: string | null; evidence: Array<{ seq: number; speaker: string; quote: string }> };
 }

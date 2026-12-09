@@ -58,6 +58,20 @@ const KnowledgeSchema = new Schema(
      */
     reason: { type: String, default: undefined },
     reasonEvidence: { type: [EvidenceSchema], default: undefined },
+    /** The work item in a project tool this is about (Jira …) – copied from the meeting notes, never from the model. */
+    issue: {
+      type: new Schema(
+        {
+          provider: { type: String, required: true },
+          key: { type: String, required: true },
+          url: { type: String, default: '' },
+          /** When the tool's status was last read (memory/execution.ts). */
+          checkedAt: { type: Date, default: null },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     owner: { type: String, default: null },
     ownerUserId: { type: String, default: null },
     people: { type: [String], default: [] },
@@ -73,8 +87,11 @@ const KnowledgeSchema = new Schema(
       /** The insights item this came from (decision/task/risk id), when there is one. */
       itemId: { type: String, default: null },
     },
-    /** 'meeting' = consolidated from a session; 'person' = someone marked it (outdated / still valid / done). */
-    origin: { type: String, enum: ['meeting', 'person'], default: 'meeting' },
+    /**
+     * 'meeting' = consolidated from a session; 'person' = someone marked it (outdated / still valid / done);
+     * 'tool' = the project tool reported a status (memory/execution.ts).
+     */
+    origin: { type: String, enum: ['meeting', 'person', 'tool'], default: 'meeting' },
     markedBy: { type: String, default: null },
     /** For a person's mark: the version they saw. It only counts for viewers whose latest version is that one. */
     basedOn: { type: String, default: null },
@@ -86,6 +103,7 @@ const KnowledgeSchema = new Schema(
   { collection: 'knowledge', timestamps: true },
 );
 KnowledgeSchema.index({ 'source.sessionId': 1, origin: 1 });
+KnowledgeSchema.index({ 'issue.key': 1 }, { sparse: true });
 KnowledgeSchema.index({ threadId: 1, validFrom: 1 });
 
 export type Knowledge = InferSchemaType<typeof KnowledgeSchema> & { _id: unknown };

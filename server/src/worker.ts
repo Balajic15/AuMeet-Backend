@@ -14,6 +14,7 @@ import { consolidateWithRetryCount, findSessionsForKnowledge } from './memory/kn
 import { sendFollowUps } from './memory/followup.js';
 import { purgeOldContent } from './memory/retention.js';
 import { planFollowThrough, planOverdueNudges, runDueActions } from './services/followThrough.js';
+import { syncIssueStatus } from './memory/execution.js';
 import { hostsToLearn, learnLessons } from './services/feedback.js';
 import { IssueDraftModel } from './models/IssueDraft.js';
 import { uploadReadyAttachments } from './services/issues.js';
@@ -81,6 +82,8 @@ async function main() {
         }
         const sent = await runDueActions();
         const nudged = await planOverdueNudges(ai);
+        // Execution memory: Jira items linked to meeting work that were finished in Jira.
+        await syncIssueStatus().catch((err) => logger.warn({ err }, 'project tool status sync failed'));
         if (sent || nudged) logger.info({ sent, nudged }, 'follow-through sweep');
         return { sent, nudged };
       }

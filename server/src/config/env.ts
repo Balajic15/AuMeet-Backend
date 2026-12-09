@@ -25,6 +25,9 @@ const EnvSchema = z.object({
   MEMORY_SWEEP_SECONDS: z.coerce.number().int().min(30).default(300),
   // Follow-through agent: how often due reminders and overdue tasks are checked.
   FOLLOW_THROUGH_SWEEP_SECONDS: z.coerce.number().int().min(60).default(900),
+  // Execution memory (memory/execution.ts): Jira items whose status is read per sweep (0 = off), and how often one item is re-read.
+  ISSUE_STATUS_SYNC_LIMIT: z.coerce.number().int().min(0).default(20),
+  ISSUE_STATUS_RECHECK_HOURS: z.coerce.number().min(0.25).default(6),
   // How often corrections to the AI notes are turned into lessons for the note-taker.
   LEARN_SWEEP_SECONDS: z.coerce.number().int().min(300).default(3600),
   // Gemini – used by the worker (recaps, embeddings) and by "Ask your meetings".

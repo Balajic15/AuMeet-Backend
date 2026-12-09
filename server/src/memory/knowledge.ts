@@ -40,6 +40,12 @@ const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOStrin
 // Reading (per viewer)
 // ---------------------------------------------------------------------------------------------------------------
 
+export interface IssueLink {
+  provider: string;
+  key: string;
+  url: string;
+}
+
 export interface VersionView {
   id: string;
   statement: string;
@@ -50,11 +56,13 @@ export interface VersionView {
   /** Why, as said in its meeting: '' = no reason was given; null = not recorded (stored before reasons were). */
   reason: string | null;
   reasonEvidence: Array<{ seq: number; speaker: string; quote: string }>;
+  /** The project-tool work item (Jira …) this version is about, when the notes linked one. */
+  issue: IssueLink | null;
   owner: string | null;
   ownerUserId: string | null;
   dueDate: string | null;
   people: string[];
-  origin: 'meeting' | 'person';
+  origin: 'meeting' | 'person' | 'tool';
   validFrom: string;
   source: { sessionId: string; meetingCode: string; meetingTitle: string; date: string; itemId: string | null; evidence: Array<{ seq: number; speaker: string; quote: string }> };
 }
@@ -75,12 +83,12 @@ export interface ThreadView {
   flags: { conflict: boolean; changed: boolean; stale: boolean; overdue: boolean; open: boolean };
 }
 
-const OPEN_STATES = new Set(['proposed', 'disputed', 'open', 'blocked', 'postponed', 'waiting']);
+export const OPEN_STATES = new Set(['proposed', 'disputed', 'open', 'blocked', 'postponed', 'waiting']);
 
 type Row = {
   _id: unknown; threadId: string; kind: KnowledgeKind; project: string; projectKey: string; title: string; statement: string; state: string; change: string;
-  changeNote: string; reason?: string; reasonEvidence?: Array<{ seq: number; speaker: string; quote: string }>; owner: string | null; ownerUserId: string | null; people: string[]; dueDate: string | null; dependsOn: string[];
-  source: VersionView['source'] & { date: Date }; origin: 'meeting' | 'person'; validFrom: Date; reviewAfter: Date | null; embedding?: number[]; basedOn?: string | null;
+  changeNote: string; reason?: string; reasonEvidence?: Array<{ seq: number; speaker: string; quote: string }>; issue?: IssueLink | null; owner: string | null; ownerUserId: string | null; people: string[]; dueDate: string | null; dependsOn: string[];
+  source: VersionView['source'] & { date: Date }; origin: 'meeting' | 'person' | 'tool'; validFrom: Date; reviewAfter: Date | null; embedding?: number[]; basedOn?: string | null;
 };
 
 const toView = (r: Row, previous: Row | undefined): VersionView => ({
@@ -92,6 +100,7 @@ const toView = (r: Row, previous: Row | undefined): VersionView => ({
   changeNote: previous ? r.changeNote : '',
   reason: typeof r.reason === 'string' ? r.reason : null,
   reasonEvidence: (r.reasonEvidence ?? []).map((e) => ({ seq: e.seq, speaker: e.speaker, quote: e.quote })),
+  issue: r.issue?.key ? { provider: r.issue.provider, key: r.issue.key, url: r.issue.url ?? '' } : null,
   owner: r.owner,
   ownerUserId: r.ownerUserId,
   dueDate: r.dueDate,
@@ -124,7 +133,7 @@ export async function visibleThreads(scope: AccessScope, filter: ThreadFilter = 
     const vs = byThread.get(r.threadId) ?? [];
     // A person's mark applies to the version they saw; a viewer who sees a newer version is not overridden by it.
     // (basedOn = the newest version the person saw, conflicts included: only someone who saw a conflict can settle it.)
-    if (r.origin === 'person' && r.basedOn && vs.length && r.basedOn !== String(vs.at(-1)!._id)) continue;
+    if (r.origin !== 'meeting' && r.basedOn && vs.length && r.basedOn !== String(vs.at(-1)!._id)) continue;
     byThread.set(r.threadId, [...vs, r]);
   }
 
@@ -202,6 +211,8 @@ export function summarise(threads: ThreadView[]) {
 }
 
 /** Compact lines for a model, with refs ("K3") the answer can cite. */
+export const toolName = (provider: string) => ({ jira: 'Jira', linear: 'Linear', asana: 'Asana' } as Record<string, string>)[provider] ?? provider;
+
 /** The reason of a version for a prompt: said why (with the line), said nothing, or – for old versions – nothing at all. */
 function whyOf(v: VersionView): string {
   if (v.reason === null) return '';
@@ -218,10 +229,12 @@ export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i 
       const before = t.history.slice(0, t.history.indexOf(c));
       const earlier = before.slice(-3).map((h) => `${day(h.validFrom)}: [${h.state}] ${h.statement}${h.reason === '' ? ' (no reason given)' : h.reason ? ` (why: ${h.reason})` : ''}`).join(' → ');
       const x = t.conflict;
+      const issue = [...t.history].reverse().find((h) => h.issue)?.issue;
       return [
         `[${ref(i)}] ${t.kind}${t.project ? ` · ${t.project}` : ''} · "${t.title}" – now [${c.state}${flags ? `; ${flags}` : ''}] ${c.statement}`,
         c.owner ? `owner ${c.owner}` : '',
         c.dueDate ? `due ${c.dueDate}` : '',
+        issue ? `${toolName(issue.provider)} ${issue.key}` : '',
         `(${labelOf(c.source.sessionId) || day(c.source.date)} "${c.source.meetingTitle}"${c.origin === 'person' ? ', marked by a participant' : ''})`,
         c.changeNote ? `change: ${c.changeNote}` : '',
         whyOf(c),
@@ -265,7 +278,7 @@ const S = z.string();
 export const ConsolidateOutput = z.object({
   entries: z.array(
     z.object({
-      item: S.describe('Id of the meeting item this comes from (D1, T2, R1, P3 …) or "" for something only in the discussion'),
+      item: S.describe('Id of the meeting item this comes from (D1, T2, R1, P3, J1 …) or "" for something only in the discussion'),
       thread: S.describe('Ref of the EXISTING knowledge this is about (C4) or "" when it is new'),
       kind: z.enum(KNOWLEDGE_KINDS),
       project: S.describe('Project / product / workstream it belongs to, reusing the existing name when it is the same; "" if none'),
@@ -318,8 +331,10 @@ interface Candidate {
   thread: ThreadView;
 }
 
-function itemLines(s: SessionDoc): { text: string; items: Map<string, { kind: KnowledgeKind; evidence: number[]; ownerUserId: string | null; id: string }> } {
-  const items = new Map<string, { kind: KnowledgeKind; evidence: number[]; ownerUserId: string | null; id: string }>();
+type NoteItem = { kind: KnowledgeKind; evidence: number[]; ownerUserId: string | null; id: string; issue?: IssueLink | null };
+
+function itemLines(s: SessionDoc): { text: string; items: Map<string, NoteItem> } {
+  const items = new Map<string, NoteItem>();
   const out: string[] = [];
   const ins = s.insights ?? {};
   (ins.decisions ?? []).filter((d) => d.status !== 'superseded').forEach((d, i) => {
@@ -327,8 +342,9 @@ function itemLines(s: SessionDoc): { text: string; items: Map<string, { kind: Kn
     out.push(`D${i + 1} decision [${d.status}${d.finality ? `, ${d.finality}` : ''}${d.condition ? `, if ${d.condition}` : ''}] ${d.statement}${d.evidence?.length ? ` (lines ${d.evidence.join(',')})` : ''}`);
   });
   (ins.actionItems ?? []).forEach((a, i) => {
-    items.set(`T${i + 1}`, { kind: 'commitment', evidence: a.evidence ?? [], ownerUserId: a.ownerUserId ?? null, id: a.id });
-    out.push(`T${i + 1} task [${a.status}] ${a.task} – owner ${a.owner ?? 'none'}${a.dueDate ? `, due ${a.dueDate}` : a.deadline ? `, ${a.deadline}` : ''}${a.evidence?.length ? ` (lines ${a.evidence.join(',')})` : ''}`);
+    const issue = a.external?.key ? { provider: a.external.provider, key: a.external.key, url: a.external.url ?? '' } : null;
+    items.set(`T${i + 1}`, { kind: 'commitment', evidence: a.evidence ?? [], ownerUserId: a.ownerUserId ?? null, id: a.id, issue });
+    out.push(`T${i + 1} task [${a.status}] ${a.task} – owner ${a.owner ?? 'none'}${a.dueDate ? `, due ${a.dueDate}` : a.deadline ? `, ${a.deadline}` : ''}${issue ? `, ${toolName(issue.provider)} ${issue.key}` : ''}${a.evidence?.length ? ` (lines ${a.evidence.join(',')})` : ''}`);
   });
   (ins.risks ?? []).forEach((r, i) => {
     items.set(`R${i + 1}`, { kind: r.kind === 'dependency' ? 'dependency' : 'issue', evidence: [], ownerUserId: null, id: r.id });
@@ -341,6 +357,11 @@ function itemLines(s: SessionDoc): { text: string; items: Map<string, { kind: Kn
   (ins.openQuestions ?? []).filter((q) => q.status === 'open').forEach((q, i) => {
     items.set(`Q${i + 1}`, { kind: 'issue', evidence: [], ownerUserId: null, id: q.id });
     out.push(`Q${i + 1} open question: ${q.question}`);
+  });
+  // Work items created in the project tool during the meeting (Maaya's Jira drafts, once created).
+  (s.jiraIssues ?? []).filter((j) => j.key).forEach((j, i) => {
+    items.set(`J${i + 1}`, { kind: 'issue', evidence: [], ownerUserId: null, id: j.draftId ?? j.key, issue: { provider: 'jira', key: j.key, url: j.url ?? '' } });
+    out.push(`J${i + 1} Jira issue ${j.key} created${j.type ? ` (${j.type})` : ''}: ${j.summary ?? ''}`);
   });
   return { text: out.join('\n'), items };
 }
@@ -429,6 +450,8 @@ export async function consolidateSession(sessionId: string, ai: AiClient, now = 
       changeNote: existing ? e.changeNote.trim().slice(0, 400) : '',
       reason,
       reasonEvidence: reason ? reasonSeqs.map(quote) : [],
+      // Only a link the notes hold: a key the model mentions stays text.
+      ...(item?.issue ? { issue: item.issue } : {}),
       owner: e.owner.trim() || null,
       ownerUserId: kind === 'commitment' ? (item?.ownerUserId ?? null) : null,
       people: [...new Set(e.people.map((p) => p.trim()).filter(Boolean))].slice(0, 12),
