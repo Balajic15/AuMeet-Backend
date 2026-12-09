@@ -50,7 +50,21 @@ export async function searchMemory(ai: AiClient, scope: AccessScope, query: stri
   if (env.MEMORY_VECTOR_INDEX) {
     try {
       // The index filters by meeting; sessions are filtered here.
-      return (await atlasVectorSearch(env.MEMORY_VECTOR_INDEX, q, meetingCodes, k * 4)).filter(inScope(scope)).slice(0, k);
+      const byMeaning = (await atlasVectorSearch(env.MEMORY_VECTOR_INDEX, q, meetingCodes, k * 4)).filter(inScope(scope));
+      // Keyword side over the same scope: texts only, no embeddings – cheap next to the in-app vector scan.
+      const texts = await MemoryChunkModel.find(scopeFilter(scope) as never)
+        .sort({ startedAt: -1 })
+        .limit(SCAN_LIMIT)
+        .select({ meetingCode: 1, sessionId: 1, title: 1, startedAt: 1, kind: 1, text: 1 })
+        .lean();
+      const byWords = keywordRanking(query, texts.map((c) => `${c.title} ${c.text}`)).map((i) => {
+        const c = texts[i]!;
+        return { meetingCode: c.meetingCode, sessionId: c.sessionId, title: c.title, startedAt: c.startedAt ?? null, kind: c.kind, text: c.text, score: 0 };
+      });
+      // The same excerpt from both sides counts once (fused by its meeting, session and text).
+      const id = (h: MemoryHit) => `${h.sessionId}\u0000${h.kind}\u0000${h.text}`;
+      const all = new Map([...byWords, ...byMeaning].map((h) => [id(h), h]));
+      return fuseRanks([byMeaning.map(id), byWords.map(id)]).slice(0, k).map((key) => all.get(key)!);
     } catch (err) {
       // Index missing/building, or not on Atlas: fall back to in-app search.
       logger.warn({ err }, 'Atlas vector search failed – using in-app search');

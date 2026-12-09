@@ -82,7 +82,8 @@ const JUDGE_SYSTEM = `You check an answer about past meetings against the MEETIN
 contain: their notes and every transcript line) and the SUMMARY. List every claim in the answer that they do not
 support: invented reasons, owners, dates, numbers, statuses, decisions, or an outdated decision presented as current.
 Not claims to list: saying something was not found, not discussed or that no reason was given; paraphrase; meeting
-titles and dates used as citations; what follows from the record and TODAY (a task past its due date and not done is
+titles, numbers and dates used as citations; source refs in brackets ([K1], [X2], [L3], [M1-L4]); what follows
+from the record and TODAY (a task past its due date and not done is
 overdue; "you" / "your" refer to the asker).`;
 
 /** What the meetings the asker attended contain: notes and transcript (the judge's ground truth). */

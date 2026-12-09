@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import type { AiClient } from '../src/ai/gemini.js';
@@ -87,5 +87,28 @@ describe('hybrid search', () => {
     ]);
     const found = await relatedThreads(ai, scope, '4711', 5, new Date('2026-11-01'));
     expect(found.map((t) => t.threadId)).toEqual(['t1']);
+  });
+});
+
+describe('hybrid search with an Atlas vector index', () => {
+  it('still adds exact keyword matches to what the index finds', async () => {
+    const { env } = await import('../src/config/env.js');
+    const { MemoryChunkModel } = await import('../src/models/MemoryChunk.js');
+    const chunk = (text: string) => ({ meetingCode: 'm1', sessionId: 's1', title: 'Ops weekly', startedAt: new Date('2026-10-05'), kind: 'transcript', text, embedding: embedText(text) });
+    await db().collection('memory_chunks').insertMany([chunk('Asha: ticket 4711 went out on Friday.'), chunk('Ben: the warehouse contract needs sign-off.')]);
+    // Atlas (not available in tests) answers with the meaning-based hit only
+    const atlas = vi.spyOn(MemoryChunkModel, 'aggregate').mockResolvedValue([
+      { _id: 'x', meetingCode: 'm1', sessionId: 's1', title: 'Ops weekly', startedAt: new Date('2026-10-05'), kind: 'transcript', text: 'Ben: the warehouse contract needs sign-off.', score: 0.9 },
+    ] as never);
+    const saved = env.MEMORY_VECTOR_INDEX;
+    (env as { MEMORY_VECTOR_INDEX?: string }).MEMORY_VECTOR_INDEX = 'memory_vectors';
+    try {
+      const hits = await searchMemory(ai, scope, 'warehouse contract and 4711', 6);
+      expect(atlas).toHaveBeenCalled();
+      expect(hits.map((h) => h.text).sort()).toEqual(['Asha: ticket 4711 went out on Friday.', 'Ben: the warehouse contract needs sign-off.']);
+    } finally {
+      (env as { MEMORY_VECTOR_INDEX?: string }).MEMORY_VECTOR_INDEX = saved;
+      atlas.mockRestore();
+    }
   });
 });

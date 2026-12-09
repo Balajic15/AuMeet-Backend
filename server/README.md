@@ -126,6 +126,57 @@ up to 3 times, and a session is given up after 3 failed attempts. Each job:
 | POST | `/api/memory/ask` | `{ question }` → `{ answer, sources[] }` from the user's own meetings only |
 
 Access rule everywhere: a user sees meetings they host, joined with their account, or were heard
-speaking in. Search is cosine similarity in the app over those meetings (fine for thousands of
-chunks per user). At larger scale, create an Atlas Vector Search index on `memory_chunks.embedding`
-and switch `src/memory/search.ts` to `$vectorSearch`.
+speaking in.
+
+### Organisational memory (knowledge)
+
+After the chunks, the worker consolidates each session into `knowledge` (`src/memory/knowledge.ts`): one
+document per **version** of a subject (`threadId` groups them) – decisions, commitments, updates, dependencies,
+issues, explanations – linked to what earlier meetings said (`changed`, `reversed`, `completed`, `conflicts` …).
+Each version keeps its evidence (transcript lines) and, when the meeting gave them:
+
+- `reason` + `reasonEvidence` – why, only when someone said it (`''` = recorded, none given; absent = older data);
+- `certainty` – `explicit`, `tentative` or `implied` (answers and the live agent say when something was not said outright);
+- `issue` – the Jira item the notes linked (task `external` or an issue Maaya created) – never a key from the model.
+
+Execution memory (`src/memory/execution.ts`): the follow-through sweep reads the Jira status of linked items
+whose work is still open (`ISSUE_STATUS_SYNC_LIMIT` per run, each re-read after `ISSUE_STATUS_RECHECK_HOURS`)
+and records finished work like ticking the task off: done in the notes (ledger) and a `completed` version.
+
+People correct knowledge (`POST /api/memory/knowledge/:threadId/mark` `{ mark: 'correct', statement, note? }` –
+a new version, the original stays in history); the meeting's host hides a wrong version
+(`POST /api/memory/knowledge/versions/:id/hide|restore`, listed at `GET /api/memory/knowledge/hidden`, audited).
+Reprocessing a session keeps its thread ids, hidden versions and what marks refer to.
+
+### Retrieval and its cost
+
+Both searches (excerpts: `searchMemory`; knowledge: `relatedThreads`) are **hybrid**: cosine similarity over the
+embeddings, fused (reciprocal rank) with BM25 keyword matching over the same rows (`src/memory/keyword.ts`), so
+ticket numbers, names and figures are found even when the embedding misses them. Each scans at most the 5000
+newest rows the viewer may see. Measured with `npx tsx eval/retrieval-bench.ts` (in-memory MongoDB, this laptop):
+
+| rows in scope | one search |
+|---|---|
+| 100 | ~25 ms |
+| 1 000 | ~160 ms |
+| 5 000 | ~700 ms (almost all loading the embeddings; keyword scoring ~30 ms, vector math ~8 ms) |
+
+From a remote Atlas cluster add the transfer of the scanned embeddings (~6 KB per row). Production had 60 chunks
+and 13 knowledge versions at the time of writing, so this is not yet a cost; a process-wide vector cache was
+considered and left out (15–30 MB per 5 000 rows on a 1.8 GB host, to save ~20 ms today).
+
+When scopes reach about a thousand chunks, create an Atlas Vector Search index on `memory_chunks` and set
+`MEMORY_VECTOR_INDEX` to its name – the excerpt search then asks the index for the nearest chunks and only loads
+texts (no embeddings) for the keyword side:
+
+```json
+{ "fields": [ { "type": "vector", "path": "embedding", "numDimensions": 768, "similarity": "cosine" },
+              { "type": "filter", "path": "meetingCode" } ] }
+```
+
+If the index is missing or still building, search falls back to the in-app scan (logged). Knowledge has no
+index path yet: it stays far smaller than the chunks (a few versions per meeting).
+
+Evaluation: `npx tsx eval/memory-eval.ts --reps 3` runs invented multi-meeting scenarios (`eval/scenarios.ts`)
+through the real pipeline and model on an in-memory database, and reports accuracy, attribution, hallucination,
+leaks, latency, processing failures, retry duplicates and split threads (AI keys from `.env`, or `EVAL_ENV`).
