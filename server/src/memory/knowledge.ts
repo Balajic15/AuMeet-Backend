@@ -46,6 +46,9 @@ export interface VersionView {
   /** Relation to the previous version THIS viewer can see ("new" when they see none). */
   change: string;
   changeNote: string;
+  /** Why, as said in its meeting: '' = no reason was given; null = not recorded (stored before reasons were). */
+  reason: string | null;
+  reasonEvidence: Array<{ seq: number; speaker: string; quote: string }>;
   owner: string | null;
   ownerUserId: string | null;
   dueDate: string | null;
@@ -75,7 +78,7 @@ const OPEN_STATES = new Set(['proposed', 'disputed', 'open', 'blocked', 'postpon
 
 type Row = {
   _id: unknown; threadId: string; kind: KnowledgeKind; project: string; projectKey: string; title: string; statement: string; state: string; change: string;
-  changeNote: string; owner: string | null; ownerUserId: string | null; people: string[]; dueDate: string | null; dependsOn: string[];
+  changeNote: string; reason?: string; reasonEvidence?: Array<{ seq: number; speaker: string; quote: string }>; owner: string | null; ownerUserId: string | null; people: string[]; dueDate: string | null; dependsOn: string[];
   source: VersionView['source'] & { date: Date }; origin: 'meeting' | 'person'; validFrom: Date; reviewAfter: Date | null; embedding?: number[]; basedOn?: string | null;
 };
 
@@ -86,6 +89,8 @@ const toView = (r: Row, previous: Row | undefined): VersionView => ({
   change: previous ? r.change : 'new',
   // Without an earlier version the viewer may see, a "changed from …" note could reveal another meeting.
   changeNote: previous ? r.changeNote : '',
+  reason: typeof r.reason === 'string' ? r.reason : null,
+  reasonEvidence: (r.reasonEvidence ?? []).map((e) => ({ seq: e.seq, speaker: e.speaker, quote: e.quote })),
   owner: r.owner,
   ownerUserId: r.ownerUserId,
   dueDate: r.dueDate,
@@ -196,13 +201,21 @@ export function summarise(threads: ThreadView[]) {
 }
 
 /** Compact lines for a model, with refs ("K3") the answer can cite. */
+/** The reason of a version for a prompt: said why (with the line), said nothing, or – for old versions – nothing at all. */
+function whyOf(v: VersionView): string {
+  if (v.reason === null) return '';
+  if (!v.reason) return '(no reason given)';
+  const said = v.reasonEvidence.slice(0, 2).map((e) => `${e.speaker}: "${e.quote.slice(0, 160)}"`).join('; ');
+  return `why: ${v.reason}${said ? ` (${said})` : ''}`;
+}
+
 export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i + 1}`, labelOf: (sessionId: string) => string = () => ''): string {
   return threads
     .map((t, i) => {
       const c = t.current;
       const flags = [t.flags.stale && 'possibly outdated', t.flags.overdue && 'OVERDUE'].filter(Boolean).join(', ');
       const before = t.history.slice(0, t.history.indexOf(c));
-      const earlier = before.slice(-3).map((h) => `${day(h.validFrom)}: [${h.state}] ${h.statement}`).join(' → ');
+      const earlier = before.slice(-3).map((h) => `${day(h.validFrom)}: [${h.state}] ${h.statement}${h.reason === '' ? ' (no reason given)' : h.reason ? ` (why: ${h.reason})` : ''}`).join(' → ');
       const x = t.conflict;
       return [
         `[${ref(i)}] ${t.kind}${t.project ? ` · ${t.project}` : ''} · "${t.title}" – now [${c.state}${flags ? `; ${flags}` : ''}] ${c.statement}`,
@@ -210,6 +223,7 @@ export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i 
         c.dueDate ? `due ${c.dueDate}` : '',
         `(${labelOf(c.source.sessionId) || day(c.source.date)} "${c.source.meetingTitle}"${c.origin === 'person' ? ', marked by a participant' : ''})`,
         c.changeNote ? `change: ${c.changeNote}` : '',
+        whyOf(c),
         earlier ? `earlier: ${earlier}` : '',
         x ? `UNRESOLVED CONFLICT (${day(x.source.date)} "${x.source.meetingTitle}"): ${x.statement}${x.changeNote ? ` – ${x.changeNote}` : ''}` : '',
         t.dependsOn.length ? `depends on: ${t.dependsOn.map((d) => `"${d.title}" [${d.state}]`).join(', ')}` : '',
@@ -256,6 +270,8 @@ export const ConsolidateOutput = z.object({
       state: z.enum(KNOWLEDGE_STATES).describe('State after this meeting'),
       change: z.enum(KNOWLEDGE_CHANGES).describe('Relation to the existing knowledge (new when thread is "")'),
       changeNote: S.describe('For changed/reversed/conflicts/progressed: what is different, in this meeting\'s words; else ""'),
+      reason: S.default('').describe('WHY, only if someone in this meeting said why (in their words); "" when nobody gave a reason. Never infer or guess one.'),
+      reasonEvidence: z.array(z.number().int()).default([]).describe('Transcript line numbers where the reason was said; [] when reason is ""'),
       owner: S.describe('Responsible person, or ""'),
       dueDate: S.describe('YYYY-MM-DD if a date was set, else ""'),
       people: z.array(S).describe('People involved'),
@@ -285,6 +301,9 @@ verified fact.
   now plans on MySQL as if nothing changed; or a deadline before a dependency it needs is ready).
 - statement and changeNote use ONLY what this meeting said; never copy details that appear only in the existing
   knowledge (people reading this version may not have been in those meetings).
+- reason: only a reason someone in this meeting actually gave for this (a decision, a change, a postponement …),
+  with the transcript lines where it was said. If nobody said why, reason is "" – never fill it with a plausible
+  guess or a reason from the existing knowledge.
 - Skip small talk and anything without lasting value. Don't invent owners, dates or projects.
 - Cite transcript line numbers as evidence.
 - Project: group related work under the same project name across meetings (reuse existing names exactly).
@@ -384,6 +403,13 @@ export async function consolidateSession(sessionId: string, ai: AiClient, now = 
     const existing = byRef.get(e.thread.trim());
     const item = items.get(e.item.trim());
     const seqs = [...new Set([...e.evidence, ...(item?.evidence ?? [])])].filter((n) => bySeq.has(n)).slice(0, 4);
+    // A reason is kept only with a line of this meeting that says it.
+    const reasonSeqs = [...new Set(e.reasonEvidence)].filter((n) => bySeq.has(n)).slice(0, 3);
+    const reason = reasonSeqs.length ? e.reason.trim().slice(0, 400) : '';
+    const quote = (n: number) => {
+      const l = bySeq.get(n)!;
+      return { seq: n, speaker: l.speakerName, quote: l.text.slice(0, 300), at: l.at ?? null };
+    };
     const kind = existing?.kind ?? e.kind;
     const project = (existing?.project || e.project).trim().slice(0, 80);
     const reviewDays = settings.reviewAfterDays[kind as keyof typeof settings.reviewAfterDays] ?? 365;
@@ -397,6 +423,8 @@ export async function consolidateSession(sessionId: string, ai: AiClient, now = 
       state: e.state,
       change: existing ? e.change : 'new',
       changeNote: existing ? e.changeNote.trim().slice(0, 400) : '',
+      reason,
+      reasonEvidence: reason ? reasonSeqs.map(quote) : [],
       owner: e.owner.trim() || null,
       ownerUserId: kind === 'commitment' ? (item?.ownerUserId ?? null) : null,
       people: [...new Set(e.people.map((p) => p.trim()).filter(Boolean))].slice(0, 12),
@@ -411,10 +439,7 @@ export async function consolidateSession(sessionId: string, ai: AiClient, now = 
         meetingTitle: session.title ?? meeting?.title ?? 'Meeting',
         date,
         itemId: item?.id ?? null,
-        evidence: seqs.map((n) => {
-          const l = bySeq.get(n)!;
-          return { seq: n, speaker: l.speakerName, quote: l.text.slice(0, 300), at: l.at ?? null };
-        }),
+        evidence: seqs.map(quote),
       },
       origin: 'meeting' as const,
       validFrom: date,
@@ -510,6 +535,9 @@ open/done/overdue status of every task, decision and open risk) and the EXCERPTS
   currently valid and, when relevant, what was true before and when it changed.
 - "now" is what is currently valid. An UNRESOLVED CONFLICT is a later statement that contradicts it and was never
   settled: it does NOT change what is valid – mention it as a contradiction to clear up.
+- Why something was decided, changed or postponed: give the reason recorded with it ("why: …", with who said it).
+  When a version says "(no reason given)", say that no reason was given in the meeting – never supply a plausible
+  one. A reason quoted in a transcript line or excerpt also counts; anything else is a guess and is left out.
 - Point out conflicts, possibly outdated knowledge and overdue items when they matter for the answer.
 - For whether a task is open, done or overdue, the ledger is authoritative.
 - MEETINGS (M refs) hold the evidence of the specific meeting(s) the question is about – its recap, decisions,

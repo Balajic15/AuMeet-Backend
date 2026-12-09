@@ -43,7 +43,7 @@ vi.mock('../src/services/livekit.js', async (orig) => ({
 }));
 
 const { createApp } = await import('../src/app.js');
-const { consolidateSession, visibleThreads, markThread } = await import('../src/memory/knowledge.js');
+const { consolidateSession, visibleThreads, markThread, renderThreads } = await import('../src/memory/knowledge.js');
 const { roomScope } = await import('../src/memory/roomScope.js');
 const liveScope = async (code: string, sid: string, userIds: string[], guests: boolean) => roomScope(code, sid, { userIds, guests });
 const { accessScope } = await import('../src/memory/access.js');
@@ -86,7 +86,7 @@ const refOf = (prompt: string, title: string) => [...prompt.matchAll(/\[(C\d+)\]
 
 const entry = (over: Record<string, unknown>) => ({
   item: '', thread: '', kind: 'decision', project: 'Shop rewrite', title: 'Primary database', statement: '', state: 'agreed', change: 'new', changeNote: '',
-  owner: '', dueDate: '', people: [], dependsOn: [], evidence: [], ...over,
+  owner: '', dueDate: '', people: [], dependsOn: [], evidence: [], reason: '', reasonEvidence: [], ...over,
 });
 
 /** Host H runs two meetings: A with Uma (shared) and B alone (private). */
@@ -232,5 +232,48 @@ describe('organisational memory', () => {
     const withGuest = JSON.stringify({ meetingCode: c, sessionId: 'now', userIds: [h.id], guests: true, query: 'database for the shop' });
     const g = await request(app).post('/api/internal/memory/context').set('content-type', 'application/json').set('x-aumeet-signature', signInternal(withGuest)).send(withGuest);
     expect(g.body.threads).toEqual([]);
+  });
+});
+
+describe('why knowledge changed', () => {
+  it('keeps a reason only with the transcript lines it rests on – an unsupported reason is dropped', async () => {
+    const { h } = await world();
+    answers.push({ entries: [entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2], reason: 'Orders are relational', reasonEvidence: [] })] });
+    await consolidateSession('sA', fakeAi);
+    answers.push((p: string) => ({
+      entries: [entry({ item: 'D1', thread: refOf(p, 'Primary database'), statement: 'The shop moves to MongoDB.', change: 'changed', changeNote: 'Postgres to MongoDB', evidence: [1], reason: 'The catalogue model fits documents', reasonEvidence: [1, 99] })],
+    }));
+    await consolidateSession('sB', fakeAi);
+    const t = (await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10'))).find((x) => x.title === 'Primary database')!;
+    // no line given for it: not kept – a reason nobody can point to is not stored
+    expect(t.history[0]).toMatchObject({ reason: '', reasonEvidence: [] });
+    // only the line that exists is kept, with speaker and quote
+    expect(t.current.reason).toBe('The catalogue model fits documents');
+    expect(t.current.reasonEvidence).toEqual([expect.objectContaining({ seq: 1, speaker: 'Hana', quote: 'We are moving the shop from Postgres to MongoDB because of the catalogue model.' })]);
+  });
+
+  it('a model answer without the reason fields still consolidates – recorded as no reason given', async () => {
+    const { h } = await world();
+    const { reason: _r, reasonEvidence: _e, ...old } = entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2] });
+    answers.push({ entries: [old] });
+    expect((await consolidateSession('sA', fakeAi)).versions).toBe(1);
+    const [t] = await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10'));
+    expect(t!.current).toMatchObject({ reason: '', reasonEvidence: [] });
+  });
+
+  it('tells the answering model the reason, or that none was given – and nothing for knowledge stored before reasons existed', async () => {
+    const { h } = await world();
+    answers.push({ entries: [entry({ item: 'D1', statement: 'The shop uses Postgres.', evidence: [2] })] });
+    await consolidateSession('sA', fakeAi);
+    answers.push((p: string) => ({ entries: [entry({ item: 'D1', thread: refOf(p, 'Primary database'), statement: 'The shop moves to MongoDB.', change: 'changed', evidence: [1], reason: 'The catalogue model fits documents', reasonEvidence: [1] })] }));
+    await consolidateSession('sB', fakeAi);
+    let [t] = await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10'));
+    expect(renderThreads([t!])).toContain('why: The catalogue model fits documents (Hana: "We are moving the shop');
+    expect(renderThreads([t!])).toMatch(/Postgres[^\n]*\(no reason given\)/);
+
+    // versions written before reasons were recorded: unknown, not "no reason given"
+    await KnowledgeModel.updateMany({}, { $unset: { reason: 1, reasonEvidence: 1 } });
+    [t] = await visibleThreads(await accessScope(h.id), {}, new Date('2026-05-10'));
+    expect(renderThreads([t!])).not.toMatch(/why:|no reason given/);
   });
 });

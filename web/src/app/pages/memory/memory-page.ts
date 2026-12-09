@@ -117,6 +117,7 @@ const CHANGE: Record<string, string> = {
                 <p class="title">{{ t.title }}</p>
                 <p class="stmt">{{ t.current.statement }}</p>
                 @if (t.current.changeNote) { <p class="note">{{ change(t.current.change) }}: {{ t.current.changeNote }}</p> }
+                @if (t.current.reason) { <p class="note">Why: {{ t.current.reason }}@if (t.current.reasonEvidence[0]; as e) { <q>{{ e.speaker }}: {{ e.quote }}</q> }</p> }
                 @if (t.conflict; as x) {
                   <div class="clash">
                     <p><app-icon name="alert" [size]="13" /> <b>Contradicted on {{ date(x.validFrom) }}</b> in
@@ -156,6 +157,7 @@ const CHANGE: Record<string, string> = {
                           <span class="chg" [attr.data-c]="v.change">{{ change(v.change) }}</span> <span class="state small" [attr.data-s]="v.state">{{ state(v.state) }}</span>
                           <p class="stmt">{{ v.statement }}</p>
                           @if (v.changeNote) { <p class="note">{{ v.changeNote }}</p> }
+                          @if (v.reason) { <p class="note">Why: {{ v.reason }}</p> }
                           <a class="muted" [routerLink]="['/', v.source.meetingCode, 'insights']" [queryParams]="link(v)">{{ v.source.meetingTitle }}</a>
                           @if (v.source.evidence[0]; as e) { <q>{{ e.speaker }}: {{ e.quote }}</q> }
                         </div>

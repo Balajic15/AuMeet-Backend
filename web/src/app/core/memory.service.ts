@@ -116,6 +116,9 @@ export interface KnowledgeVersion {
   state: string;
   change: string;
   changeNote: string;
+  /** Why, as said in its meeting: '' = no reason was given; null = not recorded (older knowledge). */
+  reason: string | null;
+  reasonEvidence: Array<{ seq: number; speaker: string; quote: string }>;
   owner: string | null;
   ownerUserId: string | null;
   dueDate: string | null;

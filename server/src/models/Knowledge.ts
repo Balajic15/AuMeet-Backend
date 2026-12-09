@@ -52,6 +52,12 @@ const KnowledgeSchema = new Schema(
     change: { type: String, enum: KNOWLEDGE_CHANGES, default: 'new' },
     /** For changes and conflicts: what is different, in this source's words. */
     changeNote: { type: String, default: '' },
+    /**
+     * Why, as someone in this source said it ("" = recorded, and no reason was given). Absent on versions stored before
+     * reasons were recorded: unknown, not "none given". Kept only together with the lines it rests on.
+     */
+    reason: { type: String, default: undefined },
+    reasonEvidence: { type: [EvidenceSchema], default: undefined },
     owner: { type: String, default: null },
     ownerUserId: { type: String, default: null },
     people: { type: [String], default: [] },
