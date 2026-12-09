@@ -100,6 +100,10 @@ services:
     # (an interrupted job is picked up again by BullMQ).
     oom_score_adj: 600
     cpu_shares: 256
+    # On SIGTERM the worker takes no new job and finishes the one it is running (worker.close()). Docker's default
+    # 10 s would kill a recap midway – it would then run again from the start (safe, every step is idempotent, but
+    # wasted work). A job still running after this is picked up again as stalled.
+    stop_grace_period: ${WORKER_STOP_GRACE:-3m}
     deploy:
       resources:
         limits:

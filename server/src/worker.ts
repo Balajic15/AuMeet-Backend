@@ -264,10 +264,15 @@ async function main() {
   watchdog.unref();
   logger.info('AuMeet worker running (memory queue)');
 
+  let stopping = false;
   const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
     clearInterval(watchdog);
-    redisClient.disconnect();
+    logger.info('stopping: no new jobs; the running one finishes first');
+    // The running job first (it may still use Redis and the databases), then the connections.
     await worker.close();
+    redisClient.disconnect();
     await queue.close();
     await disconnectDb();
     process.exit(0);

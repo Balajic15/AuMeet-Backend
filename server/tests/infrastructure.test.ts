@@ -66,3 +66,14 @@ describe('background work next to live meetings', () => {
     expect(mb(services['redis']!.deploy?.resources?.limits?.memory)).toBeGreaterThanOrEqual(maxmemory * 1.25);
   });
 });
+
+describe('stopping (deploys, the nightly switch-off)', () => {
+  const seconds = (v: unknown) => {
+    const m = /^(\d+)(s|m|h)?$/.exec(resolve(v).trim());
+    return m ? Number(m[1]) * ({ s: 1, m: 60, h: 3600 } as Record<string, number>)[m[2] ?? 's']! : 10; // Docker's default: 10 s
+  };
+
+  it('the worker gets time to finish the job it is running (a recap takes minutes; Docker would kill it after 10 s)', () => {
+    expect(seconds(services['worker']!.stop_grace_period)).toBeGreaterThanOrEqual(120);
+  });
+});
