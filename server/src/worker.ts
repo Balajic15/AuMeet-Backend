@@ -26,6 +26,7 @@ import { checkBudgets } from './services/aiBudget.js';
 import { raiseAlert, resolveAlert, runChecks, standardChecks } from './services/alerts.js';
 import { backupFreshnessCheck, backupsConfigured, lastBackupAt, pruneBackups, runBackup, s3Storage } from './services/backup.js';
 import { scheduleCatchUp } from './services/catchUp.js';
+import { hostMemoryCheck, jobBacklogCheck } from './services/resourceChecks.js';
 import { storeHealth } from './db/stores.js';
 import { resumeAccountDeletions } from './services/account.js';
 import { recoverSpool } from './memory/spool.js';
@@ -231,6 +232,8 @@ async function main() {
   // Watchdog (independent of the queue, so it still runs when Redis has trouble): API, stores, agent, Redis.
   const checks = [
     ...(backupsConfigured() ? [backupFreshnessCheck(s3Storage(), env.BACKUP_ALERT_HOURS)] : []),
+    hostMemoryCheck(undefined, { minAvailableMb: env.HOST_MEMORY_ALERT_MB, maxPressurePct: env.MEMORY_PRESSURE_ALERT_PCT }),
+    jobBacklogCheck(queue, env.JOB_WAIT_ALERT_MINUTES),
     ...standardChecks({ storeHealth, agentName: env.AGENT_NAME, healthUrl: env.HEALTH_URL ?? null, heartbeatMinutes: env.AGENT_HEARTBEAT_MINUTES }),
     {
       key: 'redis',

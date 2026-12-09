@@ -72,6 +72,11 @@ const EnvSchema = z.object({
   BACKUP_CRON: z.string().default('30 2 * * *'),
   // Background jobs the worker runs at once. docker-compose.yml sets 1 for the small production host.
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+  // The watchdog alerts when the host has less memory available than this (MB), when processes waited for memory more
+  // than this share of the last minute (%, i.e. swapping – live speech stutters), or when a job waited this long.
+  HOST_MEMORY_ALERT_MB: z.coerce.number().int().min(0).default(150),
+  MEMORY_PRESSURE_ALERT_PCT: z.coerce.number().min(0).max(100).default(10),
+  JOB_WAIT_ALERT_MINUTES: z.coerce.number().int().min(1).default(30),
   // The watchdog alerts when the newest backup is older than this.
   BACKUP_ALERT_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(48),
   // Who hears about outages and failed jobs: comma-separated emails and/or a Slack/Discord/Teams webhook.
