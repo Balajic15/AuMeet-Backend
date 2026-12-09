@@ -142,9 +142,10 @@ services:
       - agent-spool:/app/spool
     # Healthy while connected to LiveKit (served by @livekit/agents on :8081). Docker does not restart an unhealthy
     # container on its own (that would end meetings); deploy/verify.sh and `docker ps` read it.
+    # Once a minute: each check starts a short Node process in the meeting container.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-      interval: 30s
+      interval: 60s
       timeout: 5s
       start_period: 90s
       retries: 3
