@@ -200,6 +200,13 @@ describe('organisational memory', () => {
     expect(r.body.threads.map((t: { title: string }) => t.title)).toContain('Postgres cluster setup');
     const mine = await request(app).get('/api/memory/knowledge?mine=1').set(u.auth);
     expect(mine.body.threads.map((t: { kind: string }) => t.kind)).toEqual(['commitment']);
+    // Pages: same order, the overview always covers everything
+    const all = (await request(app).get('/api/memory/knowledge').set(u.auth)).body;
+    const p1 = (await request(app).get('/api/memory/knowledge?limit=1').set(u.auth)).body;
+    const p2 = (await request(app).get('/api/memory/knowledge?limit=1&offset=1').set(u.auth)).body;
+    expect([...p1.threads, ...p2.threads].map((t: { threadId: string }) => t.threadId)).toEqual(all.threads.map((t: { threadId: string }) => t.threadId));
+    expect([p1.total, p2.total, p2.offset, p2.projects]).toEqual([all.total, all.total, 1, all.projects]);
+    expect((await request(app).get('/api/memory/knowledge?limit=501').set(u.auth)).status).toBe(400);
     // Ticking the task off in the notes updates the memory.
     await request(app).patch('/api/memory/tasks/sA/t1').set(u.auth).send({ status: 'done' });
     await new Promise((x) => setTimeout(x, 300));

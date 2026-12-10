@@ -10,8 +10,9 @@ import { UserModel } from '../models/User.js';
 import { KNOWLEDGE_CERTAINTIES, KNOWLEDGE_CHANGES, KNOWLEDGE_KINDS, KNOWLEDGE_STATES, KnowledgeModel, type KnowledgeCertainty, type KnowledgeKind } from '../models/Knowledge.js';
 import { defaultBehaviour, resolve, type Behaviour } from '../services/aiBehaviour.js';
 import { accessScope, type AccessScope } from './access.js';
-import { dot } from './search.js';
-import { fuseRanks, keywordRanking } from './keyword.js';
+import { dot, indexFailed, newestSessions } from './search.js';
+import { distinctiveSearch, fuseRanks, keywordRanking } from './keyword.js';
+import { env } from '../config/env.js';
 import type { LedgerEntry } from './ledger.js';
 import type { SessionDoc, TranscriptRow } from './types.js';
 import { ownInsights, ownLines } from './provenance.js';
@@ -168,15 +169,21 @@ export async function visibleThreads(scope: AccessScope, filter: ThreadFilter = 
         open,
       },
     };
-    if (filter.project && head.projectKey !== projectKey(filter.project)) continue;
-    if (filter.person || filter.personUserId) {
-      const name = filter.person?.trim().toLowerCase();
-      const mine = vs.some((v) => (filter.personUserId && v.ownerUserId === filter.personUserId) || (name && ((v.owner ?? '').toLowerCase() === name || (v.people ?? []).some((p) => p.toLowerCase() === name))));
-      if (!mine) continue;
-    }
+    if (!threadMatches(view, { project: filter.project, person: filter.person, personUserId: filter.personUserId })) continue;
     threads.push(view);
   }
   return threads.sort((a, b) => b.current.validFrom.localeCompare(a.current.validFrom));
+}
+
+/** The list filters (project, person, my items, kind) on an assembled thread – so one load can serve the summary and the list. */
+export function threadMatches(t: ThreadView, filter: Omit<ThreadFilter, 'threadIds'>): boolean {
+  if (filter.kind && t.kind !== filter.kind) return false;
+  if (filter.project && t.projectKey !== projectKey(filter.project)) return false;
+  if (filter.person || filter.personUserId) {
+    const name = filter.person?.trim().toLowerCase();
+    return t.history.some((v) => (filter.personUserId && v.ownerUserId === filter.personUserId) || (name && ((v.owner ?? '').toLowerCase() === name || (v.people ?? []).some((p) => p.toLowerCase() === name))));
+  }
+  return true;
 }
 
 export function summarise(threads: ThreadView[]) {
@@ -252,26 +259,117 @@ export function renderThreads(threads: ThreadView[], ref = (i: number) => `K${i 
     .join('\n');
 }
 
-/** Threads most related to a text (meaning and exact words, fused – memory/keyword.ts), from what the scope may see. */
-/** minScore: below it a thread is noise for an answer; linking a new meeting uses -1 (the closest k, whatever they score). */
+/**
+ * Threads most related to a text – meaning and exact words, fused (memory/keyword.ts) – from what the scope may see,
+ * ranked by the database like the excerpt search (memory/search.ts): the text index `knowledge_text` for words;
+ * Atlas Vector Search (KNOWLEDGE_VECTOR_INDEX, scope inside its filter) for meaning, else the embeddings of the newest
+ * MEMORY_FALLBACK_WINDOW versions in scope plus the word matches. Hidden versions never count.
+ * minScore: below it a thread is noise for an answer; linking a new meeting uses -1 (the closest k, whatever they score).
+ */
 export async function relatedThreads(ai: AiClient, scope: AccessScope, text: string, k: number, now = new Date(), minScore = 0.35): Promise<ThreadView[]> {
   if (!scope.sessionIds.length || !text.trim() || k <= 0) return [];
   const [q] = await ai.embed([text.slice(0, 4000)], 'query');
   if (!q) return [];
-  const rows = (await KnowledgeModel.find({ 'source.sessionId': { $in: scope.sessionIds }, hidden: null }).sort({ validFrom: -1 }).limit(5000)
-    .select({ threadId: 1, embedding: 1, project: 1, title: 1, statement: 1 }).lean()) as unknown as Array<{ threadId: string; embedding: number[]; project?: string; title: string; statement: string }>;
-  const best = new Map<string, number>();
-  for (const r of rows) {
-    if (!r.embedding?.length) continue;
-    const s = dot(q, r.embedding);
-    if (s > (best.get(r.threadId) ?? -1)) best.set(r.threadId, s);
+  const sessions = new Set(scope.sessionIds);
+  const allowed = (r: VersionRow) => sessions.has(r.source.sessionId) && !r.hidden;
+  const words = (r: VersionRow) => `${r.project ?? ''} ${r.title} ${r.statement}`;
+  const vectorIndex = env.KNOWLEDGE_VECTOR_INDEX;
+  let recent = (await recentVersions(scope, env.MEMORY_FALLBACK_WINDOW, !vectorIndex)).filter(allowed);
+  const [indexed, atlas] = await Promise.all([
+    keywordVersions(scope, distinctiveSearch(text, recent.map(words))),
+    vectorIndex
+      ? atlasKnowledgeSearch(vectorIndex, q, scope, k * 4).catch((err: unknown) => {
+        indexFailed('knowledge vector', err);
+        return null;
+      })
+      : Promise.resolve(null),
+  ]);
+  // No usable text index (fresh database, still building, too slow): words matched in the app over the recent rows.
+  const byWords = indexed ? indexed.filter(allowed) : keywordRanking(text, recent.map(words)).map((i) => recent[i]!);
+  let meaning = atlas?.filter((m) => allowed(m.row)) ?? null;
+  if (!meaning) {
+    if (vectorIndex) recent = (await recentVersions(scope, env.MEMORY_FALLBACK_WINDOW, true)).filter(allowed); // index failed: now with embeddings
+    meaning = await versionsByMeaning(q, recent, byWords, allowed);
   }
+  const best = new Map<string, number>();
+  for (const { row, score } of meaning) if (score > (best.get(row.threadId) ?? -2)) best.set(row.threadId, score);
   const byMeaning = [...best.entries()].filter(([, s]) => s >= minScore).sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  const byWords = [...new Set(keywordRanking(text, rows.map((r) => `${r.project ?? ''} ${r.title} ${r.statement}`)).map((i) => rows[i]!.threadId))];
-  const ids = fuseRanks([byMeaning, byWords]).slice(0, k);
+  const ids = fuseRanks([byMeaning, [...new Set(byWords.map((r) => r.threadId))]]).slice(0, k);
   if (!ids.length) return [];
   const order = new Map(ids.map((id, i) => [id, i]));
   return (await visibleThreads(scope, { threadIds: ids }, now)).sort((a, b) => order.get(a.threadId)! - order.get(b.threadId)!);
+}
+
+interface VersionRow {
+  _id: unknown;
+  threadId: string;
+  project?: string;
+  title: string;
+  statement: string;
+  source: { sessionId: string };
+  hidden?: unknown;
+  embedding?: number[];
+}
+const VERSION_FIELDS = { threadId: 1, project: 1, title: 1, statement: 1, 'source.sessionId': 1, hidden: 1 } as const;
+
+/** Best word matches among visible versions, from the text index. null = no usable text index or too slow. */
+async function keywordVersions(scope: AccessScope, search: string): Promise<VersionRow[] | null> {
+  if (!search) return [];
+  try {
+    return (await KnowledgeModel.find({ 'source.sessionId': { $in: scope.sessionIds }, hidden: null, $text: { $search: search } } as never, { score: { $meta: 'textScore' } })
+      .sort({ score: { $meta: 'textScore' } })
+      .limit(env.MEMORY_KEYWORD_LIMIT)
+      .maxTimeMS(env.MEMORY_KEYWORD_TIMEOUT_MS)
+      .select(VERSION_FIELDS)
+      .lean()) as unknown as VersionRow[];
+  } catch (err) {
+    indexFailed('knowledge text', err);
+    return null;
+  }
+}
+
+/** The newest visible versions of the scope's newest sessions (memory/search.ts newestSessions), embeddings when asked. */
+async function recentVersions(scope: AccessScope, limit: number, withEmbeddings: boolean): Promise<VersionRow[]> {
+  if (!limit) return [];
+  const ids = await newestSessions(scope.sessionIds);
+  return (await KnowledgeModel.find({ 'source.sessionId': { $in: ids }, hidden: null }).sort({ validFrom: -1 }).limit(limit)
+    .select(withEmbeddings ? { ...VERSION_FIELDS, embedding: 1 } : VERSION_FIELDS).lean()) as unknown as VersionRow[];
+}
+
+/** Meaning over the recent versions and the word matches (their embeddings fetched if not loaded) – bounded. */
+async function versionsByMeaning(q: number[], recent: VersionRow[], byWords: VersionRow[], allowed: (r: VersionRow) => boolean): Promise<Array<{ row: VersionRow; score: number }>> {
+  const seen = new Set(recent.map((r) => String(r._id)));
+  const missing = byWords.filter((r) => !seen.has(String(r._id))).map((r) => r._id);
+  const extra = missing.length ? ((await KnowledgeModel.find({ _id: { $in: missing } }).select({ ...VERSION_FIELDS, embedding: 1 }).lean()) as unknown as VersionRow[]) : [];
+  return [...recent, ...extra]
+    .filter((r) => allowed(r) && r.embedding?.length)
+    .map((row) => ({ row, score: dot(q, row.embedding!) }))
+    .sort((a, b) => b.score - a.score);
+}
+
+/**
+ * Atlas Vector Search over knowledge versions, scope inside the filter. Index on `knowledge`
+ * (src/scripts/search-indexes.ts creates it):
+ *   { "fields": [ { "type": "vector", "path": "embedding", "numDimensions": 768, "similarity": "cosine" },
+ *                 { "type": "filter", "path": "source.sessionId" } ] }
+ * Hidden versions are dropped afterwards (`hidden` is projected), so a few extra candidates are asked for.
+ */
+async function atlasKnowledgeSearch(index: string, q: number[], scope: AccessScope, limit: number): Promise<Array<{ row: VersionRow; score: number }>> {
+  const rows = await KnowledgeModel.aggregate<VersionRow & { score: number }>([
+    {
+      $vectorSearch: {
+        index,
+        path: 'embedding',
+        queryVector: q,
+        numCandidates: Math.max(100, limit * 20),
+        limit,
+        filter: { 'source.sessionId': { $in: scope.sessionIds } },
+      },
+    },
+    { $project: { ...VERSION_FIELDS, score: { $meta: 'vectorSearchScore' } } },
+  ]);
+  // Atlas cosine scores are normalised to 0..1 ((1 + cos) / 2); convert back for one threshold.
+  return rows.map(({ score, ...row }) => ({ row: row as VersionRow, score: score * 2 - 1 }));
 }
 
 // ---------------------------------------------------------------------------------------------------------------

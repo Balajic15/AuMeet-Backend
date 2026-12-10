@@ -192,6 +192,14 @@ export function scopeKey(scope: AccessScope): string {
 const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : d ? String(d) : '-');
 
 /** The data version of a set of sessions: newest change (notes, server-side edits, knowledge) and counts. */
+/**
+ * A meeting's searchable content changed outside its sessions (a document indexed or deleted): stamp its sessions so
+ * cached answers that may have used (or missed) it are rebuilt. Session writes are stamped by the model hooks.
+ */
+export async function touchMeetingMemory(meetingCode: string): Promise<void> {
+  await MeetingInsightModel.collection.updateMany({ meetingCode }, { $set: { cacheStamp: new Date() } });
+}
+
 export async function dataVersion(sessionIds: string[]): Promise<string> {
   memoryCache.noteVersionCheck();
   if (!sessionIds.length) return 'empty';

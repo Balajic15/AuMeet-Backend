@@ -3,6 +3,7 @@ import mammoth from 'mammoth';
 import { extractText as extractPdfText } from 'unpdf';
 import type { AiClient } from '../ai/gemini.js';
 import { MemoryChunkModel } from '../models/MemoryChunk.js';
+import { touchMeetingMemory } from '../memory/cache.js';
 import { badRequest } from '../utils/httpError.js';
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -142,5 +143,6 @@ export async function indexDocument(
       embedding: vectors[i],
     })),
   );
+  await touchMeetingMemory(doc.meetingCode);
   return pieces.length;
 }

@@ -35,8 +35,10 @@ const { default: mongoose } = await import('mongoose');
 const { MongoMemoryServer } = await import('mongodb-memory-server');
 const { searchMemory } = await import('../src/memory/search.js');
 const { relatedThreads } = await import('../src/memory/knowledge.js');
-const { buildLedger, ledgerEntries } = await import('../src/memory/ledger.js');
+const ledgerMod = (await import('../src/memory/ledger.js')) as typeof import('../src/memory/ledger.js') & { ledgerForQuestion?: (l: unknown, q: string, max: number) => unknown[] };
+const { buildLedger, ledgerEntries } = ledgerMod;
 const { accessScope } = await import('../src/memory/access.js');
+const { dataVersion } = await import('../src/memory/cache.js');
 const { KnowledgeModel } = await import('../src/models/Knowledge.js');
 const { MemoryChunkModel } = await import('../src/models/MemoryChunk.js');
 type AiClient = import('../src/ai/gemini.js').AiClient;
@@ -56,6 +58,7 @@ const unit = () => {
 const MEANING = unit();
 const Q_EXACT = 'what happened with ZX-9931 last year?';
 const Q_MEANING = 'did we finish the agreement with the supplier?';
+const Q_LEDGER = 'who owns the QK-77 certificate task?';
 const ai = { embed: async (t: string[]) => t.map((x) => (x.includes('agreement with the supplier') ? MEANING : unit())) } as unknown as AiClient;
 
 const mongo = await MongoMemoryServer.create({ instance: { args: ['--wiredTigerCacheSizeGB', '0.25'] } });
@@ -166,16 +169,24 @@ for (const n of SIZES) {
   if (scope.sessionIds.includes(planted.hiddenOld) || !scope.sessionIds.includes(planted.visibleOld)) throw new Error('scope set-up is wrong');
   const paths: Record<string, () => Promise<unknown>> = {
     accessScope: scopeOf,
+    // every question reads the data version first (memory/cache.ts) to know whether a cached answer is still valid
+    cacheVersion: () => dataVersion(scope.sessionIds),
     searchExact: () => searchMemory(ai, scope, Q_EXACT, 6),
     searchMeaning: () => searchMemory(ai, scope, Q_MEANING, 6),
+    // worst case for word search: every row contains these words
+    searchCommon: () => searchMemory(ai, scope, 'what did we say about the hiring budget and the release cadence?', 6),
     knowledgeExact: () => relatedThreads(ai, scope, Q_EXACT, 12),
     knowledgeMeaning: () => relatedThreads(ai, scope, Q_MEANING, 12),
-    ledger: async () => ledgerEntries(await buildLedger(scope.sessionIds), 120),
+    // as the answer pipeline uses it (memory/answer.ts): the old code took the first 120 lines
+    ledger: async () => {
+      const l = await (buildLedger as (ids: string[], now?: Date, o?: unknown) => ReturnType<typeof buildLedger>)(scope.sessionIds, new Date(), { question: Q_LEDGER });
+      return ledgerMod.ledgerForQuestion ? ledgerMod.ledgerForQuestion(l, Q_LEDGER, 120) : ledgerEntries(l, 120);
+    },
   };
   for (const [path, fn] of Object.entries(paths)) {
     const work = await dbWork(fn);
     const json = JSON.stringify(work.out);
-    const found = path.endsWith('Exact') ? json.includes('ZX-9931 rollback') : path.endsWith('Meaning') ? json.includes('vendor contract renewal') : path === 'ledger' ? json.includes('QK-77') : null;
+    const found = path === 'searchCommon' ? null : path.endsWith('Exact') ? json.includes('ZX-9931 rollback') : path.endsWith('Meaning') ? json.includes('vendor contract renewal') : path === 'ledger' ? json.includes('QK-77') : null;
     const leak = json.includes('acquisition code');
     const t = await timed(fn);
     const row = { size: n, path, ...t, found, leak, docsExamined: work.docsExamined, keysExamined: work.keysExamined, returned: work.returned, kbReturned: work.kbReturned, dbOps: work.ops };

@@ -115,6 +115,10 @@ const KnowledgeSchema = new Schema(
 KnowledgeSchema.index({ 'source.sessionId': 1, origin: 1 });
 KnowledgeSchema.index({ 'issue.key': 1 }, { sparse: true });
 KnowledgeSchema.index({ threadId: 1, validFrom: 1 });
+// Retrieval (memory/knowledge.ts relatedThreads): words, and the newest versions of the sessions in scope.
+KnowledgeSchema.index({ title: 'text', statement: 'text', project: 'text' }, { name: 'knowledge_text', weights: { title: 3, project: 2, statement: 1 }, default_language: 'english', language_override: 'textLanguage' });
+// (updatedAt last: the cache's data version – memory/cache.ts dataVersion – is answered from this index alone.)
+KnowledgeSchema.index({ 'source.sessionId': 1, validFrom: -1, updatedAt: 1 });
 
 export type Knowledge = InferSchemaType<typeof KnowledgeSchema> & { _id: unknown };
 export const KnowledgeModel = connectionFor('knowledge').model('Knowledge', KnowledgeSchema);

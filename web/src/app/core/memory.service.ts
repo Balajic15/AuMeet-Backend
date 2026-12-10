@@ -155,7 +155,9 @@ export interface KnowledgeOverview {
   people: Array<{ name: string; userId: string | null; open: number; overdue: number; blocked: number; done: number }>;
   attention: { conflicts: number; stale: number; overdue: number; blocked: number };
   threads: KnowledgeThread[];
+  /** Threads matching the filters; `threads` is the page starting at `offset`. */
   total: number;
+  offset?: number;
 }
 
 export interface KnowledgeQuery {
@@ -164,6 +166,8 @@ export interface KnowledgeQuery {
   mine?: boolean;
   kind?: KnowledgeKind;
   view?: 'all' | 'attention' | 'changed';
+  /** Paging: where the page starts (the server sends up to 200 threads per page). */
+  offset?: number;
 }
 
 export type KnowledgeMark = 'still_valid' | 'outdated' | 'done' | 'reopen' | 'correct';
@@ -208,6 +212,7 @@ export class MemoryService {
     if (q.mine) params.set('mine', '1');
     if (q.kind) params.set('kind', q.kind);
     if (q.view && q.view !== 'all') params.set('view', q.view);
+    if (q.offset) params.set('offset', String(q.offset));
     const qs = params.toString();
     return firstValueFrom(this.http.get<KnowledgeOverview>('/api/memory/knowledge' + (qs ? '?' + qs : '')));
   }

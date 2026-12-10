@@ -1,8 +1,8 @@
 /**
  * Keyword side of hybrid retrieval (memory/search.ts, memory/knowledge.ts). Embeddings find meaning but often miss
- * exact terms – ticket numbers, names, figures, product codes. Both searches already load the rows they scan, so
- * BM25 runs over those same rows in the app: no extra index, no extra query. The two rankings are combined by
- * reciprocal rank fusion, which needs no calibration between their very different score scales.
+ * exact terms – ticket numbers, names, figures, product codes. In production the words are matched by MongoDB text
+ * indexes (`textSearchString` builds the query); the in-app BM25 below ranks small sets (ledger lines). Rankings are
+ * combined by reciprocal rank fusion, which needs no calibration between their very different score scales.
  */
 
 /** Words, numbers and identifiers (PAY-142 → "pay-142", "pay", "142"), lower case, any script. */
@@ -80,4 +80,30 @@ export function fuseRanks<T>(rankings: T[][]): T[] {
 export function keywordRanking(query: string, docs: string[]): number[] {
   const s = keywordScores(query, docs);
   return s.map((x, i) => [x, i] as const).filter(([x]) => x > 0).sort((a, b) => b[0] - a[0]).map(([, i]) => i);
+}
+
+/**
+ * The words of a question as a MongoDB `$text` search string: plain words and numbers only, space-separated (any
+ * term matches). Built from our own tokens, so text from a user can never use `$text` syntax – a leading "-" (not),
+ * quotes (phrase). Identifiers are split the way the text index splits them (PAY-142 → "pay 142").
+ */
+export function textSearchString(query: string, maxTerms = 32): string {
+  const out = new Set<string>();
+  for (const t of tokens(query)) {
+    for (const part of t.split(/[-_./]/)) if (part) out.add(part);
+    if (out.size >= maxTerms) break;
+  }
+  return [...out].slice(0, maxTerms).join(' ');
+}
+
+/**
+ * `textSearchString` without the words found in more than half of `sample` (rows already loaded – the newest ones in
+ * scope): as in BM25 they carry no weight, and in a database text search they make every row containing them be read
+ * ("hiring budget" in a team that talks budgets daily). Identifiers, names and rare words stay. No sample: all words.
+ */
+export function distinctiveSearch(query: string, sample: string[], maxTerms = 32): string {
+  const terms = textSearchString(query, maxTerms).split(' ').filter(Boolean);
+  if (!sample.length) return terms.join(' ');
+  const docs = sample.map((d) => d.normalize('NFKC').toLowerCase());
+  return terms.filter((t) => docs.reduce((n, d) => n + (occurrences(d, t) > 0 ? 1 : 0), 0) <= docs.length / 2).join(' ');
 }

@@ -184,7 +184,12 @@ const CHANGE: Record<string, string> = {
               </li>
             }
           </ul>
-          @if (o.total > o.threads.length) { <p class="muted">Showing the {{ o.threads.length }} most recent of {{ o.total }}.</p> }
+          @if (o.total > o.threads.length) {
+            <p class="muted">
+              Showing the {{ o.threads.length }} most recent of {{ o.total }}.
+              <button type="button" class="link" [disabled]="loadingMore()" (click)="loadMore()">{{ loadingMore() ? 'Loading…' : 'Show more' }}</button>
+            </p>
+          }
           <section class="hidden-items">
             <button type="button" class="link" (click)="toggleHidden()">{{ hidden() ? 'Close hidden items' : 'Hidden items' }}</button>
             @if (hidden(); as hs) {
@@ -281,6 +286,7 @@ export class MemoryPage {
   protected readonly person = signal<string | null>(null);
   protected readonly data = signal<KnowledgeOverview | null>(null);
   protected readonly loading = signal(true);
+  protected readonly loadingMore = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly expanded = signal(new Set<string>());
@@ -312,6 +318,22 @@ export class MemoryPage {
       this.error.set(apiErrorMessage(err, 'Could not load your team’s memory.'));
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  /** The next page of threads, appended (same filters). */
+  protected async loadMore(): Promise<void> {
+    const cur = this.data();
+    if (!cur || this.loadingMore()) return;
+    this.loadingMore.set(true);
+    try {
+      const next = await this.memory.knowledge({ ...this.query(), offset: cur.threads.length });
+      const seen = new Set(cur.threads.map((t) => t.threadId));
+      this.data.set({ ...cur, total: next.total, threads: [...cur.threads, ...next.threads.filter((t) => !seen.has(t.threadId))] });
+    } catch (err) {
+      this.error.set(apiErrorMessage(err, 'Could not load more.'));
+    } finally {
+      this.loadingMore.set(false);
     }
   }
 

@@ -13,7 +13,7 @@ import { buildLedger, type LedgerTask } from '../memory/ledger.js';
 import { FollowActionModel, type FollowAction } from '../models/FollowAction.js';
 import { publicAction, reportTaskProgress } from '../services/followThrough.js';
 import { KNOWLEDGE_KINDS } from '../models/Knowledge.js';
-import { hiddenVersions, markThread, MARKS, setVersionHidden, summarise, syncTaskStatus, visibleThreads, type ThreadView, type VersionView } from '../memory/knowledge.js';
+import { hiddenVersions, markThread, MARKS, setVersionHidden, summarise, syncTaskStatus, threadMatches, visibleThreads, type ThreadView, type VersionView } from '../memory/knowledge.js';
 import { badRequest } from '../utils/httpError.js';
 
 const router = Router();
@@ -175,6 +175,8 @@ const KnowledgeQuery = z.object({
   mine: z.enum(['1', 'true']).optional(),
   kind: z.enum(KNOWLEDGE_KINDS).optional(),
   view: z.enum(['all', 'attention', 'changed']).optional(),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
 });
 
 /**
@@ -192,11 +194,12 @@ router.get('/knowledge', async (req, res) => {
   const q = KnowledgeQuery.parse(req.query);
   const uid = req.auth!.sub;
   const scope = await accessScope(uid);
+  // One load serves both the overview (all) and the filtered list.
   const all = await visibleThreads(scope);
-  let threads = await visibleThreads(scope, { project: q.project, person: q.person, personUserId: q.mine ? uid : undefined, kind: q.kind });
+  let threads = all.filter((t) => threadMatches(t, { project: q.project, person: q.person, personUserId: q.mine ? uid : undefined, kind: q.kind }));
   if (q.view === 'attention') threads = threads.filter((t) => t.flags.conflict || t.flags.stale || t.flags.overdue || ['blocked', 'waiting'].includes(t.current.state));
   if (q.view === 'changed') threads = threads.filter((t) => t.flags.changed);
-  res.json({ ...summarise(all), threads: await withHostRights(uid, threads.slice(0, 200)), total: threads.length });
+  res.json({ ...summarise(all), threads: await withHostRights(uid, threads.slice(q.offset, q.offset + q.limit)), total: threads.length, offset: q.offset });
 });
 
 /** Versions hidden in meetings I host (to restore them). */
