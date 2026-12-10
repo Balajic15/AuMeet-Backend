@@ -133,3 +133,53 @@ image. The real-model evaluation (`eval/memory-eval.ts`) checks answer quality d
 ## Left to the builder
 
 Exact defaults of the tunables (from measurements), log wording, test file layout.
+
+## What changed while building (measured, 2026-12-11)
+
+- **Common words.** A `$text` search reads every row containing any of its words; a question of everyday words
+  ("hiring budget") took 1.7 s at 25k rows. The words found in more than half of the newest rows (loaded anyway) are
+  left out (`keyword.distinctiveSearch`, the BM25 rule), and the search has a time limit (`MEMORY_KEYWORD_TIMEOUT_MS`,
+  300 ms) after which words are matched in the app over the newest rows. → 190 ms.
+- **The "newest rows" window** first used `{meetingCode, createdAt}` with `meetingCode ∈ scope`; MongoDB merges an
+  `$in` in sort order only up to 200 ranges, beyond that it read all 100k rows. The window now starts from the
+  scope's newest 200 sessions (`search.newestSessions`, from an index) plus the meetings' documents. Ordered by
+  `createdAt` – documents have no meeting date.
+- **Cache version check** (`cache.dataVersion`, before every question) read every knowledge version and notes
+  document in scope (~290 ms at 25k). Covering indexes (`meeting_insights {sessionId, updatedAt, cacheStamp,
+  startedAt}`, `knowledge {source.sessionId, validFrom, updatedAt}`) answer it from the index alone. → 25 ms.
+- **Documents** never invalidated cached answers (pre-existing): indexing or deleting one now stamps the meeting's
+  sessions (`cache.touchMeetingMemory`).
+- **Ledger** also finds items by the question's words in any visible meeting (text index on the notes, `ledger_text`)
+  and ranks the lines on each item's own words.
+- `MEMORY_FALLBACK_WINDOW` default 1000 (measured ~0.17 ms and ~10 KB per row): 500 lost meaning-only recall that the
+  old 5000-row scan had at small sizes; 2000 costs ~360 ms.
+
+## Results
+
+`eval/retrieval-bench.ts`, in-memory MongoDB, no vector index, user sees ~40% (before = `memory-layers`):
+
+| path | 5k | 25k | 100k |
+|---|---|---|---|
+| excerpt search | 335 → 190 ms | 1240 → 200 ms | 4530 → 210 ms |
+| knowledge search | 322 → 200 ms | 844 → 200 ms | 908 → 220 ms |
+| documents read per excerpt search | 5000 → 1000 | 25000 → 1000 | 100000 → 1000 |
+| data moved per excerpt search | 20 → 10 MB | 50 → 10 MB | 50 → 10 MB |
+| server heap per search | 47 → 27 MB | 132 → 26 MB | 118 → 28 MB |
+| cache version check | – → 11 ms | 286 → 25 ms | – → 74 ms |
+| old exact identifier found | yes → yes | no → yes | no → yes |
+| old open task in the answer's ledger | no → yes | no → yes | no → yes |
+| old meaning-only match (no vector index) | yes → no | no → no | no → no |
+| forbidden copy returned | never | never | never |
+
+Real-model evaluation (1 repetition, 14 questions): 93% correct, attribution 100%, 0 leaks (main: 90% over 3).
+
+## Limits
+
+- Without Atlas Vector Search, meaning-only matches older than the window are not found (the old code had the same
+  limit at 5000 rows). The Atlas path is covered by contract tests (mocked `$vectorSearch`, filter fields checked
+  against the index definitions); it was not run against a real Atlas index.
+- The access scope is still computed per question from the session list (~70 ms at 2000 visible sessions), uncached:
+  join-token windows change it without a write that could invalidate a cache.
+- `$text` uses English stemming and stop words; other languages match exact words only.
+- Text indexes add write cost to `memory_chunks`, `knowledge` and `meeting_insights` (live notes are updated during
+  meetings).
