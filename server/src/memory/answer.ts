@@ -5,7 +5,7 @@ import { fence, UNTRUSTED_RULES } from '../ai/untrusted.js';
 import { MeetingInsightModel, TranscriptLineModel } from '../models/Insights.js';
 import type { AccessScope } from './access.js';
 import { CITED_SYSTEM, citedAnswer, relatedThreads, type CitedSource, type MeetingEvidence } from './knowledge.js';
-import { buildLedger, ledgerEntries } from './ledger.js';
+import { buildLedger, ledgerForQuestion } from './ledger.js';
 import { searchMemory } from './search.js';
 import { dataVersion, memoryCache, scopeKey } from './cache.js';
 import type { SessionDoc, TranscriptRow } from './types.js';
@@ -206,10 +206,10 @@ async function answerUncached(
     resolveMeetings(ai, question, catalog, now, opts.currentCode).catch(() => [] as CatalogEntry[]),
     relatedThreads(ai, scope, question, 12, now),
     searchMemory(ai, scope, question, 6),
-    opts.ledger === false ? Promise.resolve(null) : buildLedger(scope.sessionIds, now),
+    opts.ledger === false ? Promise.resolve(null) : buildLedger(scope.sessionIds, now, { question }),
   ]);
   const evidence = await cachedEvidence(ai, targets, question, version);
-  const entries = ledger ? ledgerEntries(ledger, 120) : [];
+  const entries = ledger ? ledgerForQuestion(ledger, question, 120) : [];
   if (!catalog.length && !threads.length && !hits.length && !entries.length) {
     return { answer: '', found: false, sources: [], meetings: [] };
   }

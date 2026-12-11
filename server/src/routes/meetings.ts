@@ -8,6 +8,7 @@ import { JoinRequestModel } from '../models/JoinRequest.js';
 import { RecordingModel } from '../models/Recording.js';
 import { MeetingDocumentModel } from '../models/MeetingDocument.js';
 import { MemoryChunkModel } from '../models/MemoryChunk.js';
+import { touchMeetingMemory } from '../memory/cache.js';
 import multer from 'multer';
 import { aiConfigured, getAi } from '../ai/gemini.js';
 import { MAX_FILE_BYTES, MAX_FILES_PER_MEETING, extractDocumentText, indexDocument } from '../services/documents.js';
@@ -1079,6 +1080,7 @@ router.delete('/:code/documents/:docId', requireAuth, async (req, res) => {
   const r = await MeetingDocumentModel.deleteOne({ _id: id, meetingCode: meeting.code });
   if (r.deletedCount === 0) throw notFound('Document not found');
   await MemoryChunkModel.deleteMany({ kind: 'document', ref: id });
+  await touchMeetingMemory(meeting.code);
   await pushRoomState(meeting);
   res.json({ ok: true });
 });

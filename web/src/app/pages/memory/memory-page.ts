@@ -9,6 +9,7 @@ import {
   type KnowledgeQuery,
   type KnowledgeThread,
   type KnowledgeVersion,
+  type HiddenVersion,
 } from '../../core/memory.service';
 import { Icon } from '../../shared/icon';
 import { ToastService } from '../../shared/toast';
@@ -109,6 +110,8 @@ const CHANGE: Record<string, string> = {
                   <span class="kind">{{ kind(t.kind) }}</span>
                   @if (t.project) { <button type="button" class="proj" (click)="project.set(t.project)">{{ t.project }}</button> }
                   <span class="state" [attr.data-s]="t.current.state">{{ state(t.current.state) }}</span>
+                  @if (t.current.certainty === 'implied') { <span class="flag" title="Nobody said this in so many words; it follows from the discussion">implied</span> }
+                  @if (t.current.certainty === 'tentative') { <span class="flag" title="An idea or a condition, not a firm commitment">tentative</span> }
                   @if (t.flags.conflict) { <span class="flag warn"><app-icon name="alert" [size]="12" /> conflicts with earlier</span> }
                   @if (t.flags.overdue) { <span class="flag warn"><app-icon name="clock" [size]="12" /> overdue</span> }
                   @if (t.flags.stale) { <span class="flag"><app-icon name="clock" [size]="12" /> possibly outdated</span> }
@@ -117,6 +120,7 @@ const CHANGE: Record<string, string> = {
                 <p class="title">{{ t.title }}</p>
                 <p class="stmt">{{ t.current.statement }}</p>
                 @if (t.current.changeNote) { <p class="note">{{ change(t.current.change) }}: {{ t.current.changeNote }}</p> }
+                @if (t.current.reason) { <p class="note">Why: {{ t.current.reason }}@if (t.current.reasonEvidence[0]; as e) { <q>{{ e.speaker }}: {{ e.quote }}</q> }</p> }
                 @if (t.conflict; as x) {
                   <div class="clash">
                     <p><app-icon name="alert" [size]="13" /> <b>Contradicted on {{ date(x.validFrom) }}</b> in
@@ -128,11 +132,12 @@ const CHANGE: Record<string, string> = {
                 <p class="meta">
                   @if (t.current.owner) { <button type="button" class="link" (click)="person.set(t.current.owner)">{{ t.current.owner }}</button> }
                   @if (t.current.dueDate) { · due {{ t.current.dueDate }} }
+                  @if (issueOf(t); as i) { · @if (i.url) { <a [href]="i.url" target="_blank" rel="noopener">{{ i.key }}</a> } @else { {{ i.key }} } }
                   @if (t.dependsOn.length) { · depends on @for (d of t.dependsOn; track d.threadId) { “{{ d.title }}” ({{ state(d.state) }}){{ $last ? '' : ', ' }} } }
                 </p>
                 <div class="src">
                   <a [routerLink]="['/', t.current.source.meetingCode, 'insights']" [queryParams]="link(t.current)">{{ t.current.source.meetingTitle }}</a>
-                  <span class="muted">{{ date(t.current.source.date) }}@if (t.current.origin === 'person') { · marked by a participant }</span>
+                  <span class="muted">{{ date(t.current.source.date) }}@if (t.current.origin === 'person') { · marked by a participant } @else if (t.current.origin === 'tool') { · status from the project tool }</span>
                   @if (t.current.source.evidence[0]; as e) { <q>{{ e.speaker }}: {{ e.quote }}</q> }
                 </div>
                 <div class="actions">
@@ -142,11 +147,22 @@ const CHANGE: Record<string, string> = {
                   <span class="sp"></span>
                   <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="mark(t, 'still_valid')" title="Confirm it is still true">Still valid</button>
                   @if (t.current.state !== 'outdated') { <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="mark(t, 'outdated')">Outdated</button> }
+                  <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="startCorrect(t)" title="Record what is right instead – the original stays in the history">Correct</button>
                   @if (t.kind !== 'decision' && t.kind !== 'update') {
                     @if (t.flags.open) { <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="mark(t, 'done')">Done</button> }
                     @else { <button type="button" class="btn btn-outline small" [disabled]="busy()" (click)="mark(t, 'reopen')">Reopen</button> }
                   }
                 </div>
+                @if (correcting() === t.threadId) {
+                  <form class="correct" (submit)="$event.preventDefault(); saveCorrect(t)">
+                    <label>What is right instead<textarea rows="2" maxlength="600" [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea></label>
+                    <label>What was wrong (optional)<input maxlength="300" [value]="draftNote()" (input)="draftNote.set($any($event.target).value)" /></label>
+                    <div class="actions"><span class="sp"></span>
+                      <button type="button" class="btn btn-outline small" (click)="correcting.set(null)">Cancel</button>
+                      <button type="submit" class="btn small" [disabled]="busy() || !draft().trim()">Save correction</button>
+                    </div>
+                  </form>
+                }
                 @if (expanded().has(t.threadId)) {
                   <ol class="timeline">
                     @for (v of t.history; track v.id) {
@@ -156,8 +172,10 @@ const CHANGE: Record<string, string> = {
                           <span class="chg" [attr.data-c]="v.change">{{ change(v.change) }}</span> <span class="state small" [attr.data-s]="v.state">{{ state(v.state) }}</span>
                           <p class="stmt">{{ v.statement }}</p>
                           @if (v.changeNote) { <p class="note">{{ v.changeNote }}</p> }
+                          @if (v.reason) { <p class="note">Why: {{ v.reason }}</p> }
                           <a class="muted" [routerLink]="['/', v.source.meetingCode, 'insights']" [queryParams]="link(v)">{{ v.source.meetingTitle }}</a>
                           @if (v.source.evidence[0]; as e) { <q>{{ e.speaker }}: {{ e.quote }}</q> }
+                          @if (v.canHide && v.origin === 'meeting') { <button type="button" class="link small" [disabled]="busy()" (click)="hide(v)" title="Wrong or not to keep: hidden for everyone, can be restored">Hide</button> }
                         </div>
                       </li>
                     }
@@ -166,7 +184,24 @@ const CHANGE: Record<string, string> = {
               </li>
             }
           </ul>
-          @if (o.total > o.threads.length) { <p class="muted">Showing the {{ o.threads.length }} most recent of {{ o.total }}.</p> }
+          @if (o.total > o.threads.length) {
+            <p class="muted">
+              Showing the {{ o.threads.length }} most recent of {{ o.total }}.
+              <button type="button" class="link" [disabled]="loadingMore()" (click)="loadMore()">{{ loadingMore() ? 'Loading…' : 'Show more' }}</button>
+            </p>
+          }
+          <section class="hidden-items">
+            <button type="button" class="link" (click)="toggleHidden()">{{ hidden() ? 'Close hidden items' : 'Hidden items' }}</button>
+            @if (hidden(); as hs) {
+              @if (!hs.length) { <p class="muted">Nothing hidden in meetings you host.</p> }
+              <ul>
+                @for (h of hs; track h.id) {
+                  <li><b>{{ h.title }}</b>: {{ h.statement }} <span class="muted">– {{ h.meetingTitle }}, {{ date(h.date) }}@if (h.hiddenReason) { · {{ h.hiddenReason }} }</span>
+                    <button type="button" class="link" [disabled]="busy()" (click)="restore(h)">Restore</button></li>
+                }
+              </ul>
+            }
+          </section>
         }
       }
     </main>
@@ -187,6 +222,9 @@ const CHANGE: Record<string, string> = {
     .mine { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--text-muted); font-size: 13.5px; cursor: pointer; }
     .filter { margin: 0 0 12px; font-size: 14px; color: var(--text-muted); }
     .link { background: none; border: none; padding: 0; color: var(--brand); cursor: pointer; font: inherit; }
+    .link.small { font-size: 12.5px; margin-left: 8px; }
+    .correct { display: grid; gap: 8px; margin: 10px 0 0; label { display: grid; gap: 4px; font-size: 13px; color: var(--text-muted); } textarea, input { font: inherit; padding: 8px; background: var(--bg, #111); color: var(--text); border: 1px solid #333; border-radius: 6px; } }
+    .hidden-items { margin: 24px 0 0; ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; font-size: 13.5px; } }
     .center { display: flex; justify-content: center; padding: 60px 0; }
     .err { color: var(--danger); }
     .empty { padding: 44px 24px; text-align: center; color: var(--text-muted); background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; }
@@ -233,6 +271,11 @@ const CHANGE: Record<string, string> = {
   `,
 })
 export class MemoryPage {
+  /** The work item of a thread: the newest version that names one. */
+  protected issueOf(t: KnowledgeThread) {
+    return [...t.history].reverse().find((v) => v.issue)?.issue ?? null;
+  }
+
   private readonly memory = inject(MemoryService);
   private readonly toast = inject(ToastService);
 
@@ -243,6 +286,7 @@ export class MemoryPage {
   protected readonly person = signal<string | null>(null);
   protected readonly data = signal<KnowledgeOverview | null>(null);
   protected readonly loading = signal(true);
+  protected readonly loadingMore = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly expanded = signal(new Set<string>());
@@ -277,6 +321,22 @@ export class MemoryPage {
     }
   }
 
+  /** The next page of threads, appended (same filters). */
+  protected async loadMore(): Promise<void> {
+    const cur = this.data();
+    if (!cur || this.loadingMore()) return;
+    this.loadingMore.set(true);
+    try {
+      const next = await this.memory.knowledge({ ...this.query(), offset: cur.threads.length });
+      const seen = new Set(cur.threads.map((t) => t.threadId));
+      this.data.set({ ...cur, total: next.total, threads: [...cur.threads, ...next.threads.filter((t) => !seen.has(t.threadId))] });
+    } catch (err) {
+      this.error.set(apiErrorMessage(err, 'Could not load more.'));
+    } finally {
+      this.loadingMore.set(false);
+    }
+  }
+
   protected open(t: Tab): void {
     this.tab.set(t);
     if (t === 'projects') this.project.set(null);
@@ -290,13 +350,66 @@ export class MemoryPage {
     this.expanded.set(next);
   }
 
-  protected async mark(t: KnowledgeThread, mark: KnowledgeMark): Promise<void> {
+  protected readonly correcting = signal<string | null>(null);
+  protected readonly draft = signal('');
+  protected readonly draftNote = signal('');
+  protected readonly hidden = signal<HiddenVersion[] | null>(null);
+
+  protected startCorrect(t: KnowledgeThread): void {
+    this.draft.set(t.current.statement);
+    this.draftNote.set('');
+    this.correcting.set(t.threadId);
+  }
+
+  protected async saveCorrect(t: KnowledgeThread): Promise<void> {
+    await this.mark(t, 'correct', { statement: this.draft().trim(), note: this.draftNote().trim() || undefined });
+    this.correcting.set(null);
+  }
+
+  protected async hide(v: KnowledgeVersion): Promise<void> {
     this.busy.set(true);
     try {
-      const { thread } = await this.memory.markKnowledge(t.threadId, mark);
+      await this.memory.setKnowledgeHidden(v.id, true);
+      this.toast.show('Hidden for everyone – you can restore it under “Hidden items”.');
+      this.hidden.set(null);
+      await this.load(this.query());
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err, 'Could not hide it.'));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async toggleHidden(): Promise<void> {
+    if (this.hidden()) return this.hidden.set(null);
+    try {
+      this.hidden.set((await this.memory.hiddenKnowledge()).versions);
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err, 'Could not load hidden items.'));
+    }
+  }
+
+  protected async restore(h: HiddenVersion): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.memory.setKnowledgeHidden(h.id, false);
+      this.hidden.set((this.hidden() ?? []).filter((x) => x.id !== h.id));
+      this.toast.show('Restored');
+      await this.load(this.query());
+    } catch (err) {
+      this.toast.error(apiErrorMessage(err, 'Could not restore it.'));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async mark(t: KnowledgeThread, mark: KnowledgeMark, correction?: { statement: string; note?: string }): Promise<void> {
+    this.busy.set(true);
+    try {
+      const { thread } = await this.memory.markKnowledge(t.threadId, mark, correction);
       const o = this.data();
       if (o) this.data.set({ ...o, threads: o.threads.map((x) => (x.threadId === thread.threadId ? thread : x)) });
-      this.toast.show(mark === 'still_valid' ? 'Confirmed as still valid' : mark === 'outdated' ? 'Marked as outdated' : mark === 'done' ? 'Marked as done' : 'Reopened');
+      this.toast.show(mark === 'still_valid' ? 'Confirmed as still valid' : mark === 'outdated' ? 'Marked as outdated' : mark === 'done' ? 'Marked as done' : mark === 'correct' ? 'Correction saved' : 'Reopened');
     } catch (err) {
       this.toast.error(apiErrorMessage(err, 'Could not update it.'));
     } finally {

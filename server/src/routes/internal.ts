@@ -226,7 +226,7 @@ router.post('/memory/context', async (req, res) => {
       // The sessions behind it: whatever the AI says from this thread is tagged with them (memory/provenance.ts).
       sessions: [...new Set(t.history.map((h) => h.source.sessionId))],
       owner: t.current.owner, dueDate: t.current.dueDate, date: t.current.source.date.slice(0, 10), meetingTitle: t.current.source.meetingTitle,
-      flags: t.flags, earlier: t.history.slice(0, t.history.indexOf(t.current)).slice(-2).map((h) => ({ date: h.validFrom.slice(0, 10), state: h.state, statement: h.statement })),
+      flags: t.flags, certainty: t.current.certainty, earlier: t.history.slice(0, t.history.indexOf(t.current)).slice(-2).map((h) => ({ date: h.validFrom.slice(0, 10), state: h.state, statement: h.statement })),
       conflict: t.conflict ? { date: t.conflict.validFrom.slice(0, 10), meetingTitle: t.conflict.source.meetingTitle, statement: t.conflict.statement } : null,
     })),
   });

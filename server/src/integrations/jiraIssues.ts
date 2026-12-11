@@ -225,6 +225,8 @@ export interface ExistingIssue {
   url: string;
   summary: string;
   status: string;
+  /** Jira's status category: "new", "indeterminate" or "done" (whatever the workflow calls its statuses). */
+  statusCategory: string;
   type: string;
   priority: string | null;
   assignee: string | null;
@@ -280,7 +282,8 @@ function toExisting(site: string, i: { key: string; id: string; fields: Record<s
   const f = i.fields;
   const name = (x: unknown) => ((x as { name?: string; displayName?: string } | null)?.name ?? (x as { displayName?: string } | null)?.displayName ?? null);
   return {
-    key: i.key, id: String(i.id), url: `https://${site}/browse/${i.key}`, summary: String(f['summary'] ?? ''), status: name(f['status']) ?? '', type: name(f['issuetype']) ?? '',
+    key: i.key, id: String(i.id), url: `https://${site}/browse/${i.key}`, summary: String(f['summary'] ?? ''), status: name(f['status']) ?? '',
+    statusCategory: String((f['status'] as { statusCategory?: { key?: string } } | null)?.statusCategory?.key ?? ''), type: name(f['issuetype']) ?? '',
     priority: name(f['priority']), assignee: (f['assignee'] as { displayName?: string } | null)?.displayName ?? null, labels: (f['labels'] as string[]) ?? [],
     created: String(f['created'] ?? ''), updated: String(f['updated'] ?? ''), description: (f['description'] as Node) ?? null, descriptionText: adfToText(f['description']),
     attachments: ((f['attachment'] as Array<Record<string, unknown>>) ?? []).map((a) => ({ id: String(a['id']), filename: String(a['filename']), mimeType: String(a['mimeType'] ?? ''), size: Number(a['size'] ?? 0), created: String(a['created'] ?? '') })),

@@ -126,6 +126,75 @@ up to 3 times, and a session is given up after 3 failed attempts. Each job:
 | POST | `/api/memory/ask` | `{ question }` → `{ answer, sources[] }` from the user's own meetings only |
 
 Access rule everywhere: a user sees meetings they host, joined with their account, or were heard
-speaking in. Search is cosine similarity in the app over those meetings (fine for thousands of
-chunks per user). At larger scale, create an Atlas Vector Search index on `memory_chunks.embedding`
-and switch `src/memory/search.ts` to `$vectorSearch`.
+speaking in.
+
+### Organisational memory (knowledge)
+
+After the chunks, the worker consolidates each session into `knowledge` (`src/memory/knowledge.ts`): one
+document per **version** of a subject (`threadId` groups them) – decisions, commitments, updates, dependencies,
+issues, explanations – linked to what earlier meetings said (`changed`, `reversed`, `completed`, `conflicts` …).
+Each version keeps its evidence (transcript lines) and, when the meeting gave them:
+
+- `reason` + `reasonEvidence` – why, only when someone said it (`''` = recorded, none given; absent = older data);
+- `certainty` – `explicit`, `tentative` or `implied` (answers and the live agent say when something was not said outright);
+- `issue` – the Jira item the notes linked (task `external` or an issue Maaya created) – never a key from the model.
+
+Execution memory (`src/memory/execution.ts`): the follow-through sweep reads the Jira status of linked items
+whose work is still open (`ISSUE_STATUS_SYNC_LIMIT` per run, each re-read after `ISSUE_STATUS_RECHECK_HOURS`)
+and records finished work like ticking the task off: done in the notes (ledger) and a `completed` version.
+
+People correct knowledge (`POST /api/memory/knowledge/:threadId/mark` `{ mark: 'correct', statement, note? }` –
+a new version, the original stays in history); the meeting's host hides a wrong version
+(`POST /api/memory/knowledge/versions/:id/hide|restore`, listed at `GET /api/memory/knowledge/hidden`, audited).
+Reprocessing a session keeps its thread ids, hidden versions and what marks refer to.
+
+### Retrieval and its cost
+
+Both searches (excerpts: `searchMemory` in `src/memory/search.ts`; knowledge: `relatedThreads` in
+`src/memory/knowledge.ts`) are **hybrid and run in the database**; the access scope (the sessions the asker – or
+everyone in a live room – may see) is part of every query and every row is checked again in the app before it is
+returned:
+
+- **words** – MongoDB text indexes (`chunks_text`, `knowledge_text`; any MongoDB, Atlas tier or not). The question's
+  words that most of the newest rows contain are left out (they would make the database read every row with them),
+  and the search stops after `MEMORY_KEYWORD_TIMEOUT_MS`; then words are matched in the app over the newest rows.
+- **meaning** – Atlas Vector Search with the scope inside the index filter, when `MEMORY_VECTOR_INDEX` /
+  `KNOWLEDGE_VECTOR_INDEX` name an index. Without one (or while it is missing or building – logged once a minute),
+  the embeddings of the newest `MEMORY_FALLBACK_WINDOW` rows in scope plus the word matches are scored in the app.
+- the two rankings are fused by reciprocal rank (`src/memory/keyword.ts`).
+
+The ledger (`src/memory/ledger.ts`) has everything from the newest 60 meetings, the still-open items of older ones,
+and – for a question – the meetings whose items share its words (text index `ledger_text`); the lines the question is
+about come first.
+
+Indexes are created at server start (`src/memory/indexes.ts`, online builds, nothing migrated): text indexes, the
+newest-rows indexes, `meeting_insights {participantUserIds, startedAt}` for the access scope, and covering indexes for
+the cache's data version check. Atlas Vector Search indexes are created by an operator:
+
+```bash
+npm run memory:search-indexes              # in the container: node dist/scripts/search-indexes.js
+npm run memory:search-indexes -- --create  # creates memory_chunks_vectors and knowledge_vectors (2 of the 3 an M0 cluster allows)
+```
+
+then set `MEMORY_VECTOR_INDEX=memory_chunks_vectors` and `KNOWLEDGE_VECTOR_INDEX=knowledge_vectors` once Atlas shows
+them READY. An index made from the older definition (filter on `meetingCode` only) makes the new queries fall back:
+recreate it.
+
+Measured with `node --expose-gc --import tsx eval/retrieval-bench.ts` (in-memory MongoDB on this laptop, no vector
+index; one question; the user sees ~40% of the data):
+
+| rows (chunks + versions each) | excerpt search before → after | documents read | data moved | server heap |
+|---|---|---|---|---|
+| 5 000 | 335 ms → 190 ms | 5 000 → 1 000 | 20 → 10 MB | 47 → 27 MB |
+| 25 000 | 1.2 s → 200 ms | 25 000 → 1 000 | 50 → 10 MB | 132 → 26 MB |
+| 100 000 | 4.5 s → 210 ms | 100 000 → 1 000 | 50 → 10 MB | 118 → 28 MB |
+
+Knowledge search: 0.3–0.9 s → ~200 ms. Cache version check (every question): ~290 ms at 25 000 → 25 ms (index only).
+A question of common words: 1.7 s → 190 ms. Before, anything older than the newest 5 000 rows was invisible; now
+exact words and open tasks are found at any age. Without a vector index, a match by meaning ALONE (no shared word)
+is found only among the newest `MEMORY_FALLBACK_WINDOW` rows (~0.17 ms and ~10 KB per row): create the Atlas index
+before scopes outgrow that.
+
+Evaluation: `npx tsx eval/memory-eval.ts --reps 3` runs invented multi-meeting scenarios (`eval/scenarios.ts`)
+through the real pipeline and model on an in-memory database, and reports accuracy, attribution, hallucination,
+leaks, latency, processing failures, retry duplicates and split threads (AI keys from `.env`, or `EVAL_ENV`).

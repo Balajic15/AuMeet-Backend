@@ -7,9 +7,8 @@ export const CHUNK_KINDS = ['recap', 'decision', 'task', 'transcript', 'document
  * A searchable piece of a past meeting with its embedding. Built by the worker
  * (memory/process.ts) after a session ends; read by "Ask your meetings" and the agent.
  *
- * Search is done in the app (cosine over the user's accessible meetings), which is fine
- * for thousands of chunks per user. For larger deployments, add an Atlas Vector Search
- * index on `embedding` and switch memory/search.ts to `$vectorSearch`.
+ * Searched in the database (memory/search.ts): words through the text index below, meaning through an Atlas Vector
+ * Search index when MEMORY_VECTOR_INDEX names one (else a bounded set of the newest rows is scored in the app).
  */
 const MemoryChunkSchema = new Schema(
   {
@@ -25,6 +24,13 @@ const MemoryChunkSchema = new Schema(
   },
   { collection: 'memory_chunks', timestamps: true },
 );
+
+// Words (memory/search.ts keyword side). English stemming and stop words; other languages match exact words.
+// language_override names a field nothing writes: a `language` field with a value MongoDB doesn't know can't fail inserts.
+MemoryChunkSchema.index({ title: 'text', text: 'text' }, { name: 'chunks_text', weights: { title: 2, text: 1 }, default_language: 'english', language_override: 'textLanguage' });
+// The most recently indexed rows in scope (memory/search.ts recentChunks): of the newest sessions, and documents.
+MemoryChunkSchema.index({ sessionId: 1, createdAt: -1 });
+MemoryChunkSchema.index({ kind: 1, meetingCode: 1, createdAt: -1 });
 
 export type MemoryChunk = InferSchemaType<typeof MemoryChunkSchema>;
 export const MemoryChunkModel = connectionFor('memory_chunks').model('MemoryChunk', MemoryChunkSchema);

@@ -91,6 +91,31 @@ describe('memory cache', () => {
     expect(await dataVersion(orgA.sessionIds)).not.toBe(v1);
   });
 
+  it('hiding or restoring a knowledge version invalidates it (the way setVersionHidden writes)', async () => {
+    const k = await KnowledgeModel.create({
+      threadId: 't2', kind: 'decision', project: '', projectKey: '', title: 'Hosting', statement: 'EU only', state: 'agreed', change: 'new',
+      source: { sessionId: 'a1', meetingCode: 'org-a', meetingTitle: 'Weekly A', date: new Date(), evidence: [] }, validFrom: new Date(), origin: 'meeting',
+    } as never);
+    const v1 = await dataVersion(orgA.sessionIds);
+    await new Promise((r) => setTimeout(r, 5));
+    await KnowledgeModel.updateOne({ _id: k._id }, { $set: { hidden: { at: new Date(), by: 'host', reason: 'wrong' } } });
+    const v2 = await dataVersion(orgA.sessionIds);
+    expect(v2).not.toBe(v1);
+    await new Promise((r) => setTimeout(r, 5));
+    await KnowledgeModel.updateOne({ _id: k._id }, { $unset: { hidden: 1 } });
+    expect(await dataVersion(orgA.sessionIds)).not.toBe(v2);
+  });
+
+  it('a meeting document indexed or deleted invalidates answers of that meeting only', async () => {
+    const { touchMeetingMemory } = await import('../src/memory/cache.js');
+    const v1 = await dataVersion(orgA.sessionIds);
+    const b1 = await dataVersion(orgB.sessionIds);
+    await new Promise((r) => setTimeout(r, 5));
+    await touchMeetingMemory('org-a');
+    expect(await dataVersion(orgA.sessionIds)).not.toBe(v1);
+    expect(await dataVersion(orgB.sessionIds)).toBe(b1);
+  });
+
   it('never serves one organisation\'s cached answer to another, nor after access changed', async () => {
     await answerFromMeetings(ai, orgA, 'What did we decide in the kickoff?', { now });
     answerText = 'Board B decided on Stripe [M1].';

@@ -79,6 +79,8 @@ export interface SessionDoc {
   participants?: Array<{ name?: string; userId?: string | null }>;
   participantUserIds?: string[];
   transcriptCompleteAt?: Date;
+  /** Issues Maaya created in the project tool during this session (services/issues.ts). */
+  jiraIssues?: Array<{ key: string; url: string; summary?: string; type?: string; draftId?: string; createdAt?: string }>;
   recap?: Recap;
 }
 

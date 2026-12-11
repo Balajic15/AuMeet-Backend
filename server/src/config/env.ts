@@ -25,6 +25,9 @@ const EnvSchema = z.object({
   MEMORY_SWEEP_SECONDS: z.coerce.number().int().min(30).default(300),
   // Follow-through agent: how often due reminders and overdue tasks are checked.
   FOLLOW_THROUGH_SWEEP_SECONDS: z.coerce.number().int().min(60).default(900),
+  // Execution memory (memory/execution.ts): Jira items whose status is read per sweep (0 = off), and how often one item is re-read.
+  ISSUE_STATUS_SYNC_LIMIT: z.coerce.number().int().min(0).default(20),
+  ISSUE_STATUS_RECHECK_HOURS: z.coerce.number().min(0.25).default(6),
   // How often corrections to the AI notes are turned into lessons for the note-taker.
   LEARN_SWEEP_SECONDS: z.coerce.number().int().min(300).default(3600),
   // Gemini – used by the worker (recaps, embeddings) and by "Ask your meetings".
@@ -47,8 +50,15 @@ const EnvSchema = z.object({
   DATA_RETENTION_DAYS: z.coerce.number().int().min(0).default(0),
   // Audit events are kept this long (TTL index on audit_events).
   AUDIT_RETENTION_DAYS: z.coerce.number().int().min(30).default(365),
-  // Name of an Atlas Vector Search index on memory_chunks.embedding (optional; in-app search otherwise).
+  // Atlas Vector Search index names (optional; definitions: npm run memory:search-indexes). Without them, meaning is
+  // scored in the app over the newest MEMORY_FALLBACK_WINDOW rows in scope plus the keyword matches.
   MEMORY_VECTOR_INDEX: z.string().optional(),
+  KNOWLEDGE_VECTOR_INDEX: z.string().optional(),
+  // Keyword matches taken from the text index per search, and the fallback window (rows whose embeddings are scored).
+  MEMORY_KEYWORD_LIMIT: z.coerce.number().int().min(1).max(500).default(50),
+  MEMORY_FALLBACK_WINDOW: z.coerce.number().int().min(0).max(5000).default(1000),
+  // Longest a database word search may take before words are matched in the app over the recent rows instead.
+  MEMORY_KEYWORD_TIMEOUT_MS: z.coerce.number().int().min(10).max(10_000).default(300),
   // Recording (LiveKit Egress → S3-compatible storage: AWS S3, Cloudflare R2, MinIO…). Off unless set.
   RECORDING_S3_BUCKET: z.string().optional(),
   RECORDING_S3_REGION: z.string().default('us-east-1'),

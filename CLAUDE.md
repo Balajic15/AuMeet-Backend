@@ -61,6 +61,10 @@ Known failures that predate the `ai-provider-choice` branch (don't chase them as
 Server tests mock LiveKit (`vi.mock('../src/services/livekit.js', …)`) and the AI (`setAiForTests(...)` or mocking
 `getAi`); internal routes are called with `signInternal(rawBody)` in the `x-aumeet-signature` header.
 
+Memory changes (knowledge, retrieval, answers): also run the real-model evaluation from `server/`:
+`npx tsx eval/memory-eval.ts --reps 3` (invented meetings, in-memory database, AI keys from `.env`; ~15 min) and
+compare with `main` – `server/README.md` → "Organisational memory" explains the layers and retrieval cost.
+
 ## Editing on this Windows machine
 
 - Files mix LF and CRLF. When editing with a script, detect the file's line ending and keep it; check that an anchor

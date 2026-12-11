@@ -116,11 +116,21 @@ export interface KnowledgeVersion {
   state: string;
   change: string;
   changeNote: string;
+  /** Why, as said in its meeting: '' = no reason was given; null = not recorded (older knowledge). */
+  reason: string | null;
+  reasonEvidence: Array<{ seq: number; speaker: string; quote: string }>;
+  /** The project-tool item (Jira …) the notes linked this to. */
+  issue: { provider: string; key: string; url: string } | null;
   owner: string | null;
   ownerUserId: string | null;
   dueDate: string | null;
   people: string[];
-  origin: 'meeting' | 'person';
+  /** Said outright, tentatively, or only implied; null = not recorded (older knowledge). */
+  certainty: 'explicit' | 'tentative' | 'implied' | null;
+  /** The viewer hosts the meeting this came from, so may hide it. */
+  canHide?: boolean;
+  /** person = marked by someone; tool = status read from the project tool (Jira). */
+  origin: 'meeting' | 'person' | 'tool';
   validFrom: string;
   source: { sessionId: string; meetingCode: string; meetingTitle: string; date: string; itemId: string | null; evidence: Array<{ seq: number; speaker: string; quote: string }> };
 }
@@ -145,7 +155,9 @@ export interface KnowledgeOverview {
   people: Array<{ name: string; userId: string | null; open: number; overdue: number; blocked: number; done: number }>;
   attention: { conflicts: number; stale: number; overdue: number; blocked: number };
   threads: KnowledgeThread[];
+  /** Threads matching the filters; `threads` is the page starting at `offset`. */
   total: number;
+  offset?: number;
 }
 
 export interface KnowledgeQuery {
@@ -154,9 +166,25 @@ export interface KnowledgeQuery {
   mine?: boolean;
   kind?: KnowledgeKind;
   view?: 'all' | 'attention' | 'changed';
+  /** Paging: where the page starts (the server sends up to 200 threads per page). */
+  offset?: number;
 }
 
-export type KnowledgeMark = 'still_valid' | 'outdated' | 'done' | 'reopen';
+export type KnowledgeMark = 'still_valid' | 'outdated' | 'done' | 'reopen' | 'correct';
+
+/** A version the host hid (wrong / not to keep), for restoring. */
+export interface HiddenVersion {
+  id: string;
+  threadId: string;
+  kind: KnowledgeKind;
+  title: string;
+  statement: string;
+  meetingCode: string;
+  meetingTitle: string;
+  date: string;
+  hiddenAt: string | null;
+  hiddenReason: string;
+}
 
 @Injectable({ providedIn: 'root' })
 export class MemoryService {
@@ -184,12 +212,23 @@ export class MemoryService {
     if (q.mine) params.set('mine', '1');
     if (q.kind) params.set('kind', q.kind);
     if (q.view && q.view !== 'all') params.set('view', q.view);
+    if (q.offset) params.set('offset', String(q.offset));
     const qs = params.toString();
     return firstValueFrom(this.http.get<KnowledgeOverview>('/api/memory/knowledge' + (qs ? '?' + qs : '')));
   }
 
-  markKnowledge(threadId: string, mark: KnowledgeMark): Promise<{ thread: KnowledgeThread }> {
-    return firstValueFrom(this.http.post<{ thread: KnowledgeThread }>('/api/memory/knowledge/' + encodeURIComponent(threadId) + '/mark', { mark }));
+  /** For "correct": the corrected statement and, optionally, what was wrong. */
+  markKnowledge(threadId: string, mark: KnowledgeMark, correction?: { statement: string; note?: string }): Promise<{ thread: KnowledgeThread }> {
+    return firstValueFrom(this.http.post<{ thread: KnowledgeThread }>('/api/memory/knowledge/' + encodeURIComponent(threadId) + '/mark', { mark, ...correction }));
+  }
+
+  /** Hide one version (host of its meeting only) – or restore it. */
+  setKnowledgeHidden(versionId: string, hide: boolean): Promise<{ ok: boolean }> {
+    return firstValueFrom(this.http.post<{ ok: boolean }>(`/api/memory/knowledge/versions/${encodeURIComponent(versionId)}/${hide ? 'hide' : 'restore'}`, {}));
+  }
+
+  hiddenKnowledge(): Promise<{ versions: HiddenVersion[] }> {
+    return firstValueFrom(this.http.get<{ versions: HiddenVersion[] }>('/api/memory/knowledge/hidden'));
   }
 
   /** Who owns what across all my meetings. */
