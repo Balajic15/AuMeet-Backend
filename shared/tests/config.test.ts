@@ -53,6 +53,12 @@ describe('configuration fingerprint (server vs agent)', () => {
     expect(fingerprintDifferences(a, b)).toEqual([]);
   });
 
+  it('does not depend on the order the environment lists its variables in (it differs between processes)', () => {
+    const more = { ...env, AI_ROUTE_ROUTER: 'groq,gemini', OPENAI_BASE_URL: 'https://api.example/v1', OPENAI_MODELS: 'm1,m2', OPENAI_MAX_TOKENS: '800' };
+    const reversed = Object.fromEntries(Object.entries(more).reverse());
+    expect(aiConfigFingerprint(setup(reversed))).toEqual(aiConfigFingerprint(setup(more)));
+  });
+
   it('never contains a secret, a key name or a value', () => {
     const text = JSON.stringify(aiConfigFingerprint(setup(env)));
     for (const s of ['gsk_secret_value', 'AIza_secret', 'shh', 'qwen', 'API_KEY', 'INTERNAL', 'JIRA']) expect(text).not.toContain(s);

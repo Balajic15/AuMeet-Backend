@@ -98,7 +98,8 @@ export interface AiConfigFingerprint {
 export function aiConfigFingerprint(setup: AiSetup): AiConfigFingerprint {
   const parts: Record<string, string> = {};
   const prefixes = providerPrefixes(setup.env);
-  for (const [name, value] of Object.entries(setup.env)) {
+  // Sorted: the order a process lists its environment in differs between processes (it made equal settings differ).
+  for (const [name, value] of Object.entries(setup.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (!value || SECRET_VAR.test(name) || !ROUTING_VAR.test(name) || !prefixes.some((p) => name.startsWith(p))) continue;
     if (AGENT_ONLY_TASKS.some((t) => name.endsWith(`_${t.toUpperCase()}`))) continue;
     parts[name] = hash(value.trim());
