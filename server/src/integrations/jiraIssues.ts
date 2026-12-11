@@ -26,6 +26,11 @@ export interface IssueFields {
   benefit?: string;
   /** Links a participant explicitly asked to add (never attachment URLs). */
   links?: Array<{ url: string; label?: string }>;
+  /** Keys of earlier issues to link the new one to ("relates to") – only keys the server found (relatedCandidates). */
+  relatedIssues?: string[];
+  /** Versions as said; matched against the project's versions (only needed when the project requires them). */
+  affectedVersions?: string[];
+  fixVersions?: string[];
 }
 
 export type IssueType = 'bug' | 'story' | 'task';
@@ -70,17 +75,100 @@ export function descriptionAdf(type: IssueType, f: IssueFields, extra: { meeting
 const PRIORITY: Record<string, string> = { highest: 'Highest', critical: 'Highest', blocker: 'Highest', high: 'High', medium: 'Medium', normal: 'Medium', low: 'Low', lowest: 'Lowest', trivial: 'Lowest' };
 const TYPE_NAMES: Record<IssueType, string[]> = { bug: ['Bug', 'Defect'], story: ['Story', 'User Story'], task: ['Task'] };
 
-/** The project's issue type that matches (falls back to Task). */
-async function issueTypeFor(s: JiraSecret, projectKey: string, type: IssueType): Promise<{ name: string; exact: boolean }> {
+/** The project's issue type that matches (falls back to Task); `id` when Jira gave one. */
+async function issueTypeFor(s: JiraSecret, projectKey: string, type: IssueType): Promise<{ name: string; exact: boolean; id?: string }> {
   try {
     const r = await jiraRequest(s, `/rest/api/3/issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes?maxResults=50`);
-    const names = ((r['issueTypes'] ?? r['values']) as Array<{ name: string }> | undefined)?.map((t) => t.name) ?? [];
-    const hit = TYPE_NAMES[type].find((n) => names.some((x) => x.toLowerCase() === n.toLowerCase()));
-    if (hit) return { name: names.find((x) => x.toLowerCase() === hit.toLowerCase())!, exact: true };
-    return { name: names.find((x) => x.toLowerCase() === 'task') ?? names[0] ?? 'Task', exact: false };
+    const types = ((r['issueTypes'] ?? r['values']) as Array<{ id?: string; name: string }> | undefined) ?? [];
+    const named = (n: string) => types.find((x) => x.name.toLowerCase() === n.toLowerCase());
+    const hit = TYPE_NAMES[type].map(named).find(Boolean);
+    const pick = hit ?? named('task') ?? types[0];
+    return { name: pick?.name ?? 'Task', exact: !!hit, ...(pick?.id ? { id: String(pick.id) } : {}) };
   } catch {
     return { name: TYPE_NAMES[type][0]!, exact: true };
   }
+}
+
+/** A field the project requires for this issue type that is not filled yet – asked for, with the options Jira has. */
+export interface MissingField {
+  field: string;
+  name: string;
+  options?: string[];
+}
+
+/** The project's required fields for a new issue: what is still missing, and the Jira values of those that are filled. */
+export interface Requirements {
+  missing: MissingField[];
+  values: Record<string, unknown>;
+  /** Field ids the project requires (never dropped to get past a 400). */
+  required: string[];
+}
+
+/** Fields AuMeet always sends (or Jira fills itself). */
+const ALWAYS_SENT = new Set(['project', 'issuetype', 'summary', 'description', 'labels']);
+
+/**
+ * What the project requires for this issue type (create metadata), checked against the draft: required fields
+ * without a default are matched against Jira's own lists (assignable people, versions, components) – one match is
+ * used, several or none become a question with the options. Null when the metadata could not be read (the issue is
+ * then created as before and Jira's answer decides).
+ */
+export async function createRequirements(hostId: string, type: IssueType, f: IssueFields): Promise<Requirements | null> {
+  const conn = await jiraConnection(hostId);
+  const projectKey = conn?.config['projectKey'];
+  if (!conn || !projectKey) return null;
+  const s = conn.secret;
+  const issueType = await issueTypeFor(s, projectKey, type);
+  if (!issueType.id) return null;
+  let meta: Array<{ fieldId?: string; key?: string; name?: string; required?: boolean; hasDefaultValue?: boolean }>;
+  try {
+    const r = await jiraRequest(s, `/rest/api/3/issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes/${encodeURIComponent(issueType.id)}?maxResults=200`);
+    meta = (r['fields'] ?? r['values']) as typeof meta;
+    if (!Array.isArray(meta)) return null;
+  } catch {
+    return null;
+  }
+  const out: Requirements = { missing: [], values: {}, required: [] };
+  const names = (xs: Array<{ name: string }>) => xs.map((x) => x.name).slice(0, 8);
+  for (const m of meta) {
+    const id = m.fieldId ?? m.key ?? '';
+    if (!id || !m.required || m.hasDefaultValue || ALWAYS_SENT.has(id)) continue;
+    out.required.push(id);
+    const name = m.name ?? id;
+    const ask = (options?: string[]) => out.missing.push({ field: id, name, ...(options ? { options } : {}) });
+    if (id === 'assignee') {
+      if (!f.assignee?.trim()) { ask(); continue; }
+      const people = await callJson<Array<{ accountId: string; displayName?: string; active?: boolean }>>(
+        `https://${s.site}/rest/api/3/user/assignable/search?project=${encodeURIComponent(projectKey)}&query=${encodeURIComponent(f.assignee)}&maxResults=10`,
+        { headers: auth(s) },
+        'Jira',
+      ).then((r) => (Array.isArray(r) ? r : []).filter((u) => u.active !== false).map((u) => ({ accountId: u.accountId, name: u.displayName ?? u.accountId })), () => []);
+      const hit = matchByName(people, f.assignee);
+      if (hit.length === 1) out.values['assignee'] = { accountId: hit[0]!.accountId };
+      else ask(names(hit.length ? hit : people));
+    } else if (id === 'versions' || id === 'fixVersions') {
+      const said = (id === 'versions' ? f.affectedVersions : f.fixVersions) ?? [];
+      const all = (await projectVersions(hostId, projectKey).catch(() => [])).filter((v) => !v.archived);
+      const open = all.filter((v) => !v.released);
+      const hits = said.map((x) => matchByName(all, x));
+      if (said.length && hits.every((h) => h.length === 1)) out.values[id] = hits.map((h) => ({ id: h[0]!.id }));
+      else ask(names(open.length ? open : all));
+    } else if (id === 'components') {
+      const all = await projectComponents(hostId, projectKey).catch(() => []);
+      const hit = f.component ? matchByName(all, f.component) : [];
+      if (hit.length === 1) out.values['components'] = [{ id: hit[0]!.id }];
+      else ask(names(all));
+    } else if (id === 'priority') {
+      const p = f.priority ? PRIORITY[f.priority.toLowerCase()] : undefined;
+      if (p) out.values['priority'] = { name: p };
+      else ask(['Highest', 'High', 'Medium', 'Low', 'Lowest']);
+    } else if (id === 'environment' && f.environment?.trim()) {
+      out.values['environment'] = { type: 'doc', version: 1, content: [para(f.environment.trim())] };
+    } else {
+      ask();
+    }
+  }
+  return out;
 }
 
 async function accountIdFor(s: JiraSecret, who: string): Promise<string | null> {
@@ -109,7 +197,7 @@ export async function createJiraIssue(
   hostId: string,
   type: IssueType,
   f: IssueFields,
-  extra: { meetingLink?: string; evidenceNote?: string; ref?: string } = {},
+  extra: { meetingLink?: string; evidenceNote?: string; ref?: string; requirements?: Requirements | null } = {},
 ): Promise<CreatedIssue> {
   const conn = await jiraConnection(hostId);
   if (!conn) throw new IntegrationError('Jira is not connected for this meeting\'s host', false, true);
@@ -127,7 +215,10 @@ export async function createJiraIssue(
     ...(f.priority && PRIORITY[f.priority.toLowerCase()] ? { priority: { name: PRIORITY[f.priority.toLowerCase()] } } : {}),
     ...(f.component ? { components: [{ name: f.component }] } : {}),
     ...(assignee ? { assignee: { accountId: assignee } } : {}),
+    // Required fields as matched against the project (createRequirements).
+    ...(extra.requirements?.values ?? {}),
   };
+  const required = new Set(extra.requirements?.required ?? []);
   const dropped: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -137,7 +228,7 @@ export async function createJiraIssue(
     } catch (err) {
       // 400 with field errors: drop the optional fields Jira rejected and try once more.
       const msg = String((err as Error).message);
-      const optional = ['priority', 'components', 'assignee', 'labels'].filter((k) => k in fields && new RegExp(k, 'i').test(msg));
+      const optional = ['priority', 'components', 'assignee', 'labels'].filter((k) => k in fields && !required.has(k) && new RegExp(k, 'i').test(msg));
       if (attempt === 0 && /answered 400/.test(msg) && optional.length) {
         for (const k of optional) {
           delete fields[k];
@@ -540,6 +631,41 @@ export async function createProjectVersion(hostId: string, projectKey: string, n
 }
 
 /** Workflow moves available from the issue's current status. */
+/**
+ * "Relates to" links from a new issue to earlier ones. Uses the site's own "relates" link type; a site without one
+ * gets no links, and the reason is returned instead. Each key is linked on its own, so one refusal does not stop
+ * the others.
+ */
+export async function linkJiraIssues(hostId: string, fromKey: string, toKeys: string[]): Promise<{ linked: string[]; failed: Array<{ key: string; reason: string }> }> {
+  if (!toKeys.length) return { linked: [], failed: [] };
+  const why = (err: unknown) => (err instanceof IntegrationError ? err.message : 'Jira could not be reached');
+  let typeName: string | undefined;
+  let conn;
+  try {
+    conn = await connected(hostId);
+    const r = await jiraRequest(conn.secret, '/rest/api/3/issueLinkType');
+    const types = (r['issueLinkTypes'] as Array<{ name?: string; outward?: string }>) ?? [];
+    typeName = types.find((t) => /^relates?$/i.test(t.name ?? '') || /^relates to$/i.test(t.outward ?? ''))?.name;
+  } catch (err) {
+    return { linked: [], failed: toKeys.map((key) => ({ key, reason: why(err) })) };
+  }
+  if (!typeName) return { linked: [], failed: toKeys.map((key) => ({ key, reason: 'this Jira site has no "relates to" link type' })) };
+  const linked: string[] = [];
+  const failed: Array<{ key: string; reason: string }> = [];
+  for (const key of toKeys) {
+    try {
+      await jiraRequest(conn.secret, '/rest/api/3/issueLink', {
+        method: 'POST',
+        body: JSON.stringify({ type: { name: typeName }, inwardIssue: { key: fromKey }, outwardIssue: { key } }),
+      });
+      linked.push(key);
+    } catch (err) {
+      failed.push({ key, reason: why(err) });
+    }
+  }
+  return { linked, failed };
+}
+
 export async function issueTransitions(hostId: string, key: string): Promise<Array<{ id: string; name: string; to: string }>> {
   const conn = await connected(hostId);
   const r = await jiraRequest(conn.secret, `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`);

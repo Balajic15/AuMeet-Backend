@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { meetingLinkFor } from '../utils/links.js';
 import { IssueDraftModel } from '../models/IssueDraft.js';
-import { applyEditDraft, createIssueFromDraft, findIssuesToEdit, IssueFlowError, loadIssueForEdit, resolveEditChanges, startScreenRecording, stopScreenRecording } from '../services/issues.js';
+import { applyEditDraft, createIssueFromDraft, draftRequirements, findIssuesToEdit, findRelatedIssues, IssueFlowError, loadIssueForEdit, resolveEditChanges, startScreenRecording, stopScreenRecording } from '../services/issues.js';
 import { audit } from '../services/audit.js';
 import { unauthorized } from '../utils/httpError.js';
 import { getAi, withProvider } from '../ai/gemini.js';
@@ -114,6 +114,25 @@ router.post('/issues/:id/find', async (req, res) => {
   const body = z.object({ text: z.string().max(500), key: z.string().max(40).optional(), createdWithinDays: z.number().int().min(1).max(365).optional() }).parse(req.body);
   try {
     res.json(await findIssuesToEdit(String(req.params.id), body));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// What the Jira project still requires before a new issue can be created (asked for before the preview).
+router.post('/issues/:id/requirements', async (req, res) => {
+  try {
+    res.json(await draftRequirements(String(req.params.id)));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// "Link it to …": earlier issues a new draft may be linked to (the draft stays a new issue).
+router.post('/issues/:id/related', async (req, res) => {
+  const body = z.object({ text: z.string().max(500), key: z.string().max(40).optional(), createdWithinDays: z.number().int().min(1).max(365).optional() }).parse(req.body);
+  try {
+    res.json(await findRelatedIssues(String(req.params.id), body));
   } catch (err) {
     sendError(res, err);
   }

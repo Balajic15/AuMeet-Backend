@@ -21,6 +21,9 @@ const FIELD_LABELS: Array<[string, string]> = [
   ['assignee', 'Assignee'],
   ['acceptanceCriteria', 'Acceptance criteria'],
   ['labels', 'Labels'],
+  ['affectedVersions', 'Affects version'],
+  ['fixVersions', 'Fix version'],
+  ['relatedIssues', 'Linked to'],
 ];
 
 /** Live preview of the Jira tickets the AI is preparing in this meeting; approve, cancel or attach files. */
@@ -97,6 +100,9 @@ const FIELD_LABELS: Array<[string, string]> = [
         @if (d.missing.length && !d.jira) {
           <p class="missing"><app-icon name="alert" [size]="13" /> Still needed: {{ d.missing.join(', ') }}</p>
         }
+        @if (d.jiraRequires?.length && !d.jira) {
+          <p class="missing"><app-icon name="alert" [size]="13" /> Jira requires: {{ requiredText(d) }}</p>
+        }
         @if (d.evidence.attachments.length) {
           <ul class="att">
             @for (a of d.evidence.attachments; track a.id) {
@@ -170,6 +176,11 @@ export class IssueDrafts {
 
   /** Open drafts and recently created issues (cancelled ones are hidden). */
   protected readonly shown = computed(() => this.drafts().filter((d) => d.status !== 'cancelled').slice(0, 5));
+
+  /** "Affects version (2.4 or 2.5); Team" – what the Jira project still requires. */
+  protected requiredText(d: IssueDraftView): string {
+    return (d.jiraRequires ?? []).map((r) => (r.options?.length ? `${r.name} (${r.options.join(' or ')})` : r.name)).join('; ');
+  }
 
   protected fields(d: IssueDraftView): Array<[string, unknown]> {
     const f = d.fields as Record<string, unknown>;

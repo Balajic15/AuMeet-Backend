@@ -43,6 +43,13 @@ let candidates: Array<{ key: string; summary: string; status: string; created: s
 let applyAnswer: { status: number; body: Record<string, unknown> } = { status: 200, body: {} };
 let shot: { name: string; data: Buffer } | null = null;
 let validateAnswer: { status: number; body: Record<string, unknown> } = { status: 200, body: { problems: [] } };
+/** What the server's search for an issue to link to finds (by key when a key is asked for). */
+let relatedFound: Array<{ key: string; summary: string; status: string; created: string; url: string }> = [];
+let createAnswer: { status: number; body: Record<string, unknown> } = { status: 200, body: {} };
+/** What the Jira project still requires (server: /issues/:id/requirements). */
+let requires: Array<{ field: string; name: string; options?: string[] }> = [];
+/** The prompts the workflow model was given (latest last). */
+const prompts: string[] = [];
 
 const internal = async (path: string, body: unknown) => {
   posts.push({ path, body: body as Record<string, unknown> });
@@ -60,6 +67,17 @@ const internal = async (path: string, body: unknown) => {
     );
     return { status: 200, body: { draft: { target: { key, summary: c.summary } } } };
   }
+  if (path.endsWith('/related')) {
+    const key = (body as { key?: string }).key;
+    const found = key ? relatedFound.filter((c) => c.key === key) : relatedFound;
+    await db.collection('issue_drafts').updateOne({ _id: new ObjectId(id) }, { $push: { relatedCandidates: { $each: found } } } as never);
+    return { status: 200, body: { candidates: found } };
+  }
+  if (path.endsWith('/create')) return createAnswer;
+  if (path.endsWith('/requirements')) {
+    await db.collection('issue_drafts').updateOne({ _id: new ObjectId(id) }, { $set: { jiraRequires: requires } });
+    return { status: 200, body: { missing: requires, known: true } };
+  }
   if (path.endsWith('/apply')) return applyAnswer;
   if (path.endsWith('/validate')) return validateAnswer;
   return { status: 404, body: { message: 'unexpected' } };
@@ -72,6 +90,7 @@ function desk() {
     call: (async (_schema: unknown, opts: { system: string; prompt: string }) => {
       // Outcomes are phrased by the model: echo the situation so the test can read it.
       if (opts.system.startsWith('You are the meeting assistant.')) return { say: `PHRASE: ${/Situation: (.*)$/s.exec(opts.prompt)?.[1] ?? ''}` };
+      prompts.push(opts.prompt);
       const next = script.shift();
       if (!next) throw new Error('no scripted step');
       return next;
@@ -90,6 +109,10 @@ beforeEach(async () => {
   posts.length = 0;
   shot = null;
   validateAnswer = { status: 200, body: { problems: [] } };
+  relatedFound = [];
+  createAnswer = { status: 200, body: {} };
+  requires = [];
+  prompts.length = 0;
   candidates = [
     { key: 'SHOP-41', summary: 'Checkout button misaligned', status: 'To Do', created: '2026-11-26T10:00:00Z', url: 'https://acme.atlassian.net/browse/SHOP-41' },
     { key: 'SHOP-42', summary: 'Checkout fails with a card error', status: 'In Progress', created: '2026-11-26T11:00:00Z', url: 'https://acme.atlassian.net/browse/SHOP-42' },
@@ -204,7 +227,8 @@ describe('creating an issue: links, attachments and "no screenshot needed"', () 
     expect(row['fields'].links).toEqual([{ url: 'https://staging.acme.dev/login' }]);
     expect(row['evidence'].decision).toBe('none');
     expect(row['evidence'].attachments).toEqual([]);
-    expect(posts).toEqual([]);
+    // nothing written: only the read-only check of what the Jira project requires
+    expect(posts.filter((p) => !p.path.endsWith('/requirements'))).toEqual([]);
   });
 
   it('a screenshot request without a visible shared screen captures nothing', async () => {
@@ -280,5 +304,118 @@ describe('the participants decide what goes into the ticket', () => {
     await d2.reload();
     await d2.handle(line('okay'), ravi);
     expect(prompt).toContain('"DECLINED":["business value"]');
+  });
+});
+
+describe('linking a new issue to an earlier one', () => {
+  const auth = { key: 'SHOP-7', summary: 'Authentication fails after password reset', status: 'To Do', created: '2026-12-07T09:00:00Z', url: 'https://acme.atlassian.net/browse/SHOP-7' };
+  const auth2 = { ...auth, key: 'SHOP-8', summary: 'Authentication times out on mobile' };
+  const related = (r: Partial<{ key: string; searchText: string; createdWithinDays: number }>) => ({ related: { key: '', searchText: '', createdWithinDays: 0, ...r } });
+  const bug = { action: 'start' as const, issueType: 'bug' as const, fields: { summary: 'Login fails', actual: 'Error 500' } };
+
+  it('links only an issue the server found: one match is added and named', async () => {
+    relatedFound = [auth];
+    const d = desk();
+    script = [step({ ...bug, ...related({ searchText: 'the authentication failure from Monday', createdWithinDays: 3 }) })];
+    const r = await d.handle(line('Create a bug for the login issue and link it to the authentication failure from Monday'), ravi, undefined, true);
+    expect(posts.find((p) => p.path.endsWith('/related'))!.body).toMatchObject({ text: 'the authentication failure from Monday', createdWithinDays: 3 });
+    expect((await draftRow())['fields'].relatedIssues).toEqual(['SHOP-7']);
+    expect(r.say).toContain('SHOP-7');
+  });
+
+  it('several matches: asks which one and links nothing until they choose', async () => {
+    relatedFound = [auth, auth2];
+    const d = desk();
+    script = [step({ ...bug, ...related({ searchText: 'authentication issue' }) })];
+    const r = await d.handle(line('Log a bug and link it to the authentication issue'), ravi, undefined, true);
+    expect(r.say).toMatch(/SHOP-7.*SHOP-8/);
+    expect((await draftRow())['fields'].relatedIssues).toBeUndefined();
+    script = [step({ action: 'update', ...related({ key: 'SHOP-8' }) })];
+    await d.handle(line('The mobile one, SHOP-8'), ravi);
+    expect(posts.filter((p) => p.path.endsWith('/related')).at(-1)!.body).toMatchObject({ key: 'SHOP-8' });
+    expect((await draftRow())['fields'].relatedIssues).toEqual(['SHOP-8']);
+  });
+
+  it('a key Jira does not have is not added (never invented); they are asked for the right one', async () => {
+    const d = desk();
+    script = [step({ ...bug, ...related({ key: 'SHOP-99' }) })];
+    const r = await d.handle(line('Link it to SHOP-99'), ravi, undefined, true);
+    expect((await draftRow())['fields'].relatedIssues).toBeUndefined();
+    expect(r.say).toMatch(/No existing Jira issue matched/);
+  });
+
+  it('"don\'t link it" removes the link before anything is created', async () => {
+    relatedFound = [auth];
+    const d = desk();
+    script = [step({ ...bug, ...related({ key: 'SHOP-7' }) })];
+    await d.handle(line('Bug for the login issue, relates to SHOP-7'), ravi, undefined, true);
+    expect((await draftRow())['fields'].relatedIssues).toEqual(['SHOP-7']);
+    script = [step({ action: 'update', clear: ['relatedIssues'] })];
+    await d.handle(line('Actually, do not link it'), ravi);
+    expect((await draftRow())['fields'].relatedIssues).toBeUndefined();
+  });
+
+  it('after creating, says which links were made and which could not be', async () => {
+    const d = desk();
+    script = [step(bug)];
+    await d.handle(line('Create a bug for the login issue'), ravi, undefined, true);
+    createAnswer = { status: 200, body: { draft: { jira: { key: 'SHOP-42', url: 'https://acme.atlassian.net/browse/SHOP-42', linked: ['SHOP-7'] }, linkProblems: [{ key: 'SHOP-9', reason: 'You do not have permission to link issues.' }] } } };
+    script = [step({ action: 'create' })];
+    const r = await d.handle(line('Yes, create it'), ravi);
+    expect(r.say).toContain('SHOP-42');
+    expect(r.say).toMatch(/linked to SHOP-7/);
+    expect(r.say).toMatch(/SHOP-9.*permission/);
+  });
+});
+
+describe('what the Jira project requires', () => {
+  const bug = { action: 'start' as const, issueType: 'bug' as const, fields: { summary: 'Login fails', actual: 'Error 500' } };
+  const versions = { field: 'versions', name: 'Affects versions', options: ['2.4', '2.5'] };
+
+  it('is shown to the model once known, so it asks for it', async () => {
+    requires = [versions];
+    const d = desk();
+    script = [step(bug)];
+    await d.handle(line('Log a bug: login fails with error 500'), ravi, undefined, true);
+    expect(posts.some((p) => p.path.endsWith('/requirements'))).toBe(true);
+    script = [step({ action: 'update', fields: { stepsToReproduce: ['Open /login'] } })];
+    await d.handle(line('It happens when you open the login page'), ravi);
+    expect(prompts.at(-1)).toContain('"jiraRequires":[{"field":"versions","name":"Affects versions","options":["2.4","2.5"]}]');
+  });
+
+  it('asks for it instead of reading back the preview – nothing is ready to approve yet', async () => {
+    requires = [versions];
+    const d = desk();
+    script = [step(bug)];
+    await d.handle(line('Log a bug: login fails with error 500'), ravi, undefined, true);
+    script = [step({ action: 'show_preview', say: 'Here is the ticket: …' })];
+    const r = await d.handle(line('That is all, show me the ticket'), ravi);
+    expect((await draftRow())['status']).toBe('drafting');
+    expect((await draftRow())['preview']).toBeUndefined();
+    expect(r.say).toMatch(/Affects versions.*2\.4.*2\.5/);
+  });
+
+  it('once given, the preview goes ahead', async () => {
+    requires = [versions];
+    const d = desk();
+    script = [step(bug)];
+    await d.handle(line('Log a bug: login fails with error 500'), ravi, undefined, true);
+    requires = [];
+    script = [step({ action: 'show_preview', fields: { affectedVersions: ['2.4'] }, say: 'Here is the ticket: …' })];
+    const r = await d.handle(line('It is in 2.4. Show me the ticket'), ravi);
+    expect((await draftRow())['fields'].affectedVersions).toEqual(['2.4']);
+    expect((await draftRow())['status']).toBe('ready');
+    expect(r.say).toBe('Here is the ticket: …');
+  });
+
+  it('a create Jira refuses for a required field says exactly what is needed', async () => {
+    const d = desk();
+    script = [step(bug)];
+    await d.handle(line('Log a bug: login fails with error 500'), ravi, undefined, true);
+    createAnswer = { status: 422, body: { message: 'Jira needs before creating: Assignee', details: { required: [{ field: 'assignee', name: 'Assignee', options: ['Ravi Kumar', 'Ravi Shankar'] }] } } };
+    script = [step({ action: 'create' })];
+    const r = await d.handle(line('Yes, create it'), ravi);
+    expect(r.say).toMatch(/Assignee.*Ravi Kumar.*Ravi Shankar/);
+    expect(r.say).not.toMatch(/The Jira issue was created/);
   });
 });

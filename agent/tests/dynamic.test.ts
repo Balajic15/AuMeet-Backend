@@ -5,7 +5,7 @@ import { brainPrompt, type BrainDecision, type BrainInput } from '../src/brain.j
 import { emptyInsights } from '../src/intel/schema.js';
 import { Moderator } from '../src/intervene/moderator.js';
 import { renderLearning, summarise } from '../src/learning.js';
-import { geminiRouter, routePrompt } from '../src/router.js';
+import { addresseeIn, geminiRouter, lastSpoken, routePrompt } from '../src/router.js';
 import type { Utterance } from '../src/transcript.js';
 
 // Test fixture only – the real default lives in MongoDB (seeded by the server). Settings left out here come from the
@@ -114,6 +114,39 @@ describe('router', () => {
     expect((await route(input)).respond).toBe(false);
     expect((await route({ ...input, answerRoomQuestions: true })).respond).toBe(true);
     expect(routePrompt(input)).toContain('AI name: Nova (also heard as: no va, नोवा)');
+  });
+
+  it('tells the model when the AI asked someone a question on its own, so their answer reaches it', () => {
+    const input = {
+      line: line(5, 'Yes.', 'Ravi'), recent: [], behaviour: base, answerRoomQuestions: false, participants: ['Asha', 'Ravi'], peoplePresent: 3,
+      lastAnswer: { to: 'Ravi', text: 'Is this the login failure from Monday?', secondsAgo: 4, unprompted: true },
+    };
+    const p = routePrompt(input);
+    expect(p).toContain('spoke up on its own 4s ago, to Ravi: "Is this the login failure from Monday?"');
+    expect(p).toContain('(Ravi is the person the AI spoke to 4s ago.)');
+    // a question to the whole room: whoever answers is the one it spoke to
+    const room = routePrompt({ ...input, lastAnswer: { ...input.lastAnswer, to: 'everyone' } });
+    expect(room).toContain('(The AI spoke to everyone 4s ago – Ravi may be answering it.)');
+    // an ordinary answer keeps its wording
+    expect(routePrompt({ ...input, lastAnswer: { to: 'Ravi', text: 'Friday.', secondsAgo: 4 } })).toContain('The AI last answered Ravi 4s ago');
+  });
+
+  it('remembers whom the AI last spoke to: an answer, or a remark of its own (to a person or the room)', () => {
+    const now = T0 + 10_000;
+    expect(lastSpoken({ to: null, unprompted: false }, 'Hi', T0, now)).toBeNull(); // nobody addressed yet
+    expect(lastSpoken({ to: 'Asha', unprompted: false }, 'Friday.', null, now)).toBeNull(); // has not finished speaking
+    expect(lastSpoken({ to: 'Asha', unprompted: false }, 'Friday.', T0, now)).toEqual({ to: 'Asha', text: 'Friday.', secondsAgo: 10, unprompted: false });
+    expect(lastSpoken({ to: 'Ravi', unprompted: true }, 'Same as Monday?', T0, now)).toEqual({ to: 'Ravi', text: 'Same as Monday?', secondsAgo: 10, unprompted: true });
+    expect(lastSpoken({ to: '', unprompted: true }, 'Same as Monday?', T0, now)?.to).toBe('everyone');
+  });
+
+  it('a remark addressed to someone who is not in the room counts as said to everyone', () => {
+    const present = ['Asha', 'Ravi'];
+    expect(addresseeIn('Ravi', present)).toBe('Ravi');
+    expect(addresseeIn(' ravi ', present)).toBe('Ravi'); // as the model wrote it, matched to the person present
+    expect(addresseeIn('Priya', present)).toBe('everyone'); // named in earlier notes, not here
+    expect(addresseeIn('everyone', present)).toBe('everyone');
+    expect(addresseeIn('', present)).toBe('everyone');
   });
 });
 
