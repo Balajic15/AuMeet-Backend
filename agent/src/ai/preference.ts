@@ -1,4 +1,4 @@
-import type { StructuredFn } from './providers.js';
+import type { StructuredFn } from '../../../shared/ai/providers.js';
 
 /**
  * Structured calls that try the meeting's chosen AI provider first (its AI settings, read at call time so a change

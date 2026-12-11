@@ -1,6 +1,6 @@
 ---
 name: aumeet-architecture
-description: Use when changing AuMeet architecture, cross-service features, data flow, configuration, duplicated agent/server code, or MongoDB store boundaries.
+description: Use when changing AuMeet architecture, cross-service features, data flow, configuration, the code server and agent share (shared/), or MongoDB store boundaries.
 ---
 
 # AuMeet Architecture
@@ -31,9 +31,9 @@ Do not assume exact folder names, service names, collection names, or store resp
 2. Trace request/event flow across every affected service.
 3. Identify contracts: HTTP payloads, websocket events, queue payloads, database records, and agent/server RPC or signed requests.
 4. Identify retry, timeout, duplicate-delivery, reconnect, and partial-failure behavior.
-5. Locate all manually duplicated files. Project notes specifically warn that some AI code exists in both agent and server, and AI settings have three copies. Find exact paths and update all copies in the same change.
+5. Code the server and the agent both need goes into `shared/` (compiled into each; see CLAUDE.md), not into two copies. The web app's AI settings types are generated from `shared/behaviour/schema.ts`. If you find any other hand-kept copy, change all of it in the same change and say so.
 6. Add contract tests and failure-path tests.
-7. Run focused tests and compare duplicated files for parity.
+7. Run focused tests; for shared code run `shared/tests` from both the server and the agent.
 8. Document any migration, rollout ordering, or backward-compatibility requirement.
 
 ## Configuration rules
@@ -52,4 +52,4 @@ The project owner mentions four MongoDB stores. Discover their actual purpose an
 - Avoid unbounded transcript queries; use pagination, time bounds, and relevant indexes.
 
 ## Output
-Provide a concise architecture impact summary: services touched, contracts changed, data changes, duplicated files updated, tests run, rollout risks.
+Provide a concise architecture impact summary: services touched, contracts changed, data changes, shared code changed, tests run, rollout risks.

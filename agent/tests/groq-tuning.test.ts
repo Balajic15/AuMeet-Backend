@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { openAiCompatStructured, requestTuning } from '../src/ai/providers.js';
+import { openAiCompatStructured, requestTuning } from '../../shared/ai/providers.js';
 
 /* Groq (an OpenAI-compatible API) as the fast "should I answer?" provider: thinking level and answer length. */
 

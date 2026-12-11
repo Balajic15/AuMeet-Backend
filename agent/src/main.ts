@@ -3,6 +3,7 @@ import { ServerOptions, cli, defineAgent, type JobContext, type JobProcess, type
 import * as silero from '@livekit/agents-plugin-silero';
 import { AGENT_DISPLAY_NAME, config, tileName } from './config.js';
 import { startHeartbeat } from './heartbeat.js';
+import { agentAiConfig } from './ai/setup.js';
 import { runMeeting } from './meeting.js';
 import { skipLocalTurnDetector } from './process-budget.js';
 import { LiveKitRoom } from './room/livekit.js';
@@ -38,7 +39,10 @@ const requestFunc = async (req: JobRequest) => {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cfg = config();
-  void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME);
+  const ai = agentAiConfig(cfg);
+  // Before the LiveKit CLI sets up logging: straight to stderr. Variable names only, never values.
+  for (const problem of ai.problems) console.error(`AI configuration: ${problem}`);
+  void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME, { aiConfig: ai.fingerprint });
   skipLocalTurnDetector(cfg.AGENT_LOCAL_TURN_DETECTOR);
   cli.runApp(
     new ServerOptions({

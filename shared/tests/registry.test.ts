@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { providerId, providersFromEnv } from '../src/ai/registry.js';
+import { providerId, providersFromEnv } from '../ai/registry.js';
 
 /* Providers from .env: known ones by their key name, custom ones by list, today's OPENAI_* kept working. */
 
@@ -82,8 +82,8 @@ describe('provider registry', () => {
   });
 });
 
-import { ProviderRouter, type StructuredFn } from '../src/ai/providers.js';
-import { routerAliases } from '../src/ai/registry.js';
+import { ProviderRouter, type StructuredFn } from '../ai/providers.js';
+import { routerAliases } from '../ai/registry.js';
 
 describe("today's production settings", () => {
   it('AI_ROUTE_ROUTER=openai still means the legacy provider (Groq)', () => {

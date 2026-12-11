@@ -1,7 +1,7 @@
 import { openAiCompatStructured, type ProviderUsage, type StructuredFn } from './providers.js';
 
 /*
- * The AI providers this server has keys for, read from the environment (kept in sync with server/src/ai/registry.ts).
+ * The AI providers this app (server or agent) has keys for, read from the environment. Shared: compiled into both.
  *
  *  - Known providers are switched on by their key alone: GROQ_API_KEY, OPENAI_API_KEY, CEREBRAS_API_KEY,
  *    OPENROUTER_API_KEY, MISTRAL_API_KEY, TOGETHER_API_KEY (or <ID>_API_KEYS=a,b). Their address is built in; models

@@ -4,7 +4,7 @@ import { Budget, budgetOf, checkBudgets, pricing, spendFor } from '../services/a
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { UserModel } from '../models/User.js';
-import { assertProviderChoice, BehaviourOverride, defaultBehaviour, mergeLayers, resolve, Behaviour } from '../services/aiBehaviour.js';
+import { assertProviderChoice, BehaviourOverride, defaultBehaviour, layerFits, resolve } from '../services/aiBehaviour.js';
 import { badRequest, notFound } from '../utils/httpError.js';
 import { aiConfigured, availableProviders, getAi } from '../ai/gemini.js';
 import {
@@ -51,8 +51,7 @@ router.get('/behaviour', async (req, res) => {
 router.put('/behaviour', async (req, res) => {
   const { account } = z.object({ account: BehaviourOverride.nullable() }).parse(req.body ?? {});
   if (account) {
-    const check = Behaviour.safeParse(mergeLayers(await defaultBehaviour(), account));
-    if (!check.success) throw badRequest('These settings are not valid together');
+    if (!layerFits(await defaultBehaviour(), [], account)) throw badRequest('These settings are not valid together');
     const stored = (await UserModel.findById(req.auth!.sub).select({ aiBehaviour: 1 }).lean()) as { aiBehaviour?: { provider?: string } } | null;
     if (account.provider !== stored?.aiBehaviour?.provider) assertProviderChoice(account);
   }

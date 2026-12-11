@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { GEMINI_DEFAULTS } from '../../../shared/ai/config.js';
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -32,10 +33,11 @@ const EnvSchema = z.object({
   LEARN_SWEEP_SECONDS: z.coerce.number().int().min(300).default(3600),
   // Gemini – used by the worker (recaps, embeddings) and by "Ask your meetings".
   GOOGLE_API_KEY: z.string().optional(),
-  // Fast models first (recaps, "Ask your meetings"); fallbacks when overloaded, over quota or slow.
-  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
-  GEMINI_FALLBACK_MODELS: z.string().default('gemini-3-flash-preview,gemini-3.1-flash-lite'),
-  GEMINI_THINKING: z.enum(['minimal', 'low', 'off']).default('minimal'),
+  // Fast models first (recaps, "Ask your meetings"); fallbacks when overloaded, over quota or slow. Defaults shared
+  // with the agent (shared/ai/config.ts).
+  GEMINI_MODEL: z.string().default(GEMINI_DEFAULTS.model),
+  GEMINI_FALLBACK_MODELS: z.string().default(GEMINI_DEFAULTS.fallbackModels),
+  GEMINI_THINKING: z.enum(['minimal', 'low', 'off']).default(GEMINI_DEFAULTS.thinking),
   EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
   EMBEDDING_DIMS: z.coerce.number().int().positive().default(768),
   // Block creating meetings / sending invites until the email address is verified.

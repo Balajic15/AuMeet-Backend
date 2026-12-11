@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { classify, KeyPool, retryAfterMs, type ErrorKind, type UsageEvent } from './pool.js';
 
 /*
- * Several AI providers behind one structured-call interface (kept in sync with agent/src/ai/providers.ts).
+ * Several AI providers behind one structured-call interface.
  *
  *  - Providers: Gemini (geminiClient / geminiStructured) and any OpenAI-compatible Chat Completions API – OpenAI,
  *    Groq, OpenRouter, Together, Mistral, a local Ollama … – configured with OPENAI_API_KEY(S), OPENAI_BASE_URL and
@@ -229,6 +229,20 @@ export function openAiFromEnv(env: Record<string, string | undefined>, onUsage?:
   });
 }
 
+/**
+ * Provider order for a task (configured ones only): AI_ROUTE_<TASK>, else AI_PROVIDERS, else Gemini then the others in
+ * the order they were configured. `prefer` (the meeting's chosen provider) goes first when it is configured.
+ */
+export function routeFor(configured: string[], env: Record<string, string | undefined>, aliases: Record<string, string>, task?: string, prefer?: string): string[] {
+  const spec = (task && env[`AI_ROUTE_${task.toUpperCase()}`]) || env['AI_PROVIDERS'] || 'gemini';
+  const canon = (n: string) => aliases[n] ?? n;
+  const has = new Set(configured);
+  const wanted = spec.split(',').map((s) => canon(s.trim().toLowerCase())).filter(Boolean);
+  const order = [...new Set([...wanted.filter((n) => has.has(n)), ...configured.filter((n) => !wanted.includes(n))])];
+  const first = prefer ? canon(prefer.trim().toLowerCase()) : undefined;
+  return first && has.has(first) ? [first, ...order.filter((n) => n !== first)] : order;
+}
+
 /** Routes each call to the providers configured for its task, with fallback and a per-provider circuit breaker. */
 export class ProviderRouter {
   private readonly health = new Map<string, ProviderHealth>();
@@ -264,12 +278,7 @@ export class ProviderRouter {
    * in the order they were configured. `prefer` (the meeting's chosen provider) goes first when it is configured.
    */
   route(task?: string, prefer?: string): string[] {
-    const spec = (task && this.env[`AI_ROUTE_${task.toUpperCase()}`]) || this.env['AI_PROVIDERS'] || 'gemini';
-    const canon = (n: string) => this.aliases[n] ?? n;
-    const wanted = spec.split(',').map((s) => canon(s.trim().toLowerCase())).filter(Boolean);
-    const order = [...new Set([...wanted.filter((n) => this.providers.has(n)), ...[...this.providers.keys()].filter((n) => !wanted.includes(n))])];
-    const first = prefer ? canon(prefer.trim().toLowerCase()) : undefined;
-    return first && this.providers.has(first) ? [first, ...order.filter((n) => n !== first)] : order;
+    return routeFor(this.names, this.env, this.aliases, task, prefer);
   }
 
   status(): ProviderHealth[] {

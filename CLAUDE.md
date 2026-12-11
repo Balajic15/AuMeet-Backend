@@ -11,31 +11,42 @@ People configure her and review meetings in the web app.
 | `server/` | API, auth, settings, memory/search, Jira, Zoom, admin; `src/worker.ts` runs background jobs (BullMQ on Redis) | Node, Express, Mongoose, zod |
 | `agent/` | Maaya herself: LiveKit Agents worker, one `runMeeting()` per room (`src/meeting.ts`) | Node, `@livekit/agents`, Gemini Live, Deepgram, Cartesia |
 | `web/` | Angular app (standalone components, signals); `/api` proxied to the server | Angular, vitest via `ng test` |
+| `shared/` | AI code the server and the agent share (`ai/`: key pool, providers, router, Gemini calls, AI config; `behaviour/`: settings schema + seed); compiled into each of them, tests in `shared/tests/` run in both | TypeScript, zod (the importing app's) |
 | `zoom-bot/` | "maaya" container: Zoom Meeting SDK (native, arm64) bridging a Zoom call into LiveKit | C++ + Node |
 | `deploy/` | `deploy.sh` (production deploy; checks with `verify.sh`, rolls back on failure), `schedule.sh` (on/off hours), `monitor.sh` (resource record), `Caddyfile` | bash, Docker Compose |
 | `docs/superpowers/` | design docs (`specs/`) and implementation plans (`plans/`) | |
 
 ## Things that are easy to get wrong
 
-- **Pairs kept in sync by hand.** `agent/src/ai/{pool,providers,registry}.ts` and `server/src/ai/{pool,providers,registry}.ts`
-  must stay identical apart from import paths and the "kept in sync with" comment. The AI behaviour schema exists
-  three times: `server/src/services/aiBehaviour.ts` (validation), `agent/src/behaviour.ts` (what the agent reads) and
-  `web/src/app/core/ai.service.ts` (`Behaviour` interface). Defaults live in `server/src/config/ai-behaviour.seed.json`;
-  new keys are filled into the stored default at server start.
+- **Shared AI code lives once, in `shared/`.** The server and the agent import it by relative path
+  (`../../../shared/...`) and compile it into their own build (`tsconfig.json`: `rootDir: ".."`, `paths` for `zod`), so
+  each process has one zod; `shared/` has no dependencies of its own. Never copy it back into an app. Local builds
+  land in `dist/<app>/src` and `dist/shared`; the Docker images keep `/app/dist/...` (shared code in `/shared`). The
+  server, worker, agent and Zoom bot images build from the repository root: a new folder an image needs goes into the
+  root `.dockerignore` allowlist.
+- **AI settings schema.** One definition: `shared/behaviour/schema.ts` (+ `seed.json`, the defaults). Server
+  (`services/aiBehaviour.ts`) and agent (`behaviour.ts`) resolve with its `resolveBehaviour`/`applyOverrides`. The web
+  types are generated: after changing the schema run `npm run gen:web-types` in `server/` (`tests/web-types.test.ts`
+  fails otherwise). A change of shape raises `BEHAVIOUR_SCHEMA_VERSION` and, if stored data must change, adds a step to
+  `migrateStored`. New keys are filled into the stored default at server start.
 - **No hard-coded behaviour.** No fixed phrases, keyword rules or magic thresholds for what Maaya says or when.
-  Decisions come from the model at run time; tunable numbers go into the behaviour settings (seed + schemas above).
-- **Settings layers.** System default (`ai_profiles/default`) ← host account (`users.aiBehaviour`) ← meeting
-  (`meetings.aiBehaviour`). Server: `mergeLayers()` / `resolve()`; agent: `loadBehaviour(db, meetingCode)`. A running
+  Decisions come from the model at run time; tunable numbers go into the behaviour settings (seed + schema above).
+- **Settings layers.** Seed ← system default (`ai_profiles/default`) ← host account (`users.aiBehaviour`) ← meeting
+  (`meetings.aiBehaviour`); a layer that does not fit is left out and logged, the others apply. Server: `resolve()`;
+  agent: `loadBehaviour(db, meetingCode)` – both through `shared/behaviour/schema.ts`. A running
   agent reloads only when the room's `prepVersion` (the meeting's `updatedAt`) changes – `server/src/services/roomState.ts`:
   `pushRoomState()` after meeting edits, `pushHostSettings()` after account edits (`PUT /api/ai/behaviour`) for the
   host's live meetings. Zoom meetings get it from the bot's next status report.
 - **Four MongoDB stores** (`server/src/db/stores.ts`): core `MONGODB_URI`; conversation (transcripts, meeting_insights)
   `MONGODB_URL_2`; memory `MONGODB_URL_3`; files + `ai_usage` `MONGODB_URL_4`. Reach collections through models or
   `col()`, never a hard-wired connection.
-- **AI providers.** Gemini plus OpenAI-compatible providers from `.env` (`ai/registry.ts`: `GROQ_API_KEY`, …,
-  `AI_CUSTOM_PROVIDERS`, legacy `OPENAI_*`). `ProviderRouter` order: the meeting's chosen provider, then
-  `AI_ROUTE_<TASK>`, then `AI_PROVIDERS`, then Gemini first. Embeddings always use Gemini (stored vectors must match);
-  the live voice is Gemini Live. Agent and server read separate `.env` files and need the same keys.
+- **AI providers.** Gemini plus OpenAI-compatible providers from `.env` (`shared/ai/registry.ts`: `GROQ_API_KEY`, …,
+  `AI_CUSTOM_PROVIDERS`, legacy `OPENAI_*`). `ProviderRouter` order (`routeFor`): the meeting's chosen provider, then
+  `AI_ROUTE_<TASK>`, then `AI_PROVIDERS`, then Gemini first. Task names, Gemini defaults and the startup check of these
+  variables: `shared/ai/config.ts`. Embeddings always use Gemini (stored vectors must match); the live voice is Gemini
+  Live. Agent and server read separate `.env` files and need the same AI settings: the agent's heartbeat carries a
+  fingerprint of its configuration (hashes, no keys) and the server's watchdog alerts on a difference
+  (`services/aiConfigCheck.ts`, also in `/api/health/details`).
 - **Agent ⇄ server calls** go to `/api/internal/*`, signed with `INTERNAL_API_SECRET` (`signInternal`), which must be
   identical in `server/.env` and `agent/.env`.
 - **Secrets.** Never print, log or commit `.env` values. Local `server/.env` points at real MongoDB clusters: do not
@@ -47,8 +58,8 @@ Run from each package folder:
 
 | Package | Command | Notes |
 |---|---|---|
-| agent | `npx tsc --noEmit` and `npx vitest run` | fast (~1 min) |
-| server | `npx tsc --noEmit` and `npx vitest run tests/<file>.test.ts` | each file starts an in-memory MongoDB; the full suite takes 20–30 min on this machine – run the touched files first, then the full suite with `npx vitest run --maxWorkers=4` (more workers time out on hooks) |
+| agent | `npx tsc --noEmit` and `npx vitest run` | fast (~1 min); also runs `shared/tests/` |
+| server | `npx tsc --noEmit` and `npx vitest run tests/<file>.test.ts` | each file starts an in-memory MongoDB; the full suite takes 20–30 min on this machine – run the touched files first, then the full suite with `npx vitest run --maxWorkers=4` (more workers time out on hooks); `npx vitest run ../shared/tests` for the shared code |
 | web | `npx ng test --watch=false --include=<spec> [--filter='<name>']` and `npx ng build` | `ng test` has no `-t`; use `--filter` |
 | deploy scripts | `bash deploy/tests/<name>.test.sh` (monitor, verify, deploy) | fake docker/git/curl; `server/tests/infrastructure.test.ts` checks `docker-compose.yml` (memory priorities, health checks, log rotation) |
 

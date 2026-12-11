@@ -1,5 +1,5 @@
 /*
- * Multi-key, multi-model routing for model calls (kept in sync with agent/src/ai/pool.ts).
+ * Multi-key, multi-model routing for model calls.
  *
  *  - Keys: GOOGLE_API_KEY plus GEMINI_API_KEY_2, _3 … (or GEMINI_API_KEYS=a,b,c). Calls rotate over the keys; a key
  *    that hits its rate limit cools down for as long as Google says (retryDelay) and the next key is used; an invalid

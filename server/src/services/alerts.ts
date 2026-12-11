@@ -126,7 +126,10 @@ export async function runChecks(checks: Check[], now = new Date()): Promise<Arra
 
 export const resetCheckCounters = () => failures.clear();
 
-/** The standard checks: the API answers healthy, every store is reachable, the agent worker is alive. */
+/**
+ * The standard checks: the API answers healthy, every store is reachable, the agent worker is alive and configured
+ * like the server (AI providers, routes, models, settings schema).
+ */
 export function standardChecks(deps: { storeHealth: () => Record<string, boolean>; agentName: string; healthUrl: string | null; heartbeatMinutes: number }): Check[] {
   const checks: Check[] = [
     {
@@ -146,6 +149,11 @@ export function standardChecks(deps: { storeHealth: () => Record<string, boolean
         const ageMin = (Date.now() - new Date(hb.at).getTime()) / 60_000;
         return ageMin > deps.heartbeatMinutes ? `Last heartbeat ${Math.round(ageMin)} minutes ago.` : null;
       },
+    },
+    {
+      key: 'ai-config',
+      subject: 'The AI agent and the server are configured differently',
+      run: async () => (await import('./aiConfigCheck.js')).aiConfigProblem(),
     },
   ];
   if (deps.healthUrl) {

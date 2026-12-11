@@ -1,15 +1,15 @@
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { llm, log, stt, voice, type VAD } from '@livekit/agents';
 import * as cartesia from '@livekit/agents-plugin-cartesia';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import * as google from '@livekit/agents-plugin-google';
 import * as openai from '@livekit/agents-plugin-openai';
-import { ProviderRouter, type StructuredFn } from './ai/providers.js';
-import { providersFromEnv, routerAliases } from './ai/registry.js';
+import { ProviderRouter, type StructuredFn } from '../../shared/ai/providers.js';
+import { providersFromEnv, routerAliases } from '../../shared/ai/registry.js';
 import { orderVoice, preferring } from './ai/preference.js';
 import type { RemoteTrack } from '@livekit/rtc-node';
 import { geminiStructured, parseModels } from './gemini.js';
-import { geminiKeysFromEnv, modelsForTask } from './ai/pool.js';
+import { geminiKeysFromEnv, modelsForTask } from '../../shared/ai/pool.js';
 import { UsageMeter } from './ai/usage.js';
 import { ThinkingLevel } from '@google/genai';
 import { Moderator } from './intervene/moderator.js';
@@ -38,6 +38,7 @@ import { controlsContext, endMeetingInstruction, farewellInstruction, greetInstr
 import { ReplyQueue } from './replyqueue.js';
 import { getAssistantName, isPlaceholderLine, MeetingTranscript, recoverSpool, setAssistantName, TranscriptSink, type Utterance } from './transcript.js';
 import { SharedDeviceVoices } from './voices.js';
+import { appRoot } from './appRoot.js';
 import { SpeakerEmbedder } from './speakerembed.js';
 import { emptyPrep, loadPrep, renderPrep, type MeetingPrep } from './prep.js';
 import { connectMongo } from './db.js';
@@ -158,7 +159,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
     const voices = new SharedDeviceVoices();
     // Speaker embeddings for shared devices (models/… from scripts/download-speaker-model.mjs); without the file,
     // Deepgram's diarization alone is used.
-    const embedder = new SpeakerEmbedder(process.env['SPEAKER_MODEL_PATH'] || fileURLToPath(new URL('../models/wespeaker-resnet34.onnx', import.meta.url)));
+    const embedder = new SpeakerEmbedder(process.env['SPEAKER_MODEL_PATH'] || join(appRoot(), 'models', 'wespeaker-resnet34.onnx'));
     if (!embedder.available) logger.warn('speaker model missing – shared devices use diarization only (run scripts/download-speaker-model.mjs)');
     // Voice replies: same fast models, with automatic fallback when one is overloaded or slow.
     const voiceLlm = (model: string, apiKey: string) =>
@@ -234,7 +235,10 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         usage.setHost(hostId);
         if (r.budgetLimited) logger.info({ hostId }, 'monthly AI budget reached: optional AI features paused for this meeting');
         applyBehaviour(r.behaviour);
-        if (!r.behaviour) logger.error('no valid AI behaviour profile (ai_profiles/default) – the AI will only listen');
+        // Paths and messages only (never the values): the host's settings can hold their own text.
+        if (r.notes.defaultIssues.length) logger.error({ issues: r.notes.defaultIssues }, 'stored AI settings (ai_profiles/default) are not valid – using the seed');
+        for (const s of r.notes.skipped) logger.warn({ layer: s.layer, issues: s.issues }, 'a stored AI settings layer is not valid and was left out');
+        if (r.notes.newerSchema) logger.error({ storedVersion: r.notes.newerSchema.stored }, 'AI settings were written by a newer AuMeet than this agent – settings it does not know are ignored; deploy the agent again');
         if (hostId && r.behaviour?.learnFromReactions) learning = await loadLearning(mongo.db, hostId);
         if (hostId) lessons = await loadLessons(mongo.db, hostId);
       } catch (err) {
@@ -252,7 +256,7 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
 
     // Lines the database did not take are spooled to disk (TRANSCRIPT_SPOOL_DIR, a volume in Docker) so they survive a
     // crash; lines an earlier process left there are uploaded now.
-    const spoolDir = process.env['TRANSCRIPT_SPOOL_DIR'] || fileURLToPath(new URL('../spool', import.meta.url));
+    const spoolDir = process.env['TRANSCRIPT_SPOOL_DIR'] || join(appRoot(), 'spool');
     const transcriptSink = mongo ? new TranscriptSink(mongo.db, { spoolDir }) : null;
     if (mongo) {
       void recoverSpool(mongo.db, spoolDir)

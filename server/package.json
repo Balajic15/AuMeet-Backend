@@ -2,16 +2,17 @@
   "name": "meetmind-server",
   "version": "1.0.0",
   "description": "MeetMind AI REST API",
-  "main": "dist/index.js",
+  "main": "dist/server/src/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "memory:search-indexes": "tsx src/scripts/search-indexes.ts",
-    "start": "node dist/index.js",
+    "gen:web-types": "tsx src/scripts/web-types.ts",
+    "start": "node dist/server/src/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "worker": "tsx watch src/worker.ts",
-    "start:worker": "node dist/worker.js"
+    "start:worker": "node dist/server/src/worker.js"
   },
   "keywords": [],
   "author": "",

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { describeBehaviour, mergeLayers, resolveBehaviour, wakeMatcher, type Behaviour } from '../src/behaviour.js';
+import { describeBehaviour, mergeLayers, wakeMatcher, type Behaviour } from '../src/behaviour.js';
+import { resolveBehaviour, SEED } from '../../shared/behaviour/schema.js';
 import { brainPrompt, type BrainDecision, type BrainInput } from '../src/brain.js';
 import { emptyInsights } from '../src/intel/schema.js';
 import { Moderator } from '../src/intervene/moderator.js';
@@ -7,8 +8,9 @@ import { renderLearning, summarise } from '../src/learning.js';
 import { geminiRouter, routePrompt } from '../src/router.js';
 import type { Utterance } from '../src/transcript.js';
 
-// Test fixture only – the real default lives in MongoDB (seeded by the server).
-const base: Behaviour = {
+// Test fixture only – the real default lives in MongoDB (seeded by the server). Settings left out here come from the
+// seed when it is resolved as a stored default.
+const base = {
   name: 'Nova',
   wakeWords: ['no va', 'नोवा'],
   talkativeness: 0.5,
@@ -19,7 +21,7 @@ const base: Behaviour = {
   learnFromReactions: true,
   limits: { minGapSeconds: 60, maxPerTenMinutes: 3, pauseMs: 1500, warmupSeconds: 20, repeatTopicMinutes: 15, minCheckSeconds: 5 },
   engine: { analysisBatchLines: 4, analysisIdleSeconds: 12, analysisMinIntervalSeconds: 15, contextLines: 30 },
-};
+} as Behaviour;
 
 const T0 = Date.UTC(2026, 10, 28, 10, 0, 0);
 const line = (id: number, text: string, who = 'Asha', at = T0 + id * 1000): Utterance => ({
@@ -32,15 +34,31 @@ const decision = (p: Partial<BrainDecision> = {}): BrainDecision => ({
 
 describe('behaviour settings', () => {
   it('layers system default ← account ← meeting; arrays replace, objects merge', () => {
-    const b = resolveBehaviour(base, { tone: 'casual', limits: { minGapSeconds: 120 } }, { talkativeness: 0.9, wakeWords: ['hey nova'] });
-    expect(b).toMatchObject({ tone: 'casual', talkativeness: 0.9, wakeWords: ['hey nova'] });
-    expect(b!.limits).toMatchObject({ minGapSeconds: 120, maxPerTenMinutes: 3 });
+    const { behaviour: b, skipped } = resolveBehaviour(base, { tone: 'casual', limits: { minGapSeconds: 120 } }, { talkativeness: 0.9, wakeWords: ['hey nova'] });
+    expect(b).toMatchObject({ name: 'Nova', tone: 'casual', talkativeness: 0.9, wakeWords: ['hey nova'] });
+    expect(b.limits).toMatchObject({ minGapSeconds: 120, maxPerTenMinutes: 3 });
+    expect(skipped).toEqual([]);
     expect(mergeLayers({ a: { b: 1 } }, { a: null }, undefined)).toEqual({ a: { b: 1 } });
   });
 
-  it('rejects an invalid or missing profile instead of inventing defaults', () => {
-    expect(resolveBehaviour({ name: 'x' })).toBeNull();
-    expect(resolveBehaviour(base, { talkativeness: 7 })).toBeNull();
+  it('a missing or damaged default falls back to the seed; settings a stored default lacks come from the seed', () => {
+    expect(resolveBehaviour(null).behaviour).toEqual(SEED);
+    expect(resolveBehaviour(null).system.fromSeed).toBe(true);
+    const damaged = resolveBehaviour({ ...base, talkativeness: 7 });
+    expect(damaged.behaviour).toEqual(SEED);
+    expect(damaged.system.issues).toEqual(['talkativeness: Too big: expected number to be <=1']);
+    const partial = resolveBehaviour({ name: 'x' });
+    expect(partial.behaviour).toEqual({ ...SEED, name: 'x' });
+    expect(partial.system.fromSeed).toBe(false);
+  });
+
+  it('an invalid account or meeting layer is left out; the other layers still apply', () => {
+    const r = resolveBehaviour(base, { talkativeness: 7, tone: 'formal' }, { tone: 'casual' });
+    expect(r.behaviour).toMatchObject({ talkativeness: 0.5, tone: 'casual' });
+    expect(r.skipped).toEqual([{ layer: 0, issues: ['talkativeness: Too big: expected number to be <=1'] }]);
+    const m = resolveBehaviour(base, { tone: 'formal' }, { limits: { minGapSeconds: 1 } });
+    expect(m.behaviour).toMatchObject({ tone: 'formal', limits: { minGapSeconds: 60 } });
+    expect(m.skipped.map((s) => s.layer)).toEqual([1]);
   });
 
   it('recognises the configured name and its spellings in any script, as whole words', () => {

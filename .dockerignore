@@ -1,11 +1,19 @@
-# Only the Maaya Zoom bot builds from the repository root (zoom-bot/Dockerfile); web, server and the LiveKit agent
-# build from their own folders. Allowlist: everything else stays out of its build context.
+# The server, worker, LiveKit agent and Maaya Zoom bot images build from the repository root (they compile shared/,
+# the AI code the server and the agent share); web builds from web/. Allowlist: everything else stays out of the
+# build context.
 *
+!server/package.json
+!server/package-lock.json
+!server/tsconfig.json
+!server/src
 !agent/package.json
 !agent/package-lock.json
 !agent/scripts
 !agent/tsconfig.json
 !agent/src
+!shared/package.json
+!shared/ai
+!shared/behaviour
 !zoom-bot/native
 !zoom-bot/entrypoint.sh
 !zoom-bot/sdk/*.tar.xz

@@ -5,9 +5,11 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { HttpError } from '../utils/httpError.js';
-import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from './pool.js';
-import { providersFromEnv, routerAliases } from './registry.js';
-import { ProviderRouter, type ProviderHealth, type StructuredFn } from './providers.js';
+import { classify, geminiKeysFromEnv, KeyPool, retryAfterMs, type UsageEvent } from '../../../shared/ai/pool.js';
+import { AUTH_COOLDOWN_MS, geminiStructured } from '../../../shared/ai/gemini.js';
+import { AI_TASKS, aiConfigFingerprint, checkAiEnv, geminiModelList, type AiSetup } from '../../../shared/ai/config.js';
+import { providersFromEnv, routerAliases } from '../../../shared/ai/registry.js';
+import { ProviderRouter, type ProviderHealth, type StructuredFn } from '../../../shared/ai/providers.js';
 
 /** The things the server needs from a model. Injected so tests can fake it. */
 export interface AiClient {
@@ -20,19 +22,15 @@ export interface AiClient {
 }
 
 const EMBED_BATCH = 100;
-/** An invalid or revoked key is set aside this long. */
-const AUTH_COOLDOWN_MS = 60 * 60_000;
+/** Background work (notes, summaries, memory) can wait longer and be a little less literal than the live agent's calls. */
+export const SERVER_GEMINI_DEFAULTS = { temperature: 0.2, timeoutMs: 45_000 } as const;
 
 export function normalizeVector(v: number[]): number[] {
   const len = Math.sqrt(v.reduce((s, x) => s + x * x, 0));
   return len > 0 ? v.map((x) => x / len) : v;
 }
 
-/** Overload, quota, timeout or server errors – worth trying the next model or key. */
-export function isRetryable(err: unknown): boolean {
-  const k = classify(err);
-  return k === 'quota' || k === 'overload';
-}
+export { isRetryable } from '../../../shared/ai/gemini.js';
 
 export function geminiClient(opts: {
   /** Every configured key (rotated; rate-limited keys are skipped). */
@@ -47,9 +45,8 @@ export function geminiClient(opts: {
   onUsage?: (u: UsageEvent) => void;
   makeClient?: (key: string) => Pick<GoogleGenAI, 'models'>;
 }): AiClient {
-  const pool = new KeyPool(opts.apiKeys, opts.makeClient ?? ((apiKey) => new GoogleGenAI({ apiKey })));
-  const schemaCache = new WeakMap<object, Record<string, unknown>>();
-  const noThinking = new Set<string>();
+  const make = opts.makeClient ?? ((apiKey: string) => new GoogleGenAI({ apiKey }));
+  const pool = new KeyPool(opts.apiKeys, make);
 
   /** Run with the next usable key; quota / bad keys move on to the next key. */
   async function withKey<T>(fn: (client: Pick<GoogleGenAI, 'models'>, keyId: number) => Promise<T>): Promise<T> {
@@ -68,62 +65,21 @@ export function geminiClient(opts: {
     throw last;
   }
 
+  // Structured calls: shared/ai/gemini.ts (the agent uses the same client), on the same key pool as the embeddings.
+  const structured = geminiStructured({
+    apiKeys: opts.apiKeys,
+    makeClient: make,
+    pool,
+    models: opts.models,
+    thinking: opts.thinking,
+    defaultTemperature: SERVER_GEMINI_DEFAULTS.temperature,
+    defaultTimeoutMs: opts.timeoutMs ?? SERVER_GEMINI_DEFAULTS.timeoutMs,
+    env: opts.env ?? {},
+    ...(opts.onUsage ? { onUsage: opts.onUsage } : {}),
+  });
+
   return {
-    async structured(schema, { system, prompt, temperature = 0.2, task = 'default', images }) {
-      let json = schemaCache.get(schema);
-      if (!json) {
-        json = z.toJSONSchema(schema, { target: 'draft-7' }) as Record<string, unknown>;
-        delete json['$schema'];
-        schemaCache.set(schema, json);
-      }
-      const contents = images?.length
-        ? [{ role: 'user', parts: [{ text: prompt }, ...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.data } }))] }]
-        : prompt;
-      let lastErr: unknown;
-      for (const model of modelsForTask(task, opts.models, opts.env ?? {})) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const thinking = opts.thinking !== 'off' && !noThinking.has(model);
-          try {
-            return await withKey(async (client, keyId) => {
-              const t = Date.now();
-              try {
-                const res = await client.models.generateContent({
-                  model,
-                  contents,
-                  config: {
-                    systemInstruction: system,
-                    temperature,
-                    responseMimeType: 'application/json',
-                    responseJsonSchema: json,
-                    abortSignal: AbortSignal.timeout(opts.timeoutMs ?? 45_000),
-                    ...(thinking ? { thinkingConfig: { thinkingLevel: opts.thinking.toUpperCase() } as never } : {}),
-                  },
-                });
-                if (!res.text) throw new Error('Empty response from Gemini');
-                const out = schema.parse(JSON.parse(res.text));
-                opts.onUsage?.({
-                  task, model, keyId, ok: true, ms: Date.now() - t,
-                  inputTokens: res.usageMetadata?.promptTokenCount ?? 0, outputTokens: res.usageMetadata?.candidatesTokenCount ?? 0,
-                });
-                return out;
-              } catch (err) {
-                opts.onUsage?.({ task, model, keyId, ok: false, ms: Date.now() - t, inputTokens: 0, outputTokens: 0, error: classify(err) });
-                throw err;
-              }
-            });
-          } catch (err) {
-            lastErr = err;
-            if (thinking && /thinking[^"]*not supported/i.test(String((err as Error)?.message))) {
-              noThinking.add(model);
-              continue;
-            }
-            break;
-          }
-        }
-        if (classify(lastErr) === 'fatal') throw lastErr;
-      }
-      throw lastErr;
-    },
+    structured: (schema, { provider: _provider, ...rest }) => structured(schema, rest),
 
     async embed(texts, kind) {
       const out: number[][] = [];
@@ -183,7 +139,7 @@ export function getAi(): AiClient {
   const gemini = apiKeys.length
     ? geminiClient({
         apiKeys,
-        models: [...new Set([env.GEMINI_MODEL, ...env.GEMINI_FALLBACK_MODELS.split(',')].map((m) => m.trim()).filter(Boolean))],
+        models: geminiModelList(env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODELS),
         thinking: env.GEMINI_THINKING,
         embeddingModel: env.EMBEDDING_MODEL,
         dims: env.EMBEDDING_DIMS,
@@ -213,11 +169,31 @@ export function getAi(): AiClient {
 }
 
 /** Health of each AI provider (calls, failures, latency, open circuit, last error), for diagnostics. */
-export function aiProviderStatus(): { configured: string[]; routes: Record<string, string[]>; providers: ProviderHealth[] } {
+export function aiProviderStatus(): { configured: string[]; routes: Record<string, string[]>; providers: ProviderHealth[]; problems: string[] } {
   if (!router && !override && aiConfigured()) getAi();
-  const tasks = ['default', 'memory', 'router', 'vision', 'recap', 'copilot', 'jira'];
-  return { configured: router?.names ?? [], routes: Object.fromEntries(tasks.map((t) => [t, router?.route(t) ?? []])), providers: router?.status() ?? [] };
+  const tasks = AI_TASKS.filter((t) => t !== 'voice');
+  return {
+    configured: router?.names ?? [],
+    routes: Object.fromEntries(tasks.map((t) => [t, router?.route(t) ?? []])),
+    providers: router?.status() ?? [],
+    problems: checkAiEnv(aiSetup()),
+  };
 }
+
+/** This server's AI configuration as the router sees it (ids and model names, no keys). */
+export function aiSetup(e: Record<string, string | undefined> = process.env): AiSetup {
+  const gemini = geminiKeysFromEnv(e).length ? [{ id: 'gemini', models: geminiModelList(env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODELS) }] : [];
+  const registry = providersFromEnv(e);
+  return {
+    providers: [...gemini, ...registry.map((p) => ({ id: p.id, models: p.voice.models }))],
+    aliases: routerAliases(registry),
+    thinking: env.GEMINI_THINKING,
+    env: e,
+  };
+}
+
+/** This server's AI configuration fingerprint (compared with the agent's heartbeat). */
+export const serverAiFingerprint = () => aiConfigFingerprint(aiSetup());
 
 /** The AI providers this server has keys for, Gemini first: ids and display names only, never keys. */
 export function availableProviders(): Array<{ id: string; label: string }> {

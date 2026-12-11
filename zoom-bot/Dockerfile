@@ -1,7 +1,8 @@
 # Maaya's Zoom bot: the agent (Node, agent/) running directly behind the native Zoom Meeting SDK program
 # (zoom-bot/native). No LiveKit. Linux arm64: the SDK in zoom-bot/sdk/ is Zoom's arm64 build (the server is aarch64),
 # 7.2.1 or later (7.1.x arm64 never answers SDKAuth).
-# Build context: the repository root (docker-compose.yml → maaya); .dockerignore keeps it to agent/ and zoom-bot/.
+# Build context: the repository root (docker-compose.yml → maaya); .dockerignore keeps it to what the images need
+# (here agent/, shared/ – the AI code the agent shares with the server – and zoom-bot/).
 #
 # The SDK runs on Ubuntu 22.04: on Debian 12 (GLib 2.74) the arm64 SDK signs in and then never gets past
 # "connecting" – not even "meeting does not exist" – while on Ubuntu 22.04 (GLib 2.72, what the SDK bundles) the same
@@ -21,13 +22,15 @@ RUN cmake -S . -B out -DZOOM_SDK_DIR=/sdk -DCMAKE_BUILD_TYPE=Release && cmake --
 
 # ---------- agent ----------
 FROM node:24-bookworm-slim AS agent
-WORKDIR /app
+WORKDIR /app/agent
 ENV MONGOMS_DISABLE_POSTINSTALL=1
 COPY agent/package.json agent/package-lock.json ./
 COPY agent/scripts ./scripts
 RUN npm ci && node scripts/patch-deepgram-speakers.mjs
+COPY shared /app/shared
 COPY agent/tsconfig.json ./
 COPY agent/src ./src
+# → dist/agent/src (the agent) and dist/shared
 RUN npm run build
 
 # ---------- runtime modules + speaker model ----------
@@ -63,9 +66,12 @@ RUN missing="$(ldd /app/zoom-native/zoom-bot /app/zoom-native/libmeetingsdk.so /
 COPY agent/package.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/models ./models
-COPY --from=agent /app/dist ./dist
+# As in the agent image: the app in /app/dist, the shared code in /shared (finds the modules through /node_modules).
+COPY --from=agent /app/agent/dist/agent/src ./dist
+COPY --from=agent /app/agent/dist/shared /shared
+COPY shared/package.json /shared/package.json
 COPY zoom-bot/entrypoint.sh /app/entrypoint.sh
-RUN chmod 755 /app/entrypoint.sh && mkdir -p /app/spool && chown node:node /app/spool && chmod 700 /app/spool \
+RUN chmod 755 /app/entrypoint.sh && ln -s /app/node_modules /node_modules && mkdir -p /app/spool && chown node:node /app/spool && chmod 700 /app/spool \
     && node -e "require('node:fs').accessSync('/app/models/wespeaker-resnet34.onnx')"
 USER node
 ENV ZOOM_NATIVE_BIN=/app/zoom-native/zoom-bot

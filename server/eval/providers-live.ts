@@ -14,8 +14,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import zlib from 'node:zlib';
 import { z } from 'zod';
 import { geminiClient } from '../src/ai/gemini.js';
-import { geminiKeysFromEnv } from '../src/ai/pool.js';
-import { openAiCompatStructured, openAiFromEnv, ProviderRouter, type ProviderUsage, type StructuredFn } from '../src/ai/providers.js';
+import { geminiKeysFromEnv } from '../../shared/ai/pool.js';
+import { openAiCompatStructured, openAiFromEnv, ProviderRouter, type ProviderUsage, type StructuredFn } from '../../shared/ai/providers.js';
 import { env } from '../src/config/env.js';
 import pricing from '../src/config/ai-pricing.seed.json' with { type: 'json' };
 

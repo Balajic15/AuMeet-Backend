@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { z } from 'zod';
-import { openAiCompatStructured, ProviderRouter, type ProviderUsage, type StructuredFn } from '../src/ai/providers.js';
+import { openAiCompatStructured, ProviderRouter, type ProviderUsage, type StructuredFn } from '../../shared/ai/providers.js';
 
 /*
  * MOCKED (protocol) tests for the multi-provider layer (server/src/ai/providers.ts). The OpenAI-compatible client
