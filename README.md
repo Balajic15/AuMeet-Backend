@@ -107,9 +107,14 @@ completed, or **in conflict** with what was valid. Every version keeps the trans
   `.env.example` files). Each task is routed (`AI_PROVIDERS`, `AI_ROUTE_<TASK>`); a provider that fails hands the call
   to the next one, and three failures in a row take it out for a minute (circuit breaker). Spoken replies and (with
   `OPENAI_STT_MODEL`) transcription can fall back as well. Embeddings stay on Gemini. Usage per provider/model/task
-  is recorded in `ai_usage`.
+  is recorded in `ai_usage`. The routing, the providers and the AI settings schema are one code base for the server
+  and the agent (`shared/`).
+- **Same configuration in server and agent:** both read their own `.env`. At start each logs mistakes in its AI
+  settings that would otherwise be skipped (a route for a task that does not exist, a provider without a key). The
+  agent's heartbeat carries a fingerprint of its AI configuration (hashes only, never keys); the server compares it
+  with its own and the watchdog alerts with the names of the settings that differ.
 - **Diagnostics:** `GET /api/health/details` (signed in) – provider health (calls, failures, latency, open circuit,
-  last error, route per task), memory-cache hit rate, database stores, and a live check of your Jira connection
+  last error, route per task, configuration problems, agents configured differently), memory-cache hit rate, database stores, and a live check of your Jira connection
   (account, project permissions, sprint support). Per meeting, the voice metrics record what happened to every line
   (`pipeline`: utterance, not_addressed, answered, moment_passed, reply_timeout, stt_restarted …).
 - **Memory cache** (`memory/cache.ts`, `memory/answer.ts`): answers about earlier meetings, the meeting catalog and

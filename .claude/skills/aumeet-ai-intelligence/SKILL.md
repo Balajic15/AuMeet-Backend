@@ -11,7 +11,7 @@ Deliver grounded, useful meeting intelligence while controlling latency, cost, p
 ## Inspect first
 The verified map (folders, the four MongoDB stores, the hand-synced file pairs, settings layers, provider routing, test commands) is in the repository's `CLAUDE.md`; start there and re-check only what your change touches.
 
-Trace the existing AI request path in both server and agent. Project notes warn that AI code is duplicated between these runtimes and that AI settings have three manually synchronized copies. Find every exact copy and update them together.
+Trace the existing AI request path in both server and agent. The AI code they share (key pool, providers, router, Gemini structured calls, AI config, settings schema and seed) lives once in `shared/` and is compiled into both; change it there, never copy it into an app. The web app's settings types are generated from the shared schema (`npm run gen:web-types` in `server/`).
 
 Inspect:
 - provider registry/router and model capability map;
