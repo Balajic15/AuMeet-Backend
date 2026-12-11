@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { ProviderError, ProviderRouter, type StructuredFn } from '../src/ai/providers.js';
+import { ProviderError, ProviderRouter, type StructuredFn } from '../../shared/ai/providers.js';
 
 /* The meeting's chosen provider goes first; the others take over when it fails. */
 

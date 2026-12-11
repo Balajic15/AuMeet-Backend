@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Db } from 'mongodb';
-import { classify, KeyPool, retryAfterMs } from './ai/pool.js';
+import { classify, KeyPool, retryAfterMs } from '../../shared/ai/pool.js';
 
 /*
  * The AI's memory of earlier sessions of the SAME meeting link (e.g. a weekly stand-up).

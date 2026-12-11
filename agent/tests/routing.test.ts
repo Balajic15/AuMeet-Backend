@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from '../src/ai/pool.js';
+import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from '../../shared/ai/pool.js';
 import { geminiStructured } from '../src/gemini.js';
 import { UsageMeter } from '../src/ai/usage.js';
 

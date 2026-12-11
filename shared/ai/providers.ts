@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { classify, KeyPool, retryAfterMs, type ErrorKind, type UsageEvent } from './pool.js';
 
 /*
- * Several AI providers behind one structured-call interface (kept in sync with agent/src/ai/providers.ts).
+ * Several AI providers behind one structured-call interface.
  *
  *  - Providers: Gemini (geminiClient / geminiStructured) and any OpenAI-compatible Chat Completions API – OpenAI,
  *    Groq, OpenRouter, Together, Mistral, a local Ollama … – configured with OPENAI_API_KEY(S), OPENAI_BASE_URL and

@@ -5,9 +5,9 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { HttpError } from '../utils/httpError.js';
-import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from './pool.js';
-import { providersFromEnv, routerAliases } from './registry.js';
-import { ProviderRouter, type ProviderHealth, type StructuredFn } from './providers.js';
+import { classify, geminiKeysFromEnv, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from '../../../shared/ai/pool.js';
+import { providersFromEnv, routerAliases } from '../../../shared/ai/registry.js';
+import { ProviderRouter, type ProviderHealth, type StructuredFn } from '../../../shared/ai/providers.js';
 
 /** The things the server needs from a model. Injected so tests can fake it. */
 export interface AiClient {

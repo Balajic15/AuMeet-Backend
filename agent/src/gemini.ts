@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
-import { classify, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from './ai/pool.js';
+import { classify, KeyPool, modelsForTask, retryAfterMs, type UsageEvent } from '../../shared/ai/pool.js';
 
 /**
  * Calls Gemini with a JSON schema and validates the reply with the same zod schema.

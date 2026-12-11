@@ -2,10 +2,10 @@
   "name": "aumeet-agent",
   "version": "1.0.0",
   "description": "AuMeet AI meeting participant (LiveKit Agents)",
-  "main": "dist/main.js",
+  "main": "dist/agent/src/main.js",
   "scripts": {
     "dev": "tsx src/main.ts dev",
-    "start": "node dist/main.js start",
+    "start": "node dist/agent/src/main.js start",
     "download-files": "tsx src/main.ts download-files",
     "build": "tsc",
     "typecheck": "tsc --noEmit",

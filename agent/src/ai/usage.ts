@@ -1,6 +1,6 @@
 import type { Db } from 'mongodb';
 import { log } from '@livekit/agents';
-import type { UsageEvent } from './pool.js';
+import type { UsageEvent } from '../../../shared/ai/pool.js';
 
 /*
  * Usage tracking for cost control: calls, failures, tokens and time per day × source × task × model × key slot

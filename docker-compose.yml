@@ -45,7 +45,10 @@ services:
     restart: unless-stopped
 
   server:
-    build: ./server
+    # Built from the repository root: the server compiles ../shared (AI code shared with the agent).
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     env_file: ./server/.env
     environment:
       <<: *server-env
@@ -68,7 +71,9 @@ services:
           memory: ${SERVER_MEMORY:-1g}
 
   worker:
-    build: ./server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     command: ["node", "dist/worker.js"]
     env_file: ./server/.env
     environment:
@@ -96,7 +101,10 @@ services:
           memory: ${WORKER_MEMORY:-768m}
 
   agent:
-    build: ./agent
+    # Built from the repository root: the agent compiles ../shared (AI code shared with the server).
+    build:
+      context: .
+      dockerfile: agent/Dockerfile
     env_file: ./agent/.env
     environment:
       NODE_ENV: production
