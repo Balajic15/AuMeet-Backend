@@ -33,7 +33,7 @@ import { meetingLinkFor } from '../utils/links.js';
 import { generateMeetingCode, MEETING_CODE_RE } from '../utils/meetingCode.js';
 import { badRequest, conflict, forbidden, gone, HttpError, notFound } from '../utils/httpError.js';
 import { env } from '../config/env.js';
-import { assertProviderChoice, BehaviourOverride, Behaviour, defaultBehaviour, mergeLayers, resolve } from '../services/aiBehaviour.js';
+import { assertProviderChoice, BehaviourOverride, defaultBehaviour, layerFits, mergeLayers, resolve } from '../services/aiBehaviour.js';
 import { recordCorrections, type CorrectionKind } from '../services/feedback.js';
 import { accessScope, canSeeSession, presentDuring } from '../memory/access.js';
 import { redactInsights, redactLines } from '../memory/provenance.js';
@@ -220,8 +220,7 @@ router.patch('/:code', requireAuth, async (req, res) => {
     } else {
       const next = body.aiBehaviourMode === 'replace' ? mergeLayers(body.aiBehaviour) : mergeLayers(meeting.get('aiBehaviour') ?? {}, body.aiBehaviour);
       const host = await UserModel.findById(meeting.host).select({ aiBehaviour: 1 }).lean();
-      const check = Behaviour.safeParse(mergeLayers(await defaultBehaviour(), (host as { aiBehaviour?: unknown } | null)?.aiBehaviour, next));
-      if (!check.success) throw badRequest('These AI settings are not valid together');
+      if (!layerFits(await defaultBehaviour(), [(host as { aiBehaviour?: unknown } | null)?.aiBehaviour], next)) throw badRequest('These AI settings are not valid together');
       if ((next as { provider?: string }).provider !== (meeting.get('aiBehaviour') as { provider?: string } | undefined)?.provider) assertProviderChoice(next as { provider?: string });
       meeting.set('aiBehaviour', next);
       meeting.markModified('aiBehaviour');

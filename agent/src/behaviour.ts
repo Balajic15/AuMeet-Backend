@@ -1,145 +1,29 @@
 import type { Db } from 'mongodb';
-import { z } from 'zod';
+import { resolveBehaviour, type Behaviour } from '../../shared/behaviour/schema.js';
 
 /*
  * How the AI behaves – all data, no behaviour constants in code:
- *   system default (MongoDB `ai_profiles`, _id "default", seeded by the server)
+ *   the seed ← system default (MongoDB `ai_profiles`, _id "default", kept up to date by the server)
  *   ← the host's account default (users.aiBehaviour)
  *   ← this meeting's override (meetings.aiBehaviour)
- * The server validates edits with the same shape (server/src/services/aiBehaviour.ts).
+ * The schema and how the layers combine are shared with the server (shared/behaviour/schema.ts), so a meeting runs on
+ * exactly the settings the server validated and shows.
  */
 
-export const Behaviour = z.object({
-  /**
-   * The AI provider tried first for this meeting's decisions, notes and answers: "auto" (the server's usual order) or
-   * a provider id configured on the server (GET /api/ai/providers). The others take over when it fails.
-   */
-  provider: z.string().regex(/^(auto|[a-z][a-z0-9_]{1,29})$/).optional(),
-  /** What people call the AI. */
-  name: z.string().trim().min(1).max(30),
-  /** Other spellings speech-to-text produces for the name (any script). */
-  wakeWords: z.array(z.string().trim().min(2).max(40)).max(30),
-  /** 0 = only when asked … 1 = speaks up whenever it helps. */
-  talkativeness: z.number().min(0).max(1),
-  tone: z.enum(['formal', 'neutral', 'casual']),
-  replyLength: z.enum(['brief', 'normal', 'detailed']),
-  /** What it may raise on its own. */
-  watchFor: z.object({
-    decisions: z.boolean(),
-    owners: z.boolean(),
-    disputes: z.boolean(),
-    goal: z.boolean(),
-    time: z.boolean(),
-    followUps: z.boolean(),
-    contradictions: z.boolean(),
-    /** Conflicting commitments, unrealistic deadlines, dependencies, repeated blockers. */
-    risks: z.boolean().optional(),
-  }),
-  /** The on-screen copilot: whether it suggests, how relevant a suggestion must be, and how many at once. */
-  copilot: z
-    .object({
-      enabled: z.boolean(),
-      minRelevance: z.number().min(0).max(1),
-      maxSuggestions: z.number().int().min(1).max(8),
-    })
-    .optional(),
-  /** Understanding shared screens (only with the sharer's consent): cost and frequency limits. */
-  screen: z
-    .object({
-      enabled: z.boolean(),
-      minIntervalSeconds: z.number().int().min(3).max(600),
-      maxPerTenMinutes: z.number().int().min(1).max(120),
-      changeThreshold: z.number().min(0.01).max(0.9),
-      maxSide: z.number().int().min(480).max(2048),
-    })
-    .optional(),
-  /** Understanding participants' cameras (only for people who allowed it): on request, or also on change when continuous. */
-  camera: z
-    .object({
-      enabled: z.boolean(),
-      continuous: z.boolean(),
-      minIntervalSeconds: z.number().int().min(5).max(600),
-      maxPerTenMinutes: z.number().int().min(1).max(60),
-      changeThreshold: z.number().min(0.01).max(0.9),
-      maxSide: z.number().int().min(320).max(1920),
-    })
-    .optional(),
-  /** Voice speed: replies slower than slowReplyMs are counted and (alertSlow) reported to the host. */
-  voice: z
-    .object({
-      slowReplyMs: z.number().int().min(300).max(60_000),
-      alertSlow: z.boolean(),
-      replyTimeoutMs: z.number().int().min(3000).max(120_000).optional(),
-      maxTurnWaitMs: z.number().int().min(1000).max(60_000).optional(),
-      noWordsPauseMs: z.number().int().min(300).max(10_000).optional(),
-      interruptMinWords: z.number().int().min(1).max(10).optional(),
-      endpointingMs: z.number().int().min(10).max(2000).optional(),
-      routeHedgeMs: z.number().int().min(0).max(10_000).optional(),
-      routeTimeoutMs: z.number().int().min(1000).max(30_000).optional(),
-      aloneQuestionsSkipCheck: z.boolean().optional(),
-      slowLookupMs: z.number().int().min(0).max(30_000).optional(),
-      engine: z.enum(['live', 'standard']).optional(),
-      greet: z.boolean().optional(),
-    })
-    .optional(),
-  /** Organisational memory (server/src/memory/knowledge.ts): how much related knowledge the live AI gets, how often. */
-  memory: z
-    .object({
-      enabled: z.boolean(),
-      liveItems: z.number().int().min(0).max(60),
-      liveRefreshMinutes: z.number().int().min(1).max(60),
-    })
-    .passthrough()
-    .optional(),
-  /** Free text from the host, e.g. "Mostly speak Hindi", "Be very brief", "Never joke". */
-  customInstructions: z.string().max(2000),
-  /** Use how this team reacted to earlier remarks. */
-  learnFromReactions: z.boolean(),
-  limits: z.object({
-    /** Shortest gap between two remarks it makes on its own. */
-    minGapSeconds: z.number().int().min(5).max(900),
-    maxPerTenMinutes: z.number().int().min(0).max(30),
-    /** Silence that counts as a pause. */
-    pauseMs: z.number().int().min(400).max(8000),
-    /** Quiet period after joining (the greeting is exempt). */
-    warmupSeconds: z.number().int().min(0).max(600),
-    /** The same issue is not raised again within this time. */
-    repeatTopicMinutes: z.number().int().min(1).max(240),
-    /** How often the meeting may be re-assessed at most. */
-    minCheckSeconds: z.number().int().min(3).max(300),
-  }),
-  /** Engine tuning (note-taker cadence, context sizes). */
-  engine: z.object({
-    analysisBatchLines: z.number().int().min(1).max(50),
-    analysisIdleSeconds: z.number().int().min(2).max(120),
-    analysisMinIntervalSeconds: z.number().int().min(2).max(300),
-    contextLines: z.number().int().min(5).max(200),
-  }),
-});
-export type Behaviour = z.infer<typeof Behaviour>;
+export { BEHAVIOUR_SCHEMA_VERSION, Behaviour, mergeLayers } from '../../shared/behaviour/schema.js';
 
 type Plain = Record<string, unknown>;
-const isPlain = (v: unknown): v is Plain => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** Objects merge key by key; arrays and values replace. */
-export function mergeLayers(...layers: unknown[]): Plain {
-  const out: Plain = {};
-  for (const layer of layers) {
-    if (!isPlain(layer)) continue;
-    for (const [k, v] of Object.entries(layer)) {
-      if (v === undefined || v === null) continue;
-      out[k] = isPlain(v) && isPlain(out[k]) ? mergeLayers(out[k], v) : v;
-    }
-  }
-  return out;
+/** What went wrong while resolving, for the log (paths and messages, never values). */
+export interface BehaviourNotes {
+  /** The stored default profile did not fit: the seed is used. */
+  defaultIssues: string[];
+  /** Override layers left out: 'account' or 'meeting', with why. */
+  skipped: Array<{ layer: 'account' | 'meeting'; issues: string[] }>;
+  /** The stored default profile was written by a newer AuMeet than this agent (settings it does not know are ignored). */
+  newerSchema: { stored: number | null } | null;
 }
 
-export function resolveBehaviour(...layers: unknown[]): Behaviour | null {
-  const parsed = Behaviour.safeParse(mergeLayers(...layers));
-  return parsed.success ? parsed.data : null;
-}
-
-/** Loads the effective behaviour for a meeting; null when no profile is available. */
 /**
  * The host's monthly AI budget (set in Settings, tracked by the server worker). Over budget with "essential only",
  * the optional extras pause – copilot, screen understanding, organisational-memory background and speaking up
@@ -163,16 +47,22 @@ export function applyBudget(b: Behaviour | null, host: Record<string, unknown> |
   };
 }
 
-export async function loadBehaviour(db: Db, meetingCode: string): Promise<{ behaviour: Behaviour | null; hostId: string | null; budgetLimited?: boolean }> {
+/** The settings a meeting runs on (resolved as the server does), its host, and whether the budget limits them. */
+export async function loadBehaviour(db: Db, meetingCode: string): Promise<{ behaviour: Behaviour | null; hostId: string | null; budgetLimited?: boolean; notes: BehaviourNotes }> {
   const meeting = await db.collection('meetings').findOne({ code: meetingCode }, { projection: { host: 1, aiBehaviour: 1 } });
   const hostId = meeting?.['host'] ? String(meeting['host']) : null;
   const [profile, host] = await Promise.all([
     db.collection<{ _id: string }>('ai_profiles').findOne({ _id: 'default' }),
     meeting?.['host'] ? db.collection('users').findOne({ _id: meeting['host'] }, { projection: { aiBehaviour: 1, aiBudget: 1, aiBudgetState: 1 } }) : null,
   ]);
-  const { _id: _ignored, ...defaults } = (profile ?? {}) as Plain;
-  const { behaviour, limited } = applyBudget(resolveBehaviour(defaults, host?.['aiBehaviour'], meeting?.['aiBehaviour']), host as Record<string, unknown> | null);
-  return { behaviour, hostId, budgetLimited: limited };
+  const resolved = resolveBehaviour(profile, host?.['aiBehaviour'], meeting?.['aiBehaviour']);
+  const { behaviour, limited } = applyBudget(resolved.behaviour, host as Plain | null);
+  const notes: BehaviourNotes = {
+    defaultIssues: resolved.system.fromSeed ? resolved.system.issues : [],
+    skipped: resolved.skipped.map((s) => ({ layer: s.layer === 0 ? 'account' : 'meeting', issues: s.issues })),
+    newerSchema: resolved.system.newerSchema ? { stored: resolved.system.storedVersion } : null,
+  };
+  return { behaviour, hostId, budgetLimited: limited, notes };
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

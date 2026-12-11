@@ -235,7 +235,10 @@ export async function runMeeting(room: MeetingRoom, vad: VAD): Promise<void> {
         usage.setHost(hostId);
         if (r.budgetLimited) logger.info({ hostId }, 'monthly AI budget reached: optional AI features paused for this meeting');
         applyBehaviour(r.behaviour);
-        if (!r.behaviour) logger.error('no valid AI behaviour profile (ai_profiles/default) – the AI will only listen');
+        // Paths and messages only (never the values): the host's settings can hold their own text.
+        if (r.notes.defaultIssues.length) logger.error({ issues: r.notes.defaultIssues }, 'stored AI settings (ai_profiles/default) are not valid – using the seed');
+        for (const s of r.notes.skipped) logger.warn({ layer: s.layer, issues: s.issues }, 'a stored AI settings layer is not valid and was left out');
+        if (r.notes.newerSchema) logger.error({ storedVersion: r.notes.newerSchema.stored }, 'AI settings were written by a newer AuMeet than this agent – settings it does not know are ignored; deploy the agent again');
         if (hostId && r.behaviour?.learnFromReactions) learning = await loadLearning(mongo.db, hostId);
         if (hostId) lessons = await loadLessons(mongo.db, hostId);
       } catch (err) {
