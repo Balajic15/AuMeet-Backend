@@ -89,10 +89,12 @@ export function createApp() {
    */
   app.get('/api/health/details', requireAuth, async (req, res) => {
     const { aiProviderStatus } = await import('./ai/gemini.js');
+    const { agentConfigReports } = await import('./services/aiConfigCheck.js');
     const { memoryCache } = await import('./memory/cache.js');
     const { jiraHealth } = await import('./integrations/jiraIssues.js');
     const jira = await jiraHealth(req.auth!.sub).catch((err: Error) => ({ ok: false, error: err.message.slice(0, 200) }));
-    res.json({ at: new Date().toISOString(), stores: storeHealth(), ai: aiProviderStatus(), memoryCache: memoryCache.stats(), jira });
+    const agents = await agentConfigReports().catch(() => []);
+    res.json({ at: new Date().toISOString(), stores: storeHealth(), ai: { ...aiProviderStatus(), agents }, memoryCache: memoryCache.stats(), jira });
   });
 
   // Brute-force protection where credentials or emails are involved.

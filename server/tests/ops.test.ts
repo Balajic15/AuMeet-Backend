@@ -141,6 +141,20 @@ describe('alerts and the watchdog', () => {
     expect(r.find((x) => x.key === 'stores')).toMatchObject({ ok: true });
     await col('service_heartbeats').updateOne({ _id: 'agent:aumeet' as never }, { $set: { at: new Date() } });
     expect((await runChecks(checks)).find((x) => x.key === 'agent')!.ok).toBe(true);
+
+    // The agent's AI configuration (fingerprint in its heartbeat) is compared with the server's: an agent from before
+    // fingerprints or one configured alike is fine; a difference names the setting, never its value.
+    const aiCheck = async () => (await runChecks(checks)).find((x) => x.key === 'ai-config')!;
+    expect((await aiCheck()).ok).toBe(true);
+    const { serverAiFingerprint } = await import('../src/ai/gemini.js');
+    const fp = serverAiFingerprint();
+    await col('service_heartbeats').updateOne({ _id: 'agent:aumeet' as never }, { $set: { aiConfig: fp } });
+    expect((await aiCheck()).ok).toBe(true);
+    await col('service_heartbeats').updateOne({ _id: 'agent:aumeet' as never }, { $set: { aiConfig: { ...fp, routing: 'x', parts: { ...fp.parts, AI_ROUTE_VISION: 'abc' } } } });
+    expect(await aiCheck()).toMatchObject({ ok: false, detail: expect.stringMatching(/^aumeet: AI_ROUTE_VISION\. The server reads server\/\.env/) });
+    const reg = await request(app).post('/api/auth/register').send({ email: 'ops@test.dev', name: 'Ops', password: 'password123' });
+    const r2 = await request(app).get('/api/health/details').set({ Authorization: `Bearer ${tokenFrom(reg)}` });
+    expect(r2.body.ai.agents).toEqual([expect.objectContaining({ agent: 'aumeet', differs: ['AI_ROUTE_VISION'] })]);
   });
 });
 

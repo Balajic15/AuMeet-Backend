@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { GEMINI_DEFAULTS } from '../../shared/ai/config.js';
 
 const Env = z.object({
   /** Only for AuMeet's own LiveKit rooms (main.ts, being removed); Maaya in Zoom (zoom/main.ts) does not use LiveKit. */
@@ -34,13 +35,10 @@ const Env = z.object({
   GOOGLE_API_KEY: z.string().min(1, 'GOOGLE_API_KEY is required'),
   // Where the AuMeet server is (Jira issues and screen recordings go through its internal API).
   AUMEET_API_URL: z.string().url().default('http://localhost:4000'),
-  // Fast models first: a live conversation needs ~1 s answers. Measured Nov 2026:
-  // 3.5-flash-lite ~1 s, 3-flash-preview ~1.3 s, 3.5-flash 10–100 s under load.
-  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
-  // Tried in order when the primary is overloaded (503), over quota (429) or too slow.
-  GEMINI_FALLBACK_MODELS: z.string().default('gemini-3-flash-preview,gemini-3.1-flash-lite'),
-  // Internal "thinking" before answering. 'minimal' keeps replies fast.
-  GEMINI_THINKING: z.enum(['minimal', 'low', 'off']).default('minimal'),
+  // Gemini models and thinking: defaults shared with the server (shared/ai/config.ts, with the measurements).
+  GEMINI_MODEL: z.string().default(GEMINI_DEFAULTS.model),
+  GEMINI_FALLBACK_MODELS: z.string().default(GEMINI_DEFAULTS.fallbackModels),
+  GEMINI_THINKING: z.enum(['minimal', 'low', 'off']).default(GEMINI_DEFAULTS.thinking),
   // Deadline per model attempt for spoken/chat replies before trying the next model. Google rejects
   // deadlines under 10 s, so values below that are raised to 10.
   VOICE_LLM_TIMEOUT_SECONDS: z.coerce.number().min(1).max(120).default(12),

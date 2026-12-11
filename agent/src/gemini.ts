@@ -29,9 +29,8 @@ export interface GeminiOptions {
 
 export const AGENT_GEMINI_DEFAULTS = { temperature: 0.1, timeoutMs: 20_000 } as const;
 
-export function parseModels(primary: string, fallbacks: string | undefined): string[] {
-  return [...new Set([primary, ...(fallbacks ?? '').split(',')].map((m) => m.trim()).filter(Boolean))];
-}
+/** GEMINI_MODEL then GEMINI_FALLBACK_MODELS, without repeats (shared with the server). */
+export { geminiModelList as parseModels } from '../../shared/ai/config.js';
 
 export function geminiStructured(o: GeminiOptions): StructuredCall {
   return sharedGeminiStructured({

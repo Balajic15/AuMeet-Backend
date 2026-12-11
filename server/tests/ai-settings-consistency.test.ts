@@ -8,6 +8,8 @@ import { tokenFrom } from './session.js';
 // web app, which shows what the server resolves).
 import { loadBehaviour } from '../../agent/src/behaviour.js';
 import { Behaviour, BEHAVIOUR_SCHEMA_VERSION, SEED } from '../../shared/behaviour/schema.js';
+import { agentAiSetup } from '../../agent/src/ai/setup.js';
+import { aiConfigFingerprint, fingerprintDifferences } from '../../shared/ai/config.js';
 
 vi.mock('../src/services/livekit.js', async (orig) => ({
   ...(await orig<typeof import('../src/services/livekit.js')>()),
@@ -186,6 +188,19 @@ describe('live updates (no restart)', () => {
     await request(app).put('/api/ai/behaviour').set(h.auth).send({ account: { replyLength: 'detailed' } }).expect(200);
     expect(pushedVersions(h.code)).toHaveLength(1);
     expect((await loadBehaviour(db() as never, h.code)).behaviour!.replyLength).toBe('detailed');
+  });
+});
+
+describe('the server and the agent read the same AI environment the same way', () => {
+  it('the same .env gives the same configuration fingerprint; a setting changed in one names that setting', async () => {
+    const { aiSetup } = await import('../src/ai/gemini.js');
+    const { env } = await import('../src/config/env.js');
+    const cfg = { GEMINI_MODEL: env.GEMINI_MODEL, GEMINI_FALLBACK_MODELS: env.GEMINI_FALLBACK_MODELS, GEMINI_THINKING: env.GEMINI_THINKING };
+    const e = { GOOGLE_API_KEY: 'k1', GROQ_API_KEY: 'g1', AI_PROVIDERS: 'groq,gemini', AI_ROUTE_VISION: 'gemini', GEMINI_MODELS_VISION: 'v1' };
+    const server = aiConfigFingerprint(aiSetup(e));
+    expect(aiConfigFingerprint(agentAiSetup(cfg, e))).toEqual(server);
+    expect(fingerprintDifferences(server, aiConfigFingerprint(agentAiSetup(cfg, { ...e, AI_ROUTE_VISION: 'groq' })))).toEqual(['AI_ROUTE_VISION']);
+    expect(fingerprintDifferences(server, aiConfigFingerprint(agentAiSetup({ ...cfg, GEMINI_THINKING: 'low' }, e)))).toEqual(['(thinking)']);
   });
 });
 

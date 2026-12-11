@@ -3,6 +3,7 @@ import { initializeLogger, log } from '@livekit/agents';
 import * as silero from '@livekit/agents-plugin-silero';
 import { config } from '../config.js';
 import { startHeartbeat } from '../heartbeat.js';
+import { agentAiConfig } from '../ai/setup.js';
 import { runMeeting } from '../meeting.js';
 import { skipLocalTurnDetector } from '../process-budget.js';
 import { botApi } from './api.js';
@@ -29,7 +30,9 @@ async function main(): Promise<void> {
   const api = botApi(cfg.AUMEET_API_URL, secret, botId);
 
   skipLocalTurnDetector(cfg.AGENT_LOCAL_TURN_DETECTOR);
-  void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME);
+  const ai = agentAiConfig(cfg);
+  for (const problem of ai.problems) logger.error(`AI configuration: ${problem}`);
+  void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME, { aiConfig: ai.fingerprint });
   // Loaded once, shared by every meeting this process runs.
   const vad = await silero.VAD.load({ minSpeechDuration: 250, minSilenceDuration: 500 });
 
