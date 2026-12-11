@@ -28,6 +28,7 @@ type Plain = Record<string, unknown>;
 const profiles = () => col<{ _id: string } & Plain>('ai_profiles');
 
 let warnedNewer = false;
+let warnedDamaged = false;
 /** A default profile written by a newer AuMeet (after a rollback): said once, with what to do. */
 function warnNewer(version: number | null): void {
   if (warnedNewer) return;
@@ -57,7 +58,9 @@ export async function ensureDefaultProfile(): Promise<void> {
   // ones, so they show up in the settings and can be changed).
   const filled = Behaviour.safeParse(mergeLayers(SEED, stored));
   if (!filled.success) {
-    logger.error({ issues: system.issues }, 'AI behaviour: the stored default profile is not valid – meetings use the seed until it is fixed');
+    // Once per process: defaultBehaviour() comes back here on every read while the profile stays damaged.
+    if (!warnedDamaged) logger.error({ issues: system.issues }, 'AI behaviour: the stored default profile is not valid – meetings use the seed until it is fixed');
+    warnedDamaged = true;
     return;
   }
   const missing = JSON.stringify(filled.data) !== JSON.stringify(stored);

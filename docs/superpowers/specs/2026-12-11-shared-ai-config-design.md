@@ -78,3 +78,24 @@ The same AI code exists more than once and has already drifted:
 
 First deploy rebuilds every image (`deploy.sh` builds all images anyway). No data migration. Rollback: the previous
 images ignore the stored `schemaVersion` field.
+
+## Build notes
+
+- **Finding zod from `shared/`.** Files outside a package have no `node_modules` above them. TypeScript (NodeNext)
+  reads them as ES modules and cannot use a directory in `paths`, so `paths` maps `zod` to
+  `./node_modules/zod/index.d.ts`. tsx follows the same mapping (that file re-exports the same modules as `index.js`,
+  checked: one zod instance). Vitest finds the app's zod by itself. Without `shared/package.json` (`"type": "module"`)
+  tsx loads `shared/` as CommonJS and gets a second zod: that file is required.
+- **Docker paths.** A relative import from `server/src/x/y.ts` to `../../../shared` compiles to the same relative path,
+  so the images put the app's output at `/app/dist` and the shared output at `/shared`. `/shared` finds modules through
+  a `/node_modules` link to `/app/node_modules`. Checked by copying both local builds into that layout and loading
+  them: one zod, the seed, the schema, the agent's `models/` folder. **Not checked: an actual `docker build`.** Docker
+  is not running on this machine.
+- **Agent folders.** `models/` and `spool/` were found relative to the compiled file. They are now found next to the
+  agent's `package.json` (`agent/src/appRoot.ts`), which works from `src/`, `dist/agent/src/` and `/app/dist`.
+- **Configuration channel.** The design said a header on internal calls. Built instead: the fingerprint rides in the
+  agent's existing one-minute heartbeat (`service_heartbeats`). It covers the LiveKit agent and the Zoom bot even
+  when they make no internal call, and the watchdog already reads that document.
+- **Found while doing this:** Gemini's default model names were also kept twice (`server/src/config/env.ts`,
+  `agent/src/config.ts`). They now live in `shared/ai/config.ts`. The server's status listed a task `recap` that no call
+  uses, and left out `brain` and `notes`. The task list is now one constant.
