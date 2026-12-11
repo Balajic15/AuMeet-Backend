@@ -7,6 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "memory:search-indexes": "tsx src/scripts/search-indexes.ts",
+    "gen:web-types": "tsx src/scripts/web-types.ts",
     "start": "node dist/server/src/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

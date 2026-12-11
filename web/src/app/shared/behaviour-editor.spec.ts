@@ -8,8 +8,10 @@ const base: Behaviour = {
   watchFor: { decisions: true, owners: true, disputes: true, goal: true, time: true, followUps: true, contradictions: true, risks: true },
   customInstructions: '', learnFromReactions: true, copilot: { enabled: true, minRelevance: 0.6, maxSuggestions: 4 },
   screen: { enabled: true, minIntervalSeconds: 20, maxPerTenMinutes: 12, changeThreshold: 0.08, maxSide: 1280 },
+  voice: { slowReplyMs: 2500, alertSlow: true, replyTimeoutMs: 15000, maxTurnWaitMs: 8000 },
+  memory: { enabled: true, reviewAfterDays: { decision: 180, commitment: 30, update: 30, dependency: 21, issue: 45 }, candidateThreads: 150, liveItems: 20, liveRefreshMinutes: 5 },
   limits: { minGapSeconds: 60, maxPerTenMinutes: 4, pauseMs: 1800, warmupSeconds: 20, repeatTopicMinutes: 15, minCheckSeconds: 8 },
-  engine: { contextLines: 30 },
+  engine: { analysisBatchLines: 4, analysisIdleSeconds: 12, analysisMinIntervalSeconds: 15, contextLines: 30 },
 };
 
 /** The providers the server has keys for (GET /api/ai/providers). */
@@ -22,7 +24,7 @@ beforeEach(() => {
 describe('AI behaviour editing', () => {
   it('saves only what differs from the layer below', () => {
     expect(behaviourDiff(base, base)).toEqual({});
-    const changed: Behaviour = { ...base, tone: 'casual', watchFor: { ...base.watchFor, time: false }, limits: { ...base.limits, minGapSeconds: 120 }, engine: { contextLines: 99 } };
+    const changed: Behaviour = { ...base, tone: 'casual', watchFor: { ...base.watchFor, time: false }, limits: { ...base.limits, minGapSeconds: 120 }, engine: { ...base.engine, contextLines: 99 } };
     expect(behaviourDiff(changed, base)).toEqual({ tone: 'casual', watchFor: { time: false }, limits: { minGapSeconds: 120 } });
     expect(behaviourDiff({ ...base, wakeWords: ['Au Meet', 'Oh Meet'] }, base)).toEqual({ wakeWords: ['Au Meet', 'Oh Meet'] });
   });
