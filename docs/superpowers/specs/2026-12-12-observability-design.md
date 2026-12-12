@@ -1,6 +1,6 @@
 # Observability with Grafana Cloud – design
 
-Status: proposed (2026-12-12). Owner decision: Grafana Cloud free tier; no monitoring stack on the 1.8 GB host;
+Status: in progress on branch `observability` (2026-12-12); see "Build notes" at the end for what changed from this plan. Owner decision: Grafana Cloud free tier; no monitoring stack on the 1.8 GB host;
 telemetry carries counts and timings only and can never disturb a meeting.
 
 ## Goal
@@ -158,3 +158,27 @@ Unset endpoint = telemetry off. The AI configuration fingerprint ignores these (
 
 Traces (decision 7), GraphQL (owner: not now), log shipping below warn level, a collector on the host, changing what
 the watchdog alerts on.
+
+## Build notes
+
+- **Variable names:** `AUMEET_OTLP_ENDPOINT`, `AUMEET_OTLP_AUTH` (full `Authorization` value), `AUMEET_OTLP_INTERVAL_MS`
+  – not `OTEL_EXPORTER_OTLP_*`. The SDK merges those standard variables into every OTLP exporter in the process,
+  including the one `@livekit/agents` starts for LiveKit Cloud when session recording is on, which would send the
+  Grafana credentials there.
+- **Private providers:** `@livekit/agents` records into the global OpenTelemetry providers (its traces can hold
+  conversation content). AuMeet's meter and logger providers are never registered globally, so nothing of LiveKit's
+  reaches Grafana. Package versions are pinned to the ones `@livekit/agents` 1.10.1 ships (API 1.9.1, SDK 2.12.1,
+  exporters 0.220.0): a newer API broke its peer ranges.
+- **Memory, measured** (compiled build, after GC): loading the SDK adds ~17 MB RSS to the server and to the worker,
+  ~0.7 MB to the agent and the Zoom bot (LiveKit already loads the same modules); recording 300 000 points and five
+  exports added ~3 MB more, no growth. Over the 15 MB target by ~2 MB in two processes (~34 MB of ~650 MB free on the
+  host). Kept for now; the instrumentation only talks to `shared/telemetry`, so a small own exporter can replace the
+  SDK without touching it.
+- **Where the agent starts it:** LiveKit runs each meeting in a job process, so telemetry starts in `prewarm` (each
+  job process) and flushes on job shutdown; every process has its own `service.instance.id` (host:pid) so processes
+  of one service never overwrite each other's counters.
+- **Memory answer path** labels are `cache` / `computed` (text/vector/fallback are not visible at that level).
+- **Logs:** server and worker send warn/error (production) through the allowlist. The agent logs through
+  LiveKit's logger and does not ship logs yet.
+- **Verified:** a local run sent metrics and a log to the owner's Grafana Cloud stack (service `aumeet-local-test`)
+  and both were accepted.
