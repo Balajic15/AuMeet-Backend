@@ -48,4 +48,28 @@ MONITOR_NOW=2026-12-09T17:18 bash "$script" sample
 printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bin/docker"
 MONITOR_NOW=2026-12-09T17:19 bash "$script" sample && grep -qP '^2026-12-09T17:19\thost:available' "$f" && ok "docker down: host lines still written" || bad "docker down"
 
+# Grafana push: off without the two files; with them, curl gets the header from the file (never on the command line)
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$CURL_ARGS"; cat > "$CURL_BODY"\n' > "$tmp/bin/curl"
+chmod +x "$tmp/bin/curl"
+export CURL_ARGS="$tmp/curl-args" CURL_BODY="$tmp/curl-body" MONITOR_OTLP_DIR="$tmp/otlp"
+cat > "$tmp/bin/docker" <<'D'
+#!/usr/bin/env bash
+printf '%s\n' 'aumeet-agent-1|2.20%|249.8MiB / 1.792GiB' 'aumeet-agent-2|1.00%|1.2GiB / 1.792GiB' 'aumeet-redis-cache-1|0.60%|5.305MiB / 192MiB'
+D
+MONITOR_NOW=2026-12-09T17:20 bash "$script" sample
+[ ! -f "$CURL_ARGS" ] && ok "push: nothing sent without ~/.aumeet-otlp" || bad "push sent without configuration"
+mkdir -p "$tmp/otlp" && echo 'http://plain.example/otlp' > "$tmp/otlp/endpoint" && echo 'Authorization: Basic c2VjcmV0' > "$tmp/otlp/headers"
+MONITOR_NOW=2026-12-09T17:21 bash "$script" sample
+[ ! -f "$CURL_ARGS" ] && ok "push: an http:// endpoint is refused (the header is a credential)" || bad "push to http"
+echo 'https://otlp.example/otlp' > "$tmp/otlp/endpoint"
+MONITOR_NOW=2026-12-09T17:22 bash "$script" sample || bad "sample with push exits 0"
+grep -qx 'https://otlp.example/otlp/v1/metrics' "$CURL_ARGS" && ok "push: posts to <endpoint>/v1/metrics" || bad "push url (got: $(cat "$CURL_ARGS" 2>/dev/null | tr '\n' ' '))"
+grep -qx "@$tmp/otlp/headers" "$CURL_ARGS" && ! grep -q 'c2VjcmV0' "$CURL_ARGS" && ok "push: credential read from the file, not on the command line" || bad "push header handling"
+body=$(cat "$CURL_BODY")
+echo "$body" | python -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null && ok "push: valid JSON" || bad "push body is not JSON: $body"
+echo "$body" | grep -q '"name":"aumeet_container_memory_bytes"' && echo "$body" | grep -q "\"asDouble\":$((1479 * 1048576)),\"timeUnixNano\":\"[0-9]*\",\"attributes\":\[{\"key\":\"container\",\"value\":{\"stringValue\":\"agent\"}}" && ok "push: container memory in bytes, two agents add up" || bad "push container memory: $body"
+echo "$body" | grep -q '"stringValue":"redis-cache"' && echo "$body" | grep -q '"name":"aumeet_host_swap_used_bytes"' && echo "$body" | grep -q '"stringValue":"host"' && ok "push: every container, host memory and swap, service host" || bad "push contents"
+printf '#!/usr/bin/env bash\nexit 7\n' > "$tmp/bin/curl"
+MONITOR_NOW=2026-12-09T17:23 bash "$script" sample && ok "push: a failing curl never fails the sample" || bad "failing curl failed the sample"
+
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

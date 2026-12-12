@@ -53,6 +53,11 @@ export const METRICS = {
   replies_total: { kind: 'counter', help: 'Replies Maaya started', labels: ['outcome'] },
   transcript_spool_lines: { kind: 'gauge', help: 'Transcript lines waiting on disk for the database', labels: [] },
   vision_frames_total: { kind: 'counter', help: 'Camera / screen pictures considered', labels: ['kind', 'result'] },
+
+  // ---- host: sent by deploy/monitor.sh (service "host"), listed here so every name lives in one place ----
+  container_memory_bytes: { kind: 'gauge', help: 'Memory per container (docker stats)', unit: 'By', labels: ['container'] },
+  container_cpu_ratio: { kind: 'gauge', help: 'CPU per container, 1 = one core (docker stats)', labels: ['container'] },
+  host_swap_used_bytes: { kind: 'gauge', help: 'Swap in use on the host', unit: 'By', labels: [] },
 } as const satisfies Record<string, MetricDef>;
 
 export type MetricName = keyof typeof METRICS;
