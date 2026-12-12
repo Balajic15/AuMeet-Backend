@@ -34,6 +34,7 @@ import { resumeAccountDeletions } from './services/account.js';
 import { recoverSpool } from './memory/spool.js';
 import { telemetry } from '../../shared/telemetry/telemetry.js';
 import { startAppTelemetry } from './telemetry.js';
+import { WorkerMetrics } from './services/workerMetrics.js';
 import { TranscriptLineModel } from './models/Insights.js';
 
 /** Redis key: when a scheduled job without its own record (retention) last finished. */
@@ -101,6 +102,7 @@ async function main() {
   // BullMQ itself only schedules the next occurrence.
   const redisClient = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 1 });
   // In the background: a slow backup store must not hold up the worker.
+  const metrics = new WorkerMetrics(queue, redisClient);
   void catchUpMissedRuns(queue, redisClient, backupOpts).catch((err) => logger.warn({ err }, 'catching up missed scheduled jobs failed'));
 
   const worker = new Worker(
@@ -130,6 +132,7 @@ async function main() {
         const pruned = await pruneBackups(storage, env.BACKUP_RETENTION_DAYS);
         const docs = Object.values(manifest.stores).reduce((a, st) => a + Object.values(st.collections).reduce((x, y) => x + y, 0), 0);
         logger.info({ day: manifest.day, stores: Object.keys(manifest.stores).length, docs, ms: manifest.ms, pruned }, 'backup done');
+        await metrics.backupSucceeded();
         return { day: manifest.day, docs, pruned };
       }
       if (job.name === 'budgets') {
@@ -228,13 +231,18 @@ async function main() {
   );
 
   worker.on('failed', (job, err) => {
+    metrics.job(job, 'failed');
     logger.error({ err, job: job?.name, jobId: job?.id }, 'job failed');
     // Alert once retries are used up (a job that will be retried is not a failure yet).
     if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
       void raiseAlert(`job:${job.name}`, `Background job "${job.name}" failed`, `${err?.message ?? err}${job.id ? `\njob ${job.id}` : ''}`).catch(() => {});
     }
   });
-  worker.on('completed', (job) => void resolveAlert(`job:${job.name}`).catch(() => {}));
+  worker.on('completed', (job) => {
+    metrics.job(job, 'ok');
+    void resolveAlert(`job:${job.name}`).catch(() => {});
+  });
+  metrics.start();
 
   // Watchdog (independent of the queue, so it still runs when Redis has trouble): API, stores, agent, Redis.
   const checks = [
@@ -285,6 +293,7 @@ async function main() {
     stopping = true;
     clearInterval(watchdog);
     clearInterval(aliveTimer);
+    metrics.stop();
     logger.info('stopping: no new jobs; the running one finishes first');
     // The running job first (it may still use Redis and the databases), then the connections.
     await worker.close();
