@@ -1,4 +1,6 @@
 import type { VAD } from '@livekit/agents';
+import { meetingFinished, trackMeeting } from '../meetingMetrics.js';
+import { telemetry } from '../../../shared/telemetry/telemetry.js';
 import type { MeetingRoom } from '../room/types.js';
 import { FAREWELL_MAX_MS, ZoomRoom } from '../room/zoom.js';
 import { joinConfig, type BotApi, type StatusReport, type ZoomJob } from './api.js';
@@ -103,27 +105,33 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
     if (e.event === 'log') return d.log(`zoom: ${e.msg}`, { level: e.level });
     // Every step of the join is in the log: where she got stuck is the first question when she does.
     if (e.event === 'auth' || e.event === 'status') d.log(`zoom ${e.event}`, { code: job.code, ...e });
+    if (e.event === 'auth' && !e.ok) telemetry().count('zoom_joins_total', { outcome: 'auth_failed' });
     if (e.event === 'auth' && !e.ok) return leave({ status: 'failed', error: `Zoom refused the app's credentials (code ${e.code})` }, 'auth failed');
     if (e.event !== 'status') return;
     if (inMeeting && e.status !== 'ended' && e.status !== 'failed') return;
     if (e.status === 'waiting_host' || e.status === 'waiting_room' || e.status === 'waiting_permission') enter(e.status);
     else if (e.status === 'in_meeting') {
+      if (!inMeeting) telemetry().count('zoom_joins_total', { outcome: 'joined' });
       inMeeting = true;
       enter('in_meeting');
     } else if (e.status === 'ended') result ??= { status: 'ended' };
     else if (e.status === 'failed') {
+      if (!inMeeting) telemetry().count('zoom_joins_total', { outcome: 'failed' });
       result ??= { status: 'failed', error: (e.reason && REASONS[e.reason]) || e.reason || `Could not join the Zoom call (code ${e.code ?? '?'})` };
     }
   });
 
   const joinTimer = setTimeout(() => {
-    if (!inMeeting) leave({ status: 'failed', error: REASONS['timeout'] }, 'not let in within the join timeout');
+    if (!inMeeting) {
+      telemetry().count('zoom_joins_total', { outcome: 'not_admitted' });
+      leave({ status: 'failed', error: REASONS['timeout'] }, 'not let in within the join timeout');
+    }
   }, joinTimeoutMs);
   timers.push(joinTimer);
 
   const done = (async (): Promise<ZoomSessionResult> => {
     try {
-      await d.runMeeting(room, d.vad);
+      await trackMeeting(() => d.runMeeting(room, d.vad));
     } catch (err) {
       leave({ status: 'failed', error: `Maaya could not start: ${err instanceof Error ? err.message : String(err)}` }, 'meeting failed to start');
     }
@@ -138,6 +146,7 @@ export function runZoomSession(job: ZoomJob, d: ZoomSessionDeps): RunningZoomSes
     } catch (err) {
       d.log('could not report the end', { err: String(err) });
     }
+    meetingFinished('zoom', r.status);
     d.log('Zoom session finished', { code: job.code, ...r });
     return r;
   });

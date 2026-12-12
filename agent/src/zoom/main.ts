@@ -1,4 +1,6 @@
 import { hostname } from 'node:os';
+import { registerMeetingGauge } from '../meetingMetrics.js';
+import { startAppTelemetry } from '../telemetry.js';
 import { initializeLogger, log } from '@livekit/agents';
 import * as silero from '@livekit/agents-plugin-silero';
 import { config } from '../config.js';
@@ -33,6 +35,8 @@ async function main(): Promise<void> {
   const ai = agentAiConfig(cfg);
   for (const problem of ai.problems) logger.error(`AI configuration: ${problem}`);
   void startHeartbeat(cfg.MONGODB_URI, cfg.AGENT_NAME, { aiConfig: ai.fingerprint });
+  await startAppTelemetry('maaya', (m) => logger.warn(m));
+  registerMeetingGauge();
   startAliveFile();
   // Loaded once, shared by every meeting this process runs.
   const vad = await silero.VAD.load({ minSpeechDuration: 250, minSilenceDuration: 500 });

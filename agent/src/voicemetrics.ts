@@ -1,3 +1,5 @@
+import { telemetry } from '../../shared/telemetry/telemetry.js';
+
 /*
  * How the AI's voice feels in a meeting, measured rather than guessed:
  *  - response time: from the moment the person stopped talking (voice activity end) to the AI's voice starting,
@@ -169,6 +171,7 @@ export class VoiceMeter {
     this.speaking.add(identity);
     if (this.agentSpeakingSince !== null) {
       this.interruptedAfter.push(this.now() - this.agentSpeakingSince);
+      telemetry().count('replies_total', { outcome: 'interrupted' });
       this.dirty = true;
     }
   }
@@ -189,6 +192,7 @@ export class VoiceMeter {
   replyRequested(trigger: string, to?: string): void {
     if (this.pending && this.agentSpeakingSince === null) {
       this.abandoned++;
+      telemetry().count('replies_total', { outcome: 'abandoned' });
       this.dirty = true;
     }
     // Still talking by voice activity: the end of THIS utterance is what the reply answers (it comes next).
@@ -217,6 +221,10 @@ export class VoiceMeter {
       const sample: VoiceSample = { totalMs: t - p.speechEndAt, decideMs, speakMs: t - Math.max(p.requestedAt, p.speechEndAt), llmMs: p.llmMs, ttsMs: p.ttsMs, sttMs, trigger: p.trigger, at: t };
       this.samples.push(sample);
       this.lastSample = sample;
+      // Telemetry: the same numbers, as timings without content (live voice vs the text model + voice pipeline).
+      telemetry().observe('first_audio_seconds', sample.totalMs / 1000, { path: p.ttsMs != null ? 'pipeline' : 'live' });
+      if (sttMs != null) telemetry().observe('stt_final_seconds', sttMs / 1000);
+      telemetry().count('replies_total', { outcome: 'spoken' });
       if (this.samples.length > this.maxSamples) this.samples.shift();
       const limit = this.opts.slowMs?.() ?? null;
       if (limit && sample.totalMs > limit) {
@@ -243,6 +251,7 @@ export class VoiceMeter {
   replyCancelled(): void {
     if (this.pending && this.agentSpeakingSince === null) {
       this.abandoned++;
+      telemetry().count('replies_total', { outcome: 'abandoned' });
       this.pending = null;
       this.dirty = true;
     }

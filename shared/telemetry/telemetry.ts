@@ -12,6 +12,7 @@
  *  - labels only from the catalog, values short tokens (no spaces): never ids, names, text or messages;
  *  - nothing waits on telemetry and nothing it does throws into the caller; a failed export is dropped and counted.
  */
+import { hostname } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { METRICS, type CounterName, type GaugeName, type HistogramName, type LabelsOf, type MetricName } from './catalog.js';
 
@@ -175,7 +176,14 @@ class OtlpTelemetry implements Telemetry {
 
   constructor(sdk: OtelSdk, target: { endpoint: string; auth: string }, private readonly o: TelemetryOptions) {
     const headers = { Authorization: target.auth };
-    const resource = sdk.resourceFromAttributes({ 'service.name': o.service, 'service.namespace': 'aumeet', ...(o.version ? { 'service.version': o.version } : {}) });
+    // One instance per process: several processes of one service (LiveKit job processes) must not overwrite each
+    // other's counters. A container id or pid is not personal data.
+    const resource = sdk.resourceFromAttributes({
+      'service.name': o.service,
+      'service.namespace': 'aumeet',
+      'service.instance.id': `${hostname()}:${process.pid}`,
+      ...(o.version ? { 'service.version': o.version } : {}),
+    });
     const metricExporter = this.counted(new sdk.OTLPMetricExporter({ url: `${target.endpoint}/v1/metrics`, headers, timeoutMillis: 5000 }), 'metrics');
     const interval = Math.max(10_000, Number(o.env.AUMEET_OTLP_INTERVAL_MS) || 60_000);
     const meterProvider = new sdk.MeterProvider({

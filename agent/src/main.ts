@@ -1,4 +1,7 @@
 import { fileURLToPath } from 'node:url';
+import { meetingFinished, registerMeetingGauge, trackMeeting } from './meetingMetrics.js';
+import { startAppTelemetry } from './telemetry.js';
+import { telemetry } from '../../shared/telemetry/telemetry.js';
 import { ServerOptions, cli, defineAgent, type JobContext, type JobProcess, type JobRequest, type VAD } from '@livekit/agents';
 import * as silero from '@livekit/agents-plugin-silero';
 import { AGENT_DISPLAY_NAME, config, tileName } from './config.js';
@@ -20,6 +23,9 @@ interface ProcData extends Record<string, unknown> {
 export default defineAgent<ProcData>({
   // Load the voice-activity model once per worker process, not per meeting.
   prewarm: async (proc: JobProcess<ProcData>) => {
+    // Meetings run in these job processes (not the main one), so telemetry starts here.
+    await startAppTelemetry('agent', (m) => console.error(m));
+    registerMeetingGauge();
     proc.userData.vad = await silero.VAD.load({
       // Ignore coughs and short "mm-hm"s so they don't cut the AI off.
       minSpeechDuration: 250,
@@ -28,7 +34,16 @@ export default defineAgent<ProcData>({
   },
 
   entry: async (ctx: JobContext<ProcData>) => {
-    await runMeeting(new LiveKitRoom(ctx), ctx.proc.userData.vad);
+    ctx.addShutdownCallback(() => telemetry().flush());
+    let outcome = 'ended';
+    try {
+      await trackMeeting(() => runMeeting(new LiveKitRoom(ctx), ctx.proc.userData.vad));
+    } catch (err) {
+      outcome = 'failed';
+      throw err;
+    } finally {
+      meetingFinished('livekit', outcome);
+    }
   },
 });
 
