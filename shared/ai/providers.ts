@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { classify, KeyPool, retryAfterMs, type ErrorKind, type UsageEvent } from './pool.js';
+import { telemetry } from '../telemetry/telemetry.js';
 
 /*
  * Several AI providers behind one structured-call interface.
@@ -305,6 +306,8 @@ export class ProviderRouter {
         h.consecutiveFailures = 0;
         h.openUntil = 0;
         h.lastOkAt = new Date(this.now()).toISOString();
+        telemetry().count('ai_calls_total', { provider: name, task: opts.task ?? 'default', outcome: i > 0 ? 'ok_fallback' : 'ok' });
+        telemetry().observe('ai_call_seconds', ms / 1000, { provider: name, task: opts.task ?? 'default' });
         if (i > 0) {
           h.fallbacksServed++;
           this.log?.('AI call served by a fallback provider', { task: opts.task ?? 'default', provider: name, failed: tryList.slice(0, i) });
@@ -317,6 +320,7 @@ export class ProviderRouter {
         h.consecutiveFailures++;
         h.lastError = { at: new Date(this.now()).toISOString(), kind: err instanceof ProviderError ? classifyStatus(err.status, err.message) : classify(err), message: String((err as Error)?.message ?? err).slice(0, 300) };
         if (h.consecutiveFailures >= OPEN_AFTER) h.openUntil = this.now() + OPEN_MS;
+        telemetry().count('ai_calls_total', { provider: name, task: opts.task ?? 'default', outcome: h.lastError.kind });
         this.log?.('AI provider failed', { task: opts.task ?? 'default', provider: name, kind: h.lastError.kind, next: tryList[i + 1] ?? null });
       }
     }

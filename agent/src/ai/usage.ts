@@ -1,4 +1,5 @@
 import type { Db } from 'mongodb';
+import { countAiTokens } from '../../../shared/telemetry/ai.js';
 import { log } from '@livekit/agents';
 import type { UsageEvent } from '../../../shared/ai/pool.js';
 
@@ -38,6 +39,7 @@ export class UsageMeter {
   }
 
   add(u: UsageEvent & { provider?: string }): void {
+    countAiTokens(u);
     const day = new Date().toISOString().slice(0, 10);
     const k = [day, u.task, u.model, u.keyId, this.hostId ?? '', u.provider ?? 'gemini'].join('|');
     const b = this.buckets.get(k) ?? { calls: 0, failures: 0, inputTokens: 0, outputTokens: 0, ms: 0, errors: {} };

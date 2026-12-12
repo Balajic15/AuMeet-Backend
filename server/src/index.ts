@@ -5,10 +5,13 @@ import { logger } from './logger.js';
 import { ensureDefaultProfile } from './services/aiBehaviour.js';
 import { aiSetup } from './ai/gemini.js';
 import { checkAiEnv } from '../../shared/ai/config.js';
+import { telemetry } from '../../shared/telemetry/telemetry.js';
+import { startAppTelemetry } from './telemetry.js';
 import { ensureLearningPolicy } from './services/feedback.js';
 import { ensureMemoryIndexesInBackground } from './memory/indexes.js';
 
 async function main() {
+  await startAppTelemetry('server', (m) => logger.warn(m));
   await connectDb(env.MONGODB_URI);
   // Mistakes in the AI settings that would otherwise be skipped silently (variable names only, never values).
   for (const problem of checkAiEnv(aiSetup())) logger.error(`AI configuration: ${problem}`);
@@ -23,6 +26,7 @@ async function main() {
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down…`);
     server.close(async () => {
+      await telemetry().flush();
       await disconnectDb();
       process.exit(0);
     });

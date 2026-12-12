@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { col, connectionFor } from '../db/stores.js';
 import { currentUsageHost } from './usageContext.js';
+import { countAiTokens } from '../../../shared/telemetry/ai.js';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
@@ -109,6 +110,7 @@ export function geminiClient(opts: {
 
 /** Same collection and shape as the agent's (agent/src/ai/usage.ts), source "server". */
 function recordUsage(u: UsageEvent & { provider?: string }): void {
+  countAiTokens(u);
   if (connectionFor('ai_usage').readyState !== 1) return;
   const day = new Date().toISOString().slice(0, 10);
   void col('ai_usage')

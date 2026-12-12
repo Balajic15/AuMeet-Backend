@@ -32,6 +32,8 @@ import { hostMemoryCheck, jobBacklogCheck } from './services/resourceChecks.js';
 import { storeHealth } from './db/stores.js';
 import { resumeAccountDeletions } from './services/account.js';
 import { recoverSpool } from './memory/spool.js';
+import { telemetry } from '../../shared/telemetry/telemetry.js';
+import { startAppTelemetry } from './telemetry.js';
 import { TranscriptLineModel } from './models/Insights.js';
 
 /** Redis key: when a scheduled job without its own record (retention) last finished. */
@@ -69,6 +71,7 @@ async function main() {
   if (!env.REDIS_URL) throw new Error('REDIS_URL is required for the worker');
   if (!env.GOOGLE_API_KEY) throw new Error('GOOGLE_API_KEY is required for the worker');
 
+  await startAppTelemetry('worker', (m) => logger.warn(m));
   await connectDb(env.MONGODB_URI);
   const ai = getAi();
   const queue = createMemoryQueue(env.REDIS_URL);
@@ -287,6 +290,7 @@ async function main() {
     await worker.close();
     redisClient.disconnect();
     await queue.close();
+    await telemetry().flush();
     await disconnectDb();
     process.exit(0);
   };

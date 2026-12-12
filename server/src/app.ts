@@ -1,4 +1,5 @@
 import express from 'express';
+import { httpMetrics } from './httpMetrics.js';
 import cors from 'cors';
 import { startUsageContext } from './ai/usageContext.js';
 import { storeHealth } from './db/stores.js';
@@ -54,6 +55,7 @@ export function createApp() {
       customLogLevel: (_req, res, err) => (err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
     }),
   );
+  app.use(httpMetrics);
   app.use(helmet());
   app.use(cors({ origin: env.corsOrigins, credentials: true }));
   // Temporarily banned sources are refused before anything else; every API request counts against its IP limit.
