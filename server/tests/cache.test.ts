@@ -4,6 +4,8 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import type { z } from 'zod';
 import { normalizeVector, type AiClient } from '../src/ai/gemini.js';
 import { answerFromMeetings } from '../src/memory/answer.js';
+import { recordTelemetry } from '../../shared/telemetry/testing.js';
+import { setTelemetry } from '../../shared/telemetry/telemetry.js';
 import { dataVersion, memoryCache, newMemoryCache, scopeKey, type SharedStore } from '../src/memory/cache.js';
 import { MeetingInsightModel } from '../src/models/Insights.js';
 import { KnowledgeModel } from '../src/models/Knowledge.js';
@@ -54,6 +56,7 @@ const now = new Date('2026-11-29T10:00:00Z');
 
 describe('memory cache', () => {
   it('a repeated question is served from the cache: no model calls, far less database work', async () => {
+    const tel = recordTelemetry();
     const first = await answerFromMeetings(ai, orgA, 'What did we decide in the kickoff?', { now });
     const callsAfterFirst = modelCalls;
     expect(first.cached).toBeUndefined();
@@ -69,6 +72,10 @@ describe('memory cache', () => {
     expect(ops).toBeLessThanOrEqual(2); // only the version check (two aggregates)
     expect(memoryCache.stats()).toMatchObject({ hits: 1, misses: 3 }); // answer + catalog + evidence built once
     console.log(`cache hit: ${hitMs.toFixed(1)} ms, ${ops} DB operations`);
+    // Telemetry: both answers counted, timed by path (computed, then cache); nothing about the question or meeting.
+    expect(tel.points.filter((p) => p.name === 'memory_answer_seconds').map((p) => p.labels.path)).toEqual(['computed', 'cache']);
+    expect(tel.sum('memory_answers_total')).toBe(2);
+    setTelemetry(null);
   });
 
   it('a correction of the meeting notes invalidates the cached answer', async () => {

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { telemetry } from '../../../shared/telemetry/telemetry.js';
 import { z } from 'zod';
 import type { AiClient } from '../ai/gemini.js';
 import { fence, UNTRUSTED_RULES } from '../ai/untrusted.js';
@@ -174,6 +175,25 @@ export async function answerFromMeetings(
   scope: AccessScope,
   question: string,
   opts: { now?: Date; currentCode?: string; ledger?: boolean; asker?: string } = {},
+): Promise<MeetingAnswer> {
+  const started = performance.now();
+  try {
+    const out = await answerFromMeetingsTimed(ai, scope, question, opts);
+    const path = out.cached ? 'cache' : 'computed';
+    telemetry().count('memory_answers_total', { outcome: out.found ? 'answered' : 'nothing_found' });
+    telemetry().observe('memory_answer_seconds', (performance.now() - started) / 1000, { path });
+    return out;
+  } catch (err) {
+    telemetry().count('memory_answers_total', { outcome: 'failed' });
+    throw err;
+  }
+}
+
+async function answerFromMeetingsTimed(
+  ai: AiClient,
+  scope: AccessScope,
+  question: string,
+  opts: { now?: Date; currentCode?: string; ledger?: boolean; asker?: string },
 ): Promise<MeetingAnswer> {
   const now = opts.now ?? new Date();
   // One cheap version read; every cached piece below is only used if it was built from exactly this data.

@@ -1,4 +1,5 @@
 import { logger } from '../logger.js';
+import { telemetry } from '../../../shared/telemetry/telemetry.js';
 import { MeetingModel, type MeetingDoc, type ZoomBotStatus } from '../models/Meeting.js';
 import { IssueDraftModel } from '../models/IssueDraft.js';
 import { UserModel } from '../models/User.js';
@@ -149,6 +150,7 @@ export async function bridgeParticipantToken(code: string, botId: string, partic
  * (an AuMeet room gets that from the LiveKit webhook).
  */
 export async function reportZoomStatus(code: string, botId: string, status: BotReport, error?: string): Promise<LiveState | null> {
+  telemetry().count('zoom_bot_reports_total', { status });
   const m = await activeMeeting(code, botId);
   if (!m) return null;
   const leave = m.zoom?.bot?.status === 'leaving';
