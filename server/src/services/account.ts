@@ -72,6 +72,8 @@ async function removeAccountData(userId: string, codes: string[], hosted: Array<
     // Connected Gmail / Calendar / Jira / Linear / Asana credentials.
     col('integrations').deleteMany({ userId: String(userId) }),
     col('follow_actions').deleteMany({ $or: [{ hostId: String(userId) }, { meetingCode: { $in: codes } }] }),
+    // Agent tasks: their history holds meeting-derived evidence.
+    col('agent_runs').deleteMany({ ownerId: String(userId) }),
     deleteRecordings({ meetingCode: { $in: codes } }),
     MeetingDocumentModel.deleteMany({ meetingCode: { $in: codes } }),
     // Organisational memory built from these meetings, and Jira drafts with their evidence files.

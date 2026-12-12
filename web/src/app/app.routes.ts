@@ -72,6 +72,12 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/memory/memory-page').then((m) => m.MemoryPage),
   },
   {
+    path: 'tasks',
+    canActivate: [authGuard],
+    title: 'Tasks · AuMeet',
+    loadComponent: () => import('./pages/tasks/tasks-page').then((m) => m.TasksPage),
+  },
+  {
     path: 'analytics',
     canActivate: [authGuard, adminGuard],
     title: 'Analytics · AuMeet',

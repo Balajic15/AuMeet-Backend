@@ -121,6 +121,9 @@ const ACTIONS: Record<string, string> = {
   'PATCH /api/integrations/:provider': 'integration.switched',
   'DELETE /api/integrations/:provider': 'integration.disconnected',
   'PUT /api/ai/budget': 'ai.budget_changed',
+  'POST /api/agents/runs': 'agent.task_started',
+  'POST /api/agents/runs/:id/cancel': 'agent.task_cancelled',
+  'POST /api/agents/runs/:id/steps/:stepId/decision': 'agent.action_decided',
 };
 
 /** Body keys whose VALUES are safe and useful to keep (statuses, switches); other keys are listed by name only. */

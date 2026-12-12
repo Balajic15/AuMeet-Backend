@@ -129,6 +129,7 @@ export class AppNav {
   protected readonly links = computed(() => [
     { path: '/', label: 'Home', exact: true },
     { path: '/meetings', label: 'Meetings', exact: false },
+    { path: '/tasks', label: 'Tasks', exact: false },
     ...(this.isAdmin() ? [{ path: '/analytics', label: 'Analytics', exact: false }] : []),
   ]);
 

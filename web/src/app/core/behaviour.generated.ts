@@ -130,6 +130,15 @@ export interface Behaviour {
     /** whole number 5–200 */
     contextLines: number;
   };
+  tasks?: {
+    enabled: boolean;
+    /** whole number 1–12 */
+    maxSteps: number;
+    /** whole number 1–12 */
+    maxToolCallsPerStep: number;
+    /** whole number 0–500 */
+    maxRunsPerDay: number;
+  };
 }
 
 /** An account or meeting layer: any subset of the settings (engine tuning stays system-wide). */

@@ -68,7 +68,7 @@ async function user(email: string, name: string) {
 function routes(): Array<{ method: 'get' | 'post' | 'patch' | 'put' | 'delete'; path: string }> {
   const mounts: Record<string, string> = {
     'auth.ts': '/api/auth', 'meetings.ts': '/api/meetings', 'memory.ts': '/api/memory', 'ai.ts': '/api/ai',
-    'analytics.ts': '/api/analytics', 'integrations.ts': '/api/integrations',
+    'analytics.ts': '/api/analytics', 'integrations.ts': '/api/integrations', 'agents.ts': '/api/agents',
   };
   const out: Array<{ method: 'get' | 'post' | 'patch' | 'put' | 'delete'; path: string }> = [];
   for (const [file, prefix] of Object.entries(mounts)) {
@@ -85,7 +85,7 @@ describe('a signed-in stranger and someone else\'s data', () => {
     const code = (await request(app).post('/api/meetings').set(hana.auth).send({ title: 'Board meeting' })).body.meeting.code as string;
     await request(app).post('/api/meetings').set(bob.auth).send({ title: "Bob's own" });
     const past = new Date(Date.now() - 3 * 86_400_000);
-    const ids = { draft: new mongoose.Types.ObjectId(), rec: new mongoose.Types.ObjectId(), doc: new mongoose.Types.ObjectId(), action: new mongoose.Types.ObjectId(), corr: new mongoose.Types.ObjectId() };
+    const ids = { draft: new mongoose.Types.ObjectId(), rec: new mongoose.Types.ObjectId(), doc: new mongoose.Types.ObjectId(), action: new mongoose.Types.ObjectId(), corr: new mongoose.Types.ObjectId(), run: new mongoose.Types.ObjectId() };
     await db().collection('meeting_insights').insertOne({
       sessionId: 'sA', meetingCode: code, title: 'Board meeting', startedAt: past, endedAt: past, updatedAt: past, participantUserIds: [hana.id],
       insights: {
@@ -109,6 +109,12 @@ describe('a signed-in stranger and someone else\'s data', () => {
     await db().collection('recordings').insertOne({ _id: ids.rec, meetingCode: code, sessionId: 'sA', status: 'complete', key: `rec/${MARK}.mp4`, startedAt: past, endedAt: past });
     await db().collection('follow_actions').insertOne({ _id: ids.action, hostId: hana.id, meetingCode: code, sessionId: 'sA', kind: 'email', status: 'proposed', title: `Action ${MARK}`, body: MARK, createdAt: past });
     await db().collection('ai_corrections').insertOne({ _id: ids.corr, hostId: hana.id, meetingCode: code, excerpt: MARK, createdAt: past });
+    await db().collection('agent_runs').insertOne({
+      _id: ids.run, ownerId: hana.id, goal: `Goal ${MARK}`, status: 'waiting_approval', plan: { summary: MARK, cannotDo: '' }, evidence: [{ ref: 'E1', kind: 'task', label: MARK, excerpt: MARK }],
+      steps: [{ id: 's1', agent: 'project_manager', title: MARK, instruction: MARK, status: 'waiting_approval', toolCalls: [], result: '', citations: [], unsupported: false,
+        approval: { tool: 'create_issue', status: 'pending', input: { provider: 'jira', title: MARK }, preview: [MARK], fingerprint: 'a'.repeat(32), requestedAt: past } }],
+      createdAt: past, updatedAt: past,
+    });
     await db().collection('integrations').insertOne({ userId: hana.id, provider: 'jira', status: 'connected', account: `${MARK}@acme.dev`, enabled: true, config: { site: 'acme.atlassian.net', projectKey: 'SHOP' } });
 
     const snapshot = async () => {
@@ -128,6 +134,7 @@ describe('a signed-in stranger and someone else\'s data', () => {
         action: strip(await db().collection('follow_actions').findOne({ _id: ids.action })),
         integration: strip(await db().collection('integrations').findOne({ userId: hana.id })),
         hana: await db().collection('users').countDocuments({ email: 'hana@test.dev' }),
+        run: strip(await db().collection('agent_runs').findOne({ _id: ids.run })),
       };
     };
     const before = await snapshot();
@@ -137,10 +144,10 @@ describe('a signed-in stranger and someone else\'s data', () => {
 
     const params: Record<string, string> = {
       code, sessionId: 'sA', itemId: 't1', kind: 'tasks', taskId: 't1', actionId: String(ids.action), requestId: 'r1', identity: `user:${hana.id}`,
-      docId: String(ids.doc), aid: 'att1', threadId: 'k1', provider: 'jira',
+      docId: String(ids.doc), aid: 'att1', threadId: 'k1', provider: 'jira', stepId: 's1',
     };
     const idFor = (path: string) =>
-      path.includes('/issues/') ? String(ids.draft) : path.includes('/recordings/') ? String(ids.rec) : path.includes('/corrections/') ? String(ids.corr) : String(ids.action);
+      path.includes('/issues/') ? String(ids.draft) : path.includes('/recordings/') ? String(ids.rec) : path.includes('/corrections/') ? String(ids.corr) : path.startsWith('/api/agents/') ? String(ids.run) : String(ids.action);
     const leaks: string[] = [];
     const tried: string[] = [];
     for (const r of routes()) {
@@ -151,7 +158,7 @@ describe('a signed-in stranger and someone else\'s data', () => {
         const u = itemId ? url.replace('/t1', `/${itemId}`) : url;
         // A fresh session each time: some routes (logout, logout everywhere, password) end Bob's sessions.
         const login = await request(app).post('/api/auth/login').send({ email: 'bob@test.dev', password: 'password123' });
-        const res = await request(app)[r.method](u).set({ Authorization: `Bearer ${tokenFrom(login)}` }).send({ status: 'done', title: 'x', name: 'x', question: 'What did the board decide?', previewHash: 'x' });
+        const res = await request(app)[r.method](u).set({ Authorization: `Bearer ${tokenFrom(login)}` }).send({ status: 'done', title: 'x', name: 'x', question: 'What did the board decide?', previewHash: 'x', decision: 'approve', fingerprint: 'a'.repeat(32) });
         tried.push(`${r.method.toUpperCase()} ${u} → ${res.status}`);
         const body = `${res.text ?? ''}${JSON.stringify(res.headers)}`;
         if (body.includes(MARK)) leaks.push(`${r.method.toUpperCase()} ${r.path} → ${res.status}: ${body.slice(body.indexOf(MARK) - 80, body.indexOf(MARK) + 20)}`);
@@ -162,7 +169,7 @@ describe('a signed-in stranger and someone else\'s data', () => {
     // Control: the owner does see her data through the same routes (so "no leak" is not "nothing there").
     const own = [
       `/api/meetings/${code}/insights`, `/api/meetings/${code}/insights/sA/transcript`, `/api/meetings/${code}/issues`,
-      `/api/meetings/${code}/issues/${ids.draft}/attachments/att1`, `/api/memory/knowledge/k1`,
+      `/api/meetings/${code}/issues/${ids.draft}/attachments/att1`, `/api/memory/knowledge/k1`, `/api/agents/runs/${ids.run}`,
     ];
     for (const u of own) {
       const res = await request(app).get(u).set(hana.auth);

@@ -18,6 +18,7 @@ export async function purgeOldContent(days: number, now = new Date()) {
     deleteRecordings({ startedAt: { $lt: cutoff }, status: { $ne: 'active' } }),
     col('ai_corrections').deleteMany({ at: { $lt: cutoff } }),
     col('follow_actions').deleteMany({ createdAt: { $lt: cutoff } }),
+    col('agent_runs').deleteMany({ createdAt: { $lt: cutoff } }),
     KnowledgeModel.deleteMany({ validFrom: { $lt: cutoff } }),
     col('issue_attachments').deleteMany({ createdAt: { $lt: cutoff } }),
   ]);

@@ -79,5 +79,11 @@
     "analysisIdleSeconds": 12,
     "analysisMinIntervalSeconds": 15,
     "contextLines": 30
+  },
+  "tasks": {
+    "enabled": true,
+    "maxSteps": 5,
+    "maxToolCallsPerStep": 4,
+    "maxRunsPerDay": 20
   }
 }

@@ -13,7 +13,7 @@ import { KNOWN_PROVIDERS, providerId } from './registry.js';
  */
 
 /** Every task a model call names (AI_ROUTE_<TASK>, GEMINI_MODELS_<TASK>, <ID>_MODELS_<TASK>). */
-export const AI_TASKS = ['default', 'brain', 'copilot', 'jira', 'memory', 'notes', 'router', 'vision', 'voice'] as const;
+export const AI_TASKS = ['default', 'agents', 'brain', 'copilot', 'jira', 'memory', 'notes', 'router', 'vision', 'voice'] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 /** Tasks only the agent has (the spoken-reply fallback); left out when the two apps are compared. */
 const AGENT_ONLY_TASKS: readonly string[] = ['voice'];

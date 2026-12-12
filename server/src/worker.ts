@@ -35,6 +35,7 @@ import { recoverSpool } from './memory/spool.js';
 import { telemetry } from '../../shared/telemetry/telemetry.js';
 import { startAppTelemetry } from './telemetry.js';
 import { WorkerMetrics } from './services/workerMetrics.js';
+import { advanceRun, enqueueRun, failRun, staleRuns } from './agents/runner.js';
 import { TranscriptLineModel } from './models/Insights.js';
 
 /** Redis key: when a scheduled job without its own record (retention) last finished. */
@@ -158,6 +159,8 @@ async function main() {
         if (abandoned.length) logger.warn({ sessions: abandoned }, 'sessions closed by the sweep (agent gone, no end signal)');
         const ids = await findSessionsToProcess();
         for (const id of ids) await enqueueSession(queue, id);
+        // Agent tasks whose job was lost (Redis down when queued, a worker that died): queued again.
+        for (const runId of await staleRuns().catch(() => [])) await enqueueRun(queue, runId).catch(() => {});
         // Transcript lines agents that died could not store: uploaded now, not at the next meeting.
         if (env.TRANSCRIPT_SPOOL_DIR) {
           const r = await recoverSpool(
@@ -189,6 +192,16 @@ async function main() {
           }
         }
         return { queued: ids.length, knowledge, abandoned: abandoned.length };
+      }
+      if (job.name === 'agent-run') {
+        const { runId } = job.data as { runId: string };
+        try {
+          return await advanceRun(runId, ai);
+        } catch (err) {
+          // Retries used up: the run is failed (its history stays), not left hanging.
+          if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) await failRun(runId, 'The task stopped after repeated errors.').catch(() => {});
+          throw err;
+        }
       }
       if (job.name === 'process-session') {
         const { sessionId } = job.data as ProcessSessionJob;

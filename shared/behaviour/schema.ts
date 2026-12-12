@@ -123,6 +123,16 @@ const Memory = z.object({
   liveRefreshMinutes: z.number().int().min(1).max(60),
 });
 
+/** Agent tasks (server/src/agents/): limits on what one run may do; system-wide only. */
+const Tasks = z.object({
+  enabled: z.boolean(),
+  /** Steps in one run's plan. */
+  maxSteps: z.number().int().min(1).max(12),
+  /** Tool calls one agent may make for one step. */
+  maxToolCallsPerStep: z.number().int().min(1).max(12),
+  /** Runs one person may start per day (UTC). */
+  maxRunsPerDay: z.number().int().min(0).max(500),
+});
 export const Behaviour = z.object({
   /**
    * The AI provider tried first for this meeting's decisions, notes and answers: "auto" (the server's usual order) or
@@ -149,6 +159,7 @@ export const Behaviour = z.object({
   memory: Memory,
   limits: Limits,
   engine: Engine,
+  tasks: Tasks.optional(),
 });
 export type Behaviour = z.infer<typeof Behaviour>;
 
@@ -175,7 +186,7 @@ export const BehaviourOverride = z
   .strict();
 export type BehaviourOverride = z.infer<typeof BehaviourOverride>;
 
-/** The top-level settings an override may hold (the rest, engine tuning, is system-wide). */
+/** The top-level settings an override may hold (the rest, engine tuning and task limits, is system-wide). */
 export const OVERRIDE_KEYS = Object.keys(BehaviourOverride.shape) as Array<keyof BehaviourOverride>;
 
 /** The seed, checked: a seed that does not fit the schema stops the app at start, before it serves anything. */

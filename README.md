@@ -19,6 +19,7 @@ decisions and tasks, speaks up when a decision is left unresolved, and remembers
 | **Memory** | Continuity between sessions, earlier decisions and blockers, and "who owns…?" / "what's pending?" across all your meetings (Dashboard → Team, Ask). |
 | **Follow-through** | After the meeting: drafted emails, reminders, calendar invites and project-tool tasks. You approve external actions. It also nudges owners about overdue work. |
 | **Learning** | Every correction you make (owner, deadline, status, speaker, a missed or wrong item) becomes training data. Recurring mistakes become lessons the note-taker follows, but only with enough independent evidence. Lessons are versioned, expire, and can be rolled back. |
+| **Tasks** | Give Maaya an instruction (Tasks page): she plans steps for specialist agents (research, project manager, data analyst, documentation), each using only the tools its profile allows and only what you may see; anything that changes something outside AuMeet (an issue in Jira / Linear / Asana) waits for your approval of the exact preview and runs once. The report keeps what was done apart from what is recommended, with evidence. Design and roadmap: `docs/superpowers/specs/2026-12-12-maaya-tasks-design.md`. |
 | **Analytics** | Participation balance, speaking time, agenda completion, time to decide, unresolved items, and task completion over time, with AI recommendations. |
 
 ## Operations

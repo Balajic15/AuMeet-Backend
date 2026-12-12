@@ -25,7 +25,7 @@ describe('AI environment check (startup)', () => {
   });
 
   it('every task a model call names is known (so its routes are checked)', () => {
-    expect([...AI_TASKS].sort()).toEqual(['brain', 'copilot', 'default', 'jira', 'memory', 'notes', 'router', 'vision', 'voice']);
+    expect([...AI_TASKS].sort()).toEqual(['agents', 'brain', 'copilot', 'default', 'jira', 'memory', 'notes', 'router', 'vision', 'voice']);
   });
 });
 

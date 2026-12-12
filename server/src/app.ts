@@ -16,6 +16,7 @@ import aiRoutes from './routes/ai.js';
 import analyticsRoutes from './routes/analytics.js';
 import integrationRoutes from './routes/integrations.js';
 import zoomRoutes from './routes/zoom.js';
+import agentRoutes from './routes/agents.js';
 import internalRoutes from './routes/internal.js';
 import livekitWebhook from './routes/livekitWebhook.js';
 import { csrfGuard, requireAuth } from './middleware/auth.js';
@@ -37,6 +38,7 @@ function limiter(limit: number) {
 
 export function createApp() {
   const app = express();
+  const startLimiter = limiter(30);
 
   // Real client IPs for rate limits, bans and logs: X-Forwarded-For is read only through the proxies we trust –
   // by network (TRUSTED_PROXIES, e.g. the Docker network of Caddy and nginx), else the older hop count.
@@ -117,6 +119,9 @@ export function createApp() {
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/integrations', limiter(120), integrationRoutes);
   app.use('/api/zoom', limiter(60), zoomRoutes);
+  // Agent tasks: starting one costs several model calls; decisions and polling are cheap.
+  app.use('/api/agents/runs', (req, res, next) => (req.method === 'POST' && req.path === '/' ? startLimiter(req, res, next) : next()));
+  app.use('/api/agents', limiter(600), agentRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
